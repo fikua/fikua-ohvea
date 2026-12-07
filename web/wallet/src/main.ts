@@ -689,7 +689,23 @@ async function executeAuthCodeFlow(
         const issuerState = (grant.data as AuthCodeGrant).issuer_state;
         if (issuerState) authorizeUrl += '&issuer_state=' + encodeURIComponent(issuerState);
     }
+    // authorization_endpoint comes from the issuer's metadata, which the
+    // credential offer points to: never navigate to a non-http(s) URL
+    // (javascript:, data:), which would run script in the wallet's origin.
+    if (!isHttpUrl(authorizeUrl)) {
+        showFlowError('Invalid authorization endpoint in the issuer metadata');
+        return;
+    }
     window.location.href = authorizeUrl;
+}
+
+function isHttpUrl(value: string): boolean {
+    try {
+        const protocol = new URL(value).protocol;
+        return protocol === 'https:' || protocol === 'http:';
+    } catch {
+        return false;
+    }
 }
 
 async function handleAuthCallback(params: URLSearchParams): Promise<boolean> {
