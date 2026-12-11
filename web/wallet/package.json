@@ -20,7 +20,7 @@
         "vitest": "^4.0.18"
     },
     "dependencies": {
-        "cbor-x": "^1.6.4",
+        "cbor-x": "^1.6.9",
         "jose": "^5.10.0",
         "qr-scanner": "^1.4.2"
     }
