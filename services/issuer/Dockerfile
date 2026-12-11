@@ -4,6 +4,7 @@ WORKDIR /src
 RUN apk add --no-cache ca-certificates
 COPY go.mod go.sum ./
 RUN go mod download
+COPY pkg/ ./pkg/
 COPY services/issuer/ ./services/issuer/
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/issuer ./services/issuer/cmd/issuer
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/healthcheck ./services/issuer/cmd/healthcheck

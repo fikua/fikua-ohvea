@@ -16,7 +16,7 @@
 // Ported from fikua-lab's Java fikua-wallet-provider module
 // (WalletProviderService/WalletProviderController), with one behavior
 // change: the signing key now lives in the Fikua DSS (via
-// fikua-dss-csc-client-go) rather than a local PEM file — see
+// pkg/cscclient) rather than a local PEM file — see
 // SigningKey's doc comment for why.
 package walletprovider
 
