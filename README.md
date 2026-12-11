@@ -15,6 +15,7 @@ services/
   relying-party/          Wallet-Relying Party: OID4VP verifier + OpenID Provider
   wallet-provider/        Wallet Provider: Wallet Instance Attestations
   attestation-registry/   Catalogue of Attestations (rulebooks, schemes, type metadata)
+  trust-lists/            Scheme operator: builds, signs and publishes the Lists of Trusted Entities
 web/
   wallet/                 Wallet Instance (web)
   cert/                   certificate enrolment page (mTLS)

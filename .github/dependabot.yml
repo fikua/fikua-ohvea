@@ -14,6 +14,7 @@ updates:
       - /services/relying-party
       - /services/wallet-provider
       - /services/attestation-registry
+      - /services/trust-lists
       - /web/cert
     schedule:
       interval: weekly
