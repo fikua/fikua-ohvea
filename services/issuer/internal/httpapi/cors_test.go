@@ -6,6 +6,8 @@ import (
 	"testing"
 )
 
+const walletOrigin = "https://ohvea-wallet.fikua.com"
+
 func TestWithCORSSetsHeadersOnOrdinaryRequest(t *testing.T) {
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -14,7 +16,7 @@ func TestWithCORSSetsHeadersOnOrdinaryRequest(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
-	req.Header.Set("Origin", "https://ohvea-wallet.fikua.com")
+	req.Header.Set("Origin", walletOrigin)
 	rec := httptest.NewRecorder()
 
 	WithCORS(next).ServeHTTP(rec, req)
@@ -43,7 +45,7 @@ func TestWithCORSShortCircuitsPreflight(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodOptions, "/oid4vci/v1/credential", nil)
-	req.Header.Set("Origin", "https://ohvea-wallet.fikua.com")
+	req.Header.Set("Origin", walletOrigin)
 	req.Header.Set("Access-Control-Request-Method", "POST")
 	rec := httptest.NewRecorder()
 
