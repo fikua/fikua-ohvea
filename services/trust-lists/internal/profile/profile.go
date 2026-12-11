@@ -16,7 +16,7 @@ const IdentifierBase = "https://ohvea-trust.fikua.com"
 
 // ETSI URIs shared by several profiles (Annex C).
 const (
-	etsiBase      = "http://uri.etsi.org/19602"
+	etsiBase      = "http://uri.etsi.org/19602" // NOSONAR: a registered URI (identifier), not a location
 	etsiMemberCC  = etsiBase + "/ListOfTrustedEntities/"
 	historyAll    = 65535 // HistoricalInformationPeriod: never remove history
 	versionNumber = 1
