@@ -1,12 +1,13 @@
-# fikua-dss-csc-client-go
+# pkg/cscclient
 
 Go client for the Cloud Signature Consortium (CSC) API v2.0, as exposed by
-[Fikua Sign](https://github.com/fikua/fikua-sign-service) (formerly the Fikua
-Digital Signature Service, `fikua-dss`).
+[Fikua Sign](https://github.com/fikua/fikua-sign-service). It was the repository
+`fikua/fikua-dss-csc-client-go` (archived); its history is kept here.
 
 Each consumer authenticates as one tenant (`ClientID`/`ClientSecret` +
-`CredentialID`/`CredentialPassword`) and gets a `crypto.Signer` backed by a
-remote-held key, instead of holding private key material in process memory.
+`CredentialID`/`CredentialPassword`). `NewSigner` gives a `crypto.Signer` backed by a
+remote-held key (signHash); `SignDoc` asks the DSS to build an AdES signature
+(signDoc: JAdES, XAdES or CAdES, baseline B).
 
 ## What lives here
 

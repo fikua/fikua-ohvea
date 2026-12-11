@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/fikua/fikua-dss-csc-client-go"
+	"github.com/fikua/fikua-ohvea/pkg/cscclient"
 )
 
 // TestSmokeAgainstRealDSS exercises the full remote-signing path against a

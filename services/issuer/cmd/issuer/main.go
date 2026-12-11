@@ -15,7 +15,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
-	cscclient "github.com/fikua/fikua-dss-csc-client-go"
+	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/db"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/accesstoken"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"

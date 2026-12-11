@@ -7,7 +7,8 @@ This monorepo replaces the separate `fikua-lab-*` repositories. Each one was imp
 ## Layout
 
 ```text
-pkg/                      reusable protocol libraries (public API)       — planned
+pkg/                      reusable libraries (public API)
+  cscclient/              CSC v2 client for Fikua Sign (signHash, signDoc)
 internal/platform/        telemetry, health, config shared by services   — planned
 services/
   issuer/                 Credential Issuer (OID4VCI 1.0, SD-JWT VC, mdoc)

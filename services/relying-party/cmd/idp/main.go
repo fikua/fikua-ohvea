@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"os"
 
-	cscclient "github.com/fikua/fikua-dss-csc-client-go"
+	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/config"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/health"

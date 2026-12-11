@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	cscclient "github.com/fikua/fikua-dss-csc-client-go"
+	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
 )
 
 // fakeDSS answers the three CSC calls of SignDoc and records the signDoc body.

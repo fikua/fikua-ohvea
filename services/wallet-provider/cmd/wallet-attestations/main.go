@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"os"
 
-	cscclient "github.com/fikua/fikua-dss-csc-client-go"
+	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/config"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/health"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/httpapi"
