@@ -647,7 +647,7 @@ components:
             Resolves via GET /oid4vci/v1/credential-offer/{id} to an
             OID4VCI Credential Offer (authorization_code grant,
             issuer_state set).
-          example: "https://issuer.fikua.com/oid4vci/v1/credential-offer/RanT9LlMQaWW81xf9F_7tA"
+          example: "https://ohvea-issuer.fikua.com/oid4vci/v1/credential-offer/RanT9LlMQaWW81xf9F_7tA"
     ListIssuanceRecordsResult:
       type: object
       properties:

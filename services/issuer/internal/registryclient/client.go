@@ -16,7 +16,7 @@ type Client struct {
 }
 
 // New builds a Client against the registry at baseURL (e.g.
-// "https://attestation-registry.fikua.com").
+// "https://ohvea-attestation-registry.fikua.com").
 func New(baseURL string) *Client {
 	return &Client{baseURL: baseURL, http: &http.Client{}}
 }

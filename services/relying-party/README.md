@@ -29,7 +29,7 @@ openssl ecparam -genkey -name prime256v1 -noout -out certs/idp-key.pem
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `ADDR` | `:8080` | listen address |
-| `FIKUA_BASE_URL` | `https://idp.fikua.com` | this service's own URL: base of the OpenID Provider issuer (`/oidc/v1`) and default of `FIKUA_VERIFIER_BASE_URL` |
+| `FIKUA_BASE_URL` | `https://ohvea-relying-party.fikua.com` | this service's own URL: base of the OpenID Provider issuer (`/oidc/v1`) and default of `FIKUA_VERIFIER_BASE_URL` |
 | `FIKUA_VERIFIER_BASE_URL` | `FIKUA_BASE_URL` | the Verifier's identifier (host becomes the `client_id`; prefixes `request_uri`/`response_uri`) |
 | `FIKUA_CERTS_DIR` | `./certs` | holds `idp-key.pem` (ID Token signing key) |
 | `FIKUA_DSS_URL` | *(unset)* | Fikua DSS that signs OID4VP Request Objects; unset disables the whole `/oid4vp/v1/*` Verifier |

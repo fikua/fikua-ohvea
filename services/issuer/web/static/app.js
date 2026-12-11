@@ -14,7 +14,7 @@
 
 // S1-S8: Main application
 (() => {
-    const WALLET_URL = 'https://lab.fikua.com/wallet';
+    const WALLET_URL = 'https://ohvea-wallet.fikua.com';
 
     // S1: Helpers
     function esc(str) {
@@ -25,7 +25,7 @@
     }
 
     // This UI is served by the same Go binary that serves the API, at the
-    // root of its own hostname (issuer.fikua.com) — no Worker, no path
+    // root of its own hostname (ohvea-issuer.fikua.com) — no Worker, no path
     // prefix, same pattern as fikua-lab-attestation-registry.
     async function api(method, path, body) {
         const opts = { method, headers: {} };

@@ -112,7 +112,7 @@ This repository does not deploy. Production is
 merging it deploys (fikua-docs ADR 0019). No VPS or Cloudflare Access secret
 is needed here.
 
-This service is reachable directly at `attestation-registry.fikua.com` — a
+This service is reachable directly at `ohvea-attestation-registry.fikua.com` — a
 plain Cloudflare-proxied A record straight to Traefik, same pattern as
 `niu` and `exam-room`. It deliberately does **not** use the
 `lab.fikua.com/<role>/` Workers-per-role + Cloudflare Tunnel + Access

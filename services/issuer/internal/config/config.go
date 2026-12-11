@@ -60,8 +60,8 @@ func Load() Config {
 	return Config{
 		Addr:                    ListenAddr(),
 		BasePath:                getenv("BASE_PATH", ""),
-		BaseURL:                 getenv("FIKUA_BASE_URL", "https://issuer.fikua.com"),
-		AttestationRegistryURL:  getenv("FIKUA_ATTESTATION_REGISTRY_URL", "https://attestation-registry.fikua.com"),
+		BaseURL:                 getenv("FIKUA_BASE_URL", "https://ohvea-issuer.fikua.com"),
+		AttestationRegistryURL:  getenv("FIKUA_ATTESTATION_REGISTRY_URL", "https://ohvea-attestation-registry.fikua.com"),
 		RegistryRefreshInterval: 5 * time.Minute,
 		IssuableSchemes:         splitCSV(getenv("FIKUA_ISSUABLE_SCHEMES", "urn:eudi:pid:1,urn:fikua:padro:barcelona:1")),
 		CertsDir:                getenv("FIKUA_CERTS_DIR", "./certs"),

@@ -38,12 +38,12 @@ type Config struct {
 func Load() Config {
 	return Config{
 		Addr:                          ListenAddr(),
-		BaseURL:                       getenv("FIKUA_BASE_URL", "https://wallet-attestations.fikua.com"),
+		BaseURL:                       getenv("FIKUA_BASE_URL", "https://ohvea-wallet-provider.fikua.com"),
 		WIATTL:                        24 * time.Hour,
 		DSSURL:                        getenv("FIKUA_DSS_URL", ""),
 		DSSClientID:                   getenv("FIKUA_DSS_CLIENT_ID", ""),
 		DSSClientSecret:               getenv("FIKUA_DSS_CLIENT_SECRET", ""),
-		DSSWalletProviderCredentialID: getenv("FIKUA_DSS_WALLET_PROVIDER_CREDENTIAL_ID", "fikua-wallet-provider-001"),
+		DSSWalletProviderCredentialID: getenv("FIKUA_DSS_WALLET_PROVIDER_CREDENTIAL_ID", "sandbox-wallet-provider-ohvea-001"),
 		DSSCredentialPassword:         getenv("FIKUA_DSS_CREDENTIAL_PASSWORD", ""),
 	}
 }

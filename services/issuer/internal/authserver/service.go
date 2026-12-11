@@ -86,7 +86,7 @@ type Service struct {
 }
 
 // NewService builds a Service. baseURL is this AS's own identifier (the
-// issuer's base URL, e.g. "https://issuer.fikua.com"), used as the
+// issuer's base URL, e.g. "https://ohvea-issuer.fikua.com"), used as the
 // expected `htu` of every DPoP proof presented here and the expected
 // `aud` of every client-attestation PoP. records resolves and creates
 // issuance records. minter signs the access tokens. walletProviderAnchor optionally

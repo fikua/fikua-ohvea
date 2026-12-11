@@ -66,11 +66,11 @@ service:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `ADDR` | `:8080` | listen address |
-| `FIKUA_BASE_URL` | `https://wallet-attestations.fikua.com` | this Wallet Provider's own identifier (`iss` of every WIA) |
+| `FIKUA_BASE_URL` | `https://ohvea-wallet-provider.fikua.com` | this Wallet Provider's own identifier (`iss` of every WIA) |
 | `FIKUA_DSS_URL` | *(required)* | Fikua DSS base URL |
 | `FIKUA_DSS_CLIENT_ID` | *(required)* | this tenant's CSC v2.0 OAuth2 client id |
 | `FIKUA_DSS_CLIENT_SECRET` | *(required)* | this tenant's CSC v2.0 OAuth2 client secret |
-| `FIKUA_DSS_WALLET_PROVIDER_CREDENTIAL_ID` | `fikua-wallet-provider-001` | this tenant's DSS signing credential id |
+| `FIKUA_DSS_WALLET_PROVIDER_CREDENTIAL_ID` | `sandbox-wallet-provider-ohvea-001` | this tenant's DSS signing credential id |
 | `FIKUA_DSS_CREDENTIAL_PASSWORD` | *(required)* | this tenant's DSS credential password |
 
 There is no local-PEM fallback and no ephemeral key: a WIA an Issuer has

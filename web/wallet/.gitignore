@@ -20,6 +20,3 @@ dist/
 # Vitest
 coverage/
 
-# Wrangler
-.wrangler/
-.dev.vars

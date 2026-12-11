@@ -59,43 +59,43 @@
             <h2>Live systems</h2>
             <p class="section-sub">Each role runs as its own independently deployed service. Open one directly.</p>
             <div class="systems-grid">
-                <a href="https://issuer.fikua.com" target="_blank" rel="noopener" class="system-card">
+                <a href="https://ohvea-issuer.fikua.com" target="_blank" rel="noopener" class="system-card">
                     <div class="system-icon issuer-icon">
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
                     </div>
                     <div class="system-info">
-                        <strong>Issuer</strong>
-                        <span>issuer.fikua.com</span>
+                        <strong>Issuer + Authorization Server</strong>
+                        <span>ohvea-issuer.fikua.com</span>
                     </div>
                     <span class="system-arrow">&rarr;</span>
                 </a>
-                <a href="https://wallet.fikua.com" target="_blank" rel="noopener" class="system-card">
+                <a href="https://ohvea-wallet.fikua.com" target="_blank" rel="noopener" class="system-card">
                     <div class="system-icon holder-icon">
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
                     </div>
                     <div class="system-info">
                         <strong>Wallet</strong>
-                        <span>wallet.fikua.com</span>
+                        <span>ohvea-wallet.fikua.com</span>
                     </div>
                     <span class="system-arrow">&rarr;</span>
                 </a>
-                <a href="https://idp.fikua.com" target="_blank" rel="noopener" class="system-card">
+                <a href="https://ohvea-relying-party.fikua.com" target="_blank" rel="noopener" class="system-card">
                     <div class="system-icon verifier-icon">
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
                     </div>
                     <div class="system-info">
-                        <strong>Verifier + Authorization Server</strong>
-                        <span>idp.fikua.com</span>
+                        <strong>Relying Party (Verifier + OpenID Provider)</strong>
+                        <span>ohvea-relying-party.fikua.com</span>
                     </div>
                     <span class="system-arrow">&rarr;</span>
                 </a>
-                <a href="https://attestation-registry.fikua.com" target="_blank" rel="noopener" class="system-card">
+                <a href="https://ohvea-attestation-registry.fikua.com" target="_blank" rel="noopener" class="system-card">
                     <div class="system-icon registry-icon">
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
                     </div>
                     <div class="system-info">
                         <strong>Attestation Registry</strong>
-                        <span>attestation-registry.fikua.com</span>
+                        <span>ohvea-attestation-registry.fikua.com</span>
                     </div>
                     <span class="system-arrow">&rarr;</span>
                 </a>
@@ -116,7 +116,7 @@
             <h2>How the ecosystem fits together</h2>
             <p class="section-sub">Five independent services, each owning one role of the EUDI Wallet architecture. No monolith — every box is its own deployable.</p>
             <div class="arch-diagram">
-                <svg viewBox="0 0 760 380" xmlns="http://www.w3.org/2000/svg" class="arch-svg" role="img" aria-label="Architecture diagram: Wallet requests credentials from the Issuer over OID4VCI and presents them to the Verifier over OID4VP. Issuer and Verifier both read credential type definitions from the Attestation Registry and both call the Digital Signature Service to sign. The Verifier doubles as an OAuth2 Authorization Server, issuing access tokens the Issuer trusts.">
+                <svg viewBox="0 0 760 380" xmlns="http://www.w3.org/2000/svg" class="arch-svg" role="img" aria-label="Architecture diagram: Wallet requests credentials from the Issuer over OID4VCI and presents them to the Verifier over OID4VP. Issuer and Verifier both read credential type definitions from the Attestation Registry and both call the Digital Signature Service to sign. The Issuer hosts its own OAuth2 Authorization Server.">
                     <defs>
                         <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                             <path d="M0 0L10 5L0 10z" class="arch-arrowhead"/>
@@ -126,18 +126,19 @@
                     <!-- Wallet -->
                     <rect x="30" y="150" width="150" height="70" rx="10" class="arch-box arch-box--holder"/>
                     <text x="105" y="180" class="arch-label">Wallet</text>
-                    <text x="105" y="198" class="arch-sublabel">wallet.fikua.com</text>
+                    <text x="105" y="198" class="arch-sublabel">ohvea-wallet.fikua.com</text>
 
                     <!-- Issuer -->
                     <rect x="305" y="40" width="150" height="70" rx="10" class="arch-box arch-box--issuer"/>
                     <text x="380" y="70" class="arch-label">Issuer</text>
-                    <text x="380" y="88" class="arch-sublabel">issuer.fikua.com</text>
+                    <text x="380" y="88" class="arch-sublabel">ohvea-issuer.fikua.com</text>
+                    <text x="380" y="102" class="arch-sublabel">OID4VCI · OAuth2 AS</text>
 
-                    <!-- IdP: Verifier + AS -->
+                    <!-- Relying Party: Verifier + OpenID Provider -->
                     <rect x="305" y="260" width="170" height="80" rx="10" class="arch-box arch-box--verifier"/>
-                    <text x="390" y="288" class="arch-label">Verifier + AS</text>
-                    <text x="390" y="306" class="arch-sublabel">idp.fikua.com</text>
-                    <text x="390" y="322" class="arch-sublabel">OID4VP · OAuth2</text>
+                    <text x="390" y="288" class="arch-label">Relying Party</text>
+                    <text x="390" y="306" class="arch-sublabel">ohvea-relying-party.fikua.com</text>
+                    <text x="390" y="322" class="arch-sublabel">OID4VP · OpenID Connect</text>
 
                     <!-- Attestation Registry -->
                     <rect x="580" y="40" width="160" height="70" rx="10" class="arch-box arch-box--registry"/>
@@ -161,10 +162,6 @@
                     <path d="M150 220 L360 258" class="arch-edge" marker-end="url(#arrow)"/>
                     <text x="175" y="248" class="arch-edge-label">OID4VP · presentation</text>
 
-                    <!-- Verifier(AS) -> Issuer: access tokens -->
-                    <path d="M380 258 L380 112" class="arch-edge arch-edge--token" marker-end="url(#arrow)"/>
-                    <text x="392" y="190" class="arch-edge-label" transform="rotate(-90 392 190)">access tokens</text>
-
                     <!-- Issuer -> Registry -->
                     <path d="M455 68 L578 68" class="arch-edge arch-edge--data" marker-end="url(#arrow)"/>
 
@@ -180,7 +177,7 @@
                     <text x="500" y="288" class="arch-edge-label">sign</text>
                 </svg>
             </div>
-            <p class="arch-note">The Verifier and the OAuth2 Authorization Server live in the same service (<code>idp.fikua.com</code>) because in the OID4VCI authorization-code flow, the AS authenticates the citizen by verifying a wallet presentation — the two roles share state by design, not by accident.</p>
+            <p class="arch-note">The OAuth2 Authorization Server lives inside the Issuer (<code>ohvea-issuer.fikua.com</code>): the wallet discovers it from the Issuer metadata, and in the authorization-code flow it authenticates the citizen by asking the Relying Party (<code>ohvea-relying-party.fikua.com</code>) to verify a wallet presentation.</p>
         </section>
 
         <section class="roles" id="what">

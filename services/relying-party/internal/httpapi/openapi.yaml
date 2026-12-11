@@ -18,7 +18,7 @@ externalDocs:
   description: README
   url: https://github.com/fikua/fikua-lab-idp/blob/main/README.md
 servers:
-  - url: https://idp.fikua.com
+  - url: https://ohvea-relying-party.fikua.com
     description: Production
 
 tags:

@@ -13,7 +13,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Setenv(k, "")
 	}
 	cfg := Load()
-	if cfg.Addr != ":8080" || cfg.BaseURL != "https://issuer.fikua.com" || cfg.CertsDir != "./certs" ||
+	if cfg.Addr != ":8080" || cfg.BaseURL != "https://ohvea-issuer.fikua.com" || cfg.CertsDir != "./certs" ||
 		cfg.RegistryRefreshInterval != 5*time.Minute || cfg.DSSURL != "" || cfg.DBURL != "" {
 		t.Errorf("unexpected defaults %+v", cfg)
 	}
