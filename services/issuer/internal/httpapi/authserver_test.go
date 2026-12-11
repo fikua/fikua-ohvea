@@ -21,6 +21,7 @@ import (
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/webui"
 	"github.com/fikua/fikua-ohvea/services/issuer/web"
@@ -68,22 +69,37 @@ func asKeyFromTempDir(t *testing.T) *fikuacrypto.SigningKey {
 // empty attestation catalogue.
 func newServer(t *testing.T) (*httptest.Server, *fikuacrypto.SigningKey) {
 	t.Helper()
-	cache := registryclient.NewCache(emptyRegistry{})
+	env := newEnv(t, emptyRegistry{}, noRecords{})
+	return env.srv, env.asKey
+}
+
+// env is the real route table mounted over a full in-process authorization
+// server (real minter and client-attestation validation).
+type env struct {
+	srv   *httptest.Server
+	asKey *fikuacrypto.SigningKey
+	as    *authserver.Service
+}
+
+func newEnv(t *testing.T, registry registryclient.Lister, records authserver.IssuanceRecords) *env {
+	t.Helper()
+	cache := registryclient.NewCache(registry)
 	if err := cache.Start(context.Background(), time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	asKey := asKeyFromTempDir(t)
-	as := authserver.NewService(testBaseURL, authserver.NewStore(), noRecords{}, nil, nil)
+	minter := oauth2.NewMinter(asKey, testBaseURL, testBaseURL)
+	as := authserver.NewService(testBaseURL, authserver.NewStore(), records, minter, nil)
 	staticFS, err := fs.Sub(web.StaticFS, "static")
 	if err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	NewHandler(testBaseURL, cache, nil, nil, nil, as, asKey, web.OpenAPISpec).Routes(mux)
+	NewHandler(testBaseURL, cache, []string{"urn:eudi:pid:1"}, nil, nil, as, asKey, web.OpenAPISpec).Routes(mux)
 	webui.NewHandler(staticFS, "").Routes(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv, asKey
+	return &env{srv: srv, asKey: asKey, as: as}
 }
 
 func getJSON(t *testing.T, url string) map[string]any {

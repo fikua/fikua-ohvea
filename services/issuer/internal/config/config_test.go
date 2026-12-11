@@ -1,0 +1,39 @@
+package config
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestLoadDefaults(t *testing.T) {
+	for _, k := range []string{"ADDR", "BASE_PATH", "FIKUA_BASE_URL", "FIKUA_ATTESTATION_REGISTRY_URL", "FIKUA_ISSUABLE_SCHEMES",
+		"FIKUA_CERTS_DIR", "FIKUA_DSS_URL", "FIKUA_DSS_CLIENT_ID", "FIKUA_DSS_CLIENT_SECRET", "FIKUA_DSS_CREDENTIAL_ID",
+		"FIKUA_DSS_CREDENTIAL_PASSWORD", "FIKUA_DB_URL"} {
+		t.Setenv(k, "")
+	}
+	cfg := Load()
+	if cfg.Addr != ":8080" || cfg.BaseURL != "https://issuer.fikua.com" || cfg.CertsDir != "./certs" ||
+		cfg.RegistryRefreshInterval != 5*time.Minute || cfg.DSSURL != "" || cfg.DBURL != "" {
+		t.Errorf("unexpected defaults %+v", cfg)
+	}
+	if want := []string{"urn:eudi:pid:1", "urn:fikua:padro:barcelona:1"}; !reflect.DeepEqual(cfg.IssuableSchemes, want) {
+		t.Errorf("IssuableSchemes = %v, want %v", cfg.IssuableSchemes, want)
+	}
+}
+
+func TestLoadReadsTheEnvironment(t *testing.T) {
+	t.Setenv("FIKUA_BASE_URL", "https://issuer.example")
+	t.Setenv("FIKUA_CERTS_DIR", "/etc/certs")
+	t.Setenv("FIKUA_ISSUABLE_SCHEMES", " a , ,b,")
+	t.Setenv("FIKUA_DSS_URL", "https://dss.example")
+	t.Setenv("FIKUA_DB_URL", "postgres://x")
+	cfg := Load()
+	if cfg.BaseURL != "https://issuer.example" || cfg.CertsDir != "/etc/certs" ||
+		cfg.DSSURL != "https://dss.example" || cfg.DBURL != "postgres://x" {
+		t.Errorf("unexpected config %+v", cfg)
+	}
+	if want := []string{"a", "b"}; !reflect.DeepEqual(cfg.IssuableSchemes, want) {
+		t.Errorf("IssuableSchemes = %v, want %v (blank entries dropped)", cfg.IssuableSchemes, want)
+	}
+}
