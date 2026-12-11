@@ -18,12 +18,41 @@ sender-constraining (RFC 9449), ATCA draft-07 client attestation, and
 PKCE S256 are all mandatory on every request. There is no profile
 selection and no pre-authorized_code/plain flow.
 
-**The authorization server is a separate service.** PAR, `/authorize` and
-`/token` live in
-[`fikua-lab-idp`](https://github.com/fikua/fikua-lab-idp), advertised via
-this issuer's `authorization_servers` metadata. This service verifies the
-RFC 9068 JWT access tokens that AS mints, against its published JWK Set —
-set `FIKUA_AUTH_SERVER_URL` to point at it.
+**The issuer is its own authorization server.** The OAuth 2.0
+authorization server (RFC 8414 metadata, PAR, `/authorize`, `/token`, and
+the end-user identification step behind `/authorize`) runs in this same
+process (`internal/authserver`). Because of that the Credential Issuer
+Metadata omits `authorization_servers`, which OID4VCI 1.0 §12.2.4 defines
+as "the Credential Issuer is also the Authorization Server": wallets fetch
+`/.well-known/oauth-authorization-server` from this host.
+
+Access tokens are **RFC 9068 JWTs** (`typ: at+jwt`, `iss` = `aud` = this
+issuer's base URL), signed with a local EC P-256 key (`as-key.pem`) and
+DPoP-bound via `cnf.jkt`. The credential endpoint verifies them in-process
+against that key and the AS's revocation denylist (a reused authorization
+code revokes the token minted from it) — no JWKS fetch, no polling. Tokens
+last 5 minutes. Beyond the registered claims they carry `issuance_record_id`
+(the record the credential is built from), `c_nonce` (accepted as the
+wallet's first proof-JWT nonce) and `client_id`.
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ADDR` | `:8080` | listen address |
+| `BASE_PATH` | *(empty)* | prefix the static UI is mounted under |
+| `FIKUA_BASE_URL` | `https://issuer.fikua.com` | Credential Issuer identifier **and** authorization server identifier (`iss`/`aud` of access tokens) |
+| `FIKUA_CERTS_DIR` | `./certs` | `as-key.pem` (required: access-token key, EC P-256), `root-ca.crt` (optional: Wallet Provider trust anchor for client attestation; absent = any self-consistent attestation accepted), `issuer-cert.pem` + `issuer-key.pem` (credential signing key when `FIKUA_DSS_URL` is unset) |
+| `FIKUA_ATTESTATION_REGISTRY_URL` | `https://attestation-registry.fikua.com` | scheme catalogue source |
+| `FIKUA_ISSUABLE_SCHEMES` | `urn:eudi:pid:1,urn:fikua:padro:barcelona:1` | schemes this issuer builds configurations for (the identification form renders their claims) |
+| `FIKUA_DSS_URL`, `FIKUA_DSS_CLIENT_ID`, `FIKUA_DSS_CLIENT_SECRET`, `FIKUA_DSS_CREDENTIAL_ID`, `FIKUA_DSS_CREDENTIAL_PASSWORD` | *(unset)* | remote credential signing via the Fikua DSS |
+| `FIKUA_DB_URL` | *(unset)* | Postgres DSN for issuance records |
+
+Generate the access-token key with:
+
+```sh
+openssl ecparam -genkey -name prime256v1 -noout -out certs/as-key.pem
+```
 
 ## Run
 
@@ -33,15 +62,20 @@ make run          # http://localhost:8080
 
 ## API
 
-- `GET /.well-known/openid-credential-issuer` — OID4VCI metadata (its `authorization_servers` points at `fikua-lab-idp`).
-- `GET /oid4vci/v1/jwks` — issuer's public JWK Set.
+- `GET /.well-known/openid-credential-issuer` — OID4VCI metadata (no `authorization_servers`: the issuer is its own AS).
+- `GET /oid4vci/v1/jwks` — public JWK Set of the credential-signing key.
 - `POST /oid4vci/v1/issuance` — trigger an issuance, returns a `credential_offer_uri` (by-reference authorization_code credential offer).
 - `GET /oid4vci/v1/credential-offer/{id}` — resolves a `credential_offer_uri` to its Credential Offer JSON.
 - `GET /oid4vci/v1/issuance` — paginated, sortable issuance record listing.
-- `GET /oid4vci/v1/issuance/by-issuer-state/{issuerState}` — resolves an offer's `issuer_state` to its record; called by `fikua-lab-idp` during `/authorize`.
 - `POST /oid4vci/v1/nonce` — c_nonce issuance (OID4VCI §7), DPoP-validated when an access token is presented.
 - `POST /oid4vci/v1/credential` — credential issuance (SD-JWT VC or mdoc).
 - `POST /oid4vci/v1/notification` — no-op per OID4VCI §10.1 (this issuer doesn't yet track notification_id).
+- `GET /.well-known/oauth-authorization-server` — RFC 8414 metadata of the in-process AS.
+- `GET /oid4vci/v1/as/jwks` — public JWK Set of the access-token key (the AS's `jwks_uri`; not the credential key above).
+- `POST /oid4vci/v1/par` — Pushed Authorization Request.
+- `GET /oid4vci/v1/authorize` — resolves a PAR `request_uri` into an authorization code, or redirects to identification.
+- `POST /oid4vci/v1/token` — authorization_code grant, DPoP-bound RFC 9068 JWT.
+- `GET /identify/claims`, `POST /identify/complete`, `POST /identify/reject` — backend of the identification page (same-origin, not wallet-facing).
 - `GET /health` — health check (reports `degraded` if the attestation-registry catalogue refresh is stale).
 - `GET /openapi.yaml` — OpenAPI spec.
 - `GET /swagger` — Swagger UI for the JSON API.
@@ -52,6 +86,13 @@ make run          # http://localhost:8080
 browser) — plain HTML/CSS/JS, no build step, ported as-is from the
 previous Cloudflare Worker frontend.
 
+`/identify/` serves the end-user identification page that `/authorize`
+redirects a browser to when the authorization request has no issuance
+record yet (`web/static/identify/`). The manual-form path is complete;
+identification by X.509 client certificate is **not ported** (it needs an
+mTLS-terminating Traefik route first — see the `TODO(x509)` in
+`web/static/identify/app.js`).
+
 ## Persistence
 
 Issuance records persist to Postgres when `FIKUA_DB_URL` is set (a
@@ -61,7 +102,7 @@ Go-native DSN, e.g. `postgresql://user:pass@host:5432/dbname` — not the
 boot — no external migration tool. Without `FIKUA_DB_URL`, issuance
 records fall back to an in-memory store (data lost on restart) — fine for
 local development, not for a real deployment. Sessions (PAR requests,
-authorization codes, access tokens, nonces) always stay in-memory,
+authorization codes, revoked-token denylist, nonces) always stay in-memory,
 matching the Java issuer.
 
 ## Build
