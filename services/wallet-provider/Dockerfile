@@ -1,11 +1,12 @@
+# Build context: the repository root (one Go module for every service).
 FROM golang:1.26-alpine AS build
 WORKDIR /src
 RUN apk add --no-cache ca-certificates
 COPY go.mod go.sum ./
 RUN go mod download
-COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/wallet-attestations ./cmd/wallet-attestations
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/healthcheck ./cmd/healthcheck
+COPY services/wallet-provider/ ./services/wallet-provider/
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/wallet-attestations ./services/wallet-provider/cmd/wallet-attestations
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/healthcheck ./services/wallet-provider/cmd/healthcheck
 
 FROM scratch
 # Needed for outbound HTTPS to the Fikua DSS (CSC v2.0 signing calls) —

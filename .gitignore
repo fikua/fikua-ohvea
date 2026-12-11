@@ -1,0 +1,25 @@
+# Go
+/bin/
+*.out
+*.test
+coverage.out
+
+# Node
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.vite/
+.wrangler/
+.dev.vars
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

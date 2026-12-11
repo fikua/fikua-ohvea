@@ -1,0 +1,2 @@
+# Throwaway self-signed P-256 test key, marked as such in the test (not a real key).
+ac7a1233aa5b7f206cd6378efc0e038d2b890248:web/wallet/src/presentation.test.ts:private-key:198

@@ -1,0 +1,75 @@
+name: CI
+
+# Shared workflows: fikua/fikua-ci-workflows (ADR 0018). One Go module for
+# every service (go.mod at the root) and one Node project per web app.
+# On every push to main, once the tests pass, each service publishes its
+# image ghcr.io/fikua/fikua-ohvea-<name> as latest and sha-<short>.
+# Deploying is a separate step in fikua-platform-iac.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    uses: fikua/fikua-ci-workflows/.github/workflows/go-ci.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    with:
+      test-command: go test ./...
+      extra-checks: ./scripts/check-imports.sh
+
+  wallet:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: fikua/fikua-ci-workflows/.github/workflows/node-ci.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    with:
+      working-directory: web/wallet
+      # npm run build runs tsc first, so it is also the typecheck.
+      # --coverage writes coverage/lcov.info, which sonar-project.properties points at.
+      test-command: npx vitest run --coverage
+      sonar: true
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  gitleaks:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    uses: fikua/fikua-ci-workflows/.github/workflows/gitleaks.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+
+  sonar:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: fikua/fikua-ci-workflows/.github/workflows/sonar.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  release:
+    needs: [go, wallet]
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Go services build from the repository root: one module for all.
+          - { image: fikua-ohvea-issuer, context: ., dockerfile: services/issuer/Dockerfile }
+          - { image: fikua-ohvea-relying-party, context: ., dockerfile: services/relying-party/Dockerfile }
+          - { image: fikua-ohvea-wallet-provider, context: ., dockerfile: services/wallet-provider/Dockerfile }
+          - { image: fikua-ohvea-attestation-registry, context: ., dockerfile: services/attestation-registry/Dockerfile }
+          - { image: fikua-ohvea-cert, context: web/cert, dockerfile: web/cert/Dockerfile }
+    uses: fikua/fikua-ci-workflows/.github/workflows/image-release.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    with:
+      image: ${{ matrix.image }}
+      context: ${{ matrix.context }}
+      dockerfile: ${{ matrix.dockerfile }}
+      dockerhub: false
