@@ -6,7 +6,8 @@ func TestRandomTokensAreUnique(t *testing.T) {
 	if a, b := RandomToken(16), RandomToken(16); a == "" || a == b {
 		t.Errorf("tokens %q and %q must be non-empty and distinct", a, b)
 	}
-	if GenerateNonce() == GenerateNonce() {
+	first, second := GenerateNonce(), GenerateNonce()
+	if first == second {
 		t.Error("nonces must be distinct")
 	}
 }
