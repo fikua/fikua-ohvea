@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"html/template"
 	"net/http"
-	"strings"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
@@ -194,16 +193,9 @@ func (h *Handler) identifyComplete(w http.ResponseWriter, r *http.Request) {
 //     JS (app.js drives navigation via the JSON "redirect" field, never
 //     document.cookie) — no reason to expose it to script, every reason
 //     not to (XSS exfiltration).
-//   - Secure based on h.baseURL's scheme rather than the inbound request's
-//     own r.TLS: this service sits behind a TLS-terminating reverse proxy
-//     (Traefik), so the connection reaching this process is plain HTTP
-//     even in production and r.TLS would wrongly read as insecure.
-//     h.baseURL is this service's own externally-visible identifier
-//     (FIKUA_BASE_URL, "https://issuer.fikua.com" by default) and is already
-//     authoritative elsewhere in this codebase (e.g. the `iss` claim) —
-//     using it here means local `make run` (baseURL defaults aside, a
-//     dev override would use an http:// baseURL) still gets a cookie the
-//     browser will actually store.
+//   - Secure always: browsers store a Secure cookie on https:// and on
+//     http://localhost (a secure context), which covers production behind
+//     Traefik and local `make run`.
 //   - SameSite=Lax: the browser navigation this cookie must survive is the
 //     frontend's own window.location.href to /authorize — a same-site,
 //     top-level GET, which Lax always sends; Strict would too, but Lax is
@@ -223,7 +215,7 @@ func (h *Handler) setIdentifiedCookie(w http.ResponseWriter, value string) {
 		Path:     "/oid4vci/v1/authorize",
 		MaxAge:   60,
 		HttpOnly: true,
-		Secure:   strings.HasPrefix(h.baseURL, "https://"),
+		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
 	})
 }
