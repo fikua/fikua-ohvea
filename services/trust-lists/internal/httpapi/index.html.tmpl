@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Llistes de confiança de Fikua Ohvea</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 62rem; margin: 2rem auto; padding: 0 1rem; color: #1b1b1b; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #ddd; vertical-align: top; }
+  code { font-size: .85em; word-break: break-all; }
+  .aviso { background: #fff4d6; padding: .6rem .9rem; border-left: 4px solid #d99a00; }
+</style>
+</head>
+<body>
+<h1>Llistes de confiança de Fikua Ohvea</h1>
+<p class="aviso"><strong>Simulació.</strong> Aquestes llistes les publica el laboratori Fikua Ohvea per provar l'ecosistema europeu d'identitat digital. No tenen cap valor legal i cap de les entitats és real.</p>
+<p>L'operador de l'esquema és <strong>{{.Operator}}</strong>. Cada llista és una Llista d'Entitats de Confiança (LoTE, ETSI TS 119 602 V1.1.1) en JSON, signada amb JAdES compacte. La llista <a href="/lote/lists">lists</a> apunta a totes les altres.</p>
+<table>
+<thead><tr><th>Llista</th><th>Tipus</th><th>Seqüència</th><th>Emesa</th><th>Propera actualització</th><th>Enllaços</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr>
+<td><strong>{{.Name}}</strong><br>{{.Title}}</td>
+<td><code>{{.LoTEType}}</code></td>
+{{if .Issued}}<td>{{.Sequence}}</td><td>{{.IssueDate}}</td><td>{{.NextUpdate}}</td>
+<td><a href="/lote/{{.Name}}">signada (JWS)</a><br><a href="/lote/{{.Name}}.json">JSON</a><br><a href="/lote/{{.Name}}/history">historial</a></td>
+{{else}}<td colspan="4">encara no emesa</td>{{end}}
+</tr>
+{{end}}</tbody>
+</table>
+<p>Cada versió emesa es pot descarregar amb <code>/lote/{llista}/{seqüència}</code>. El detall està al README del servei.</p>
+</body>
+</html>

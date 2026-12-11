@@ -1,0 +1,92 @@
+# trust-lists
+
+The simulated **scheme operator** of Fikua Ohvea. It builds, signs and publishes the Lists of Trusted Entities (LoTE, ETSI TS 119 602 V1.1.1) of the Ohvea trust framework, so wallets, issuers and relying parties can find their trust anchors. Everything is a simulation: no entity, address or phone number is real.
+
+This version publishes **JSON LoTEs signed with compact JAdES Baseline B** (Annexes D to H require it). The List of Trusted Lists (LoTL) and the Trusted List (TS 119 612, XML, XAdES) will be new list kinds (`model.Kind`) with their own builder and signer, not a rewrite.
+
+## Lists
+
+All lists are signed by *Sandbox EU Scheme Operator (TEST)*, scheme territory `EU`, with the credential `sandbox-eu-scheme-operator-ohvea-002` of Fikua Sign.
+
+| Name (URL id) | Profile | LoTEType | Entity (one service each) |
+| --- | --- | --- | --- |
+| `pid-providers` | Annex D | `http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList` | Sandbox PID Provider (TEST), seal certificate |
+| `pub-eaa-providers` | Annex H | `http://uri.etsi.org/19602/LoTEType/EUPubEAAProvidersList` | Sandbox PuB-EAA Provider (TEST), seal certificate |
+| `wallet-providers` | Annex E | `http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList` | Sandbox Wallet Provider (TEST), wallet certificate |
+| `access-certificate-providers` | Annex F | `http://uri.etsi.org/19602/LoTEType/EUWRPACProvidersList` | Sandbox Access Certificate Authority (TEST): the issuing CA `Sandbox Access CA OHVEA (TEST)`, never the root |
+| `registration-certificate-providers` | Annex G | `http://uri.etsi.org/19602/LoTEType/EUWRPRCProvidersList` | Sandbox Registration Certificate Provider (TEST), seal certificate |
+| `rulebook-padro-barcelona` | own | `https://ohvea-trust.fikua.com/lote-type/rulebook-eaa-providers` | Sandbox EAA Provider (TEST), seal certificate |
+| `lists` | own (list of lists) | `https://ohvea-trust.fikua.com/lote-type/list-of-lotes` | none: `PointersToOtherLoTE` points to the six lists above |
+
+The **QEAA provider has no LoTE**: its seal chains to a CA of the Trusted List (qualified), which is the trust source for qualified attestations.
+
+### The rulebook list
+
+`rulebook-padro-barcelona` is a profile of our own for the non-qualified EAA of the rulebook `urn:fikua:padro:barcelona:1`. ARF 6.3.2.4 lets a rulebook define its trust anchors, and a LoTE is the recommended way. Its identifiers are under `https://ohvea-trust.fikua.com/` (they are identifiers, they do not change with `TRUST_LISTS_BASE_URL`):
+
+- LoTEType `.../lote-type/rulebook-eaa-providers`
+- StatusDeterminationApproach `.../status-determination/rulebook-eaa-providers`: the scheme operator lists the providers the rulebook owner approved.
+- SchemeTypeCommunityRules `.../scheme-rules/rulebook-eaa-providers`
+- ServiceTypeIdentifier `.../service-type/eaa-issuance`
+
+The list of lists uses `.../lote-type/list-of-lotes`, `.../status-determination/list-of-lotes` and `.../scheme-rules/list-of-lotes`. Like the rulebook list it keeps no history and no service status (as Annexes D to G).
+
+## What the annexes fix, and what we chose
+
+Fixed by each annex (tested): LoTEVersionIdentifier 1, the LoTEType, StatusDeterminationApproach and SchemeTypeCommunityRules URIs of Annex C, SchemeTerritory `EU`, the ServiceTypeIdentifier (`.../SvcType/<kind>/Issuance`; our services issue), no `HistoricalInformationPeriod`, a pointer to the list itself, no `ServiceStatus` nor `StatusStartingTime`, `TETradeName` = organizationIdentifier of the certificate, the `.../ListOfTrustedEntities/<kind>/ES` URI in `TEInformationURI`, a history URI in `SchemeInformationURI`, a maximum of 6 months between issue and next update.
+
+**Annex H (PuB-EAA) is different**, and we follow it: `HistoricalInformationPeriod` is `65535`, there is no pointer to the list itself, `ServiceStatus` is `.../PubEAAProvidersList/SvcStatus/notified` with a `StatusStartingTime`, `TETradeName` also carries a law reference (`OJ:ES:SANDBOX-SIMULATION`, a made-up one), the member state URI goes in the TE electronic address, and `SchemeInformationURI` has only the information URI. The status starting time is a fixed date in `lists.yaml`: the annex says a status time shall not be before the issue date, which a fixed date does not keep after a re-issue. A registrar will have to set it when it changes the status.
+
+Open values we chose:
+
+- Language: `en` only. Scheme name `EU:<title>` (clause 6.3.6).
+- Scheme operator: `mailto:hola@fikua.com` and the web site `https://fikua.com/`; a postal address marked `SIMULATION`.
+- Scheme information URI: the base URL (`TRUST_LISTS_BASE_URL`, default `https://ohvea-trust.fikua.com`) and `<base>/lote/<name>/history` for the previous instances. Distribution point: `<base>/lote/<name>`.
+- `PolicyOrLegalNotice`: a `LoTELegalNotice` saying this is a simulation. The JSON schema types it as a plain string, not a multilingual one.
+- TE contact: `hola@fikua.com`, the placeholder phone `tel:+34000000000`, the postal address of the operator, information URL `https://fikua.com/`; member state `ES`.
+- The Sandbox Access CA has no organizationIdentifier in its certificate, so it has no `TETradeName` (the annex asks for one only where it exists).
+- Pointer `MimeType`: Annex C registers none, so `application/jose` (RFC 7515 media type of a JWS) is used.
+- Pointers carry the list signer certificate as ServiceDigitalIdentity (X509Certificates).
+- `NextUpdate` = issue + 6 months for every list (the maximum of the annexes, also used for the lists of our own).
+- Annex G and Annex C.2.2 write `WRPRCrovidersList` (sic) in the status determination URI; it is used as registered.
+
+## Issuing
+
+At start and then every 24 h (`TRUST_LISTS_INTERVAL`; after a failed pass, every 5 min), each list is built and a new version is issued, with sequence number +1 (the first is 1) and a new `ListIssueDateTime`, only when the **content** (entities and pointers, not the dates) changed, or `NextUpdate` is less than 30 days away. Before signing, the JSON is **validated against the official ETSI JSON schema** (draft-07, embedded in `internal/schema/files` with its licence). After signing, the signature is checked against the list signer certificate (and the payload against the LoTE) before the version is stored. The signing certificate must have C = SchemeTerritory and O = SchemeOperatorName (clause 6.8.0): checked at start.
+
+`data/lists.yaml` is the source of truth, reviewed by PR; `data/certs/` holds the public certificates (named by role). At start the service parses each certificate and compares it with the entity: TE name = organizationName, `organization_identifier` = organizationIdentifier. A mismatch stops the service. A later registrar will replace the YAML: the model (`internal/model`) does not depend on it.
+
+## HTTP (public, read-only)
+
+| Route | |
+| --- | --- |
+| `GET /` | index page (Catalan) |
+| `GET /lote/{name}` | current signed LoTE, compact JWS, `application/jose` |
+| `GET /lote/{name}.json` | current unsigned JSON, indented, for humans |
+| `GET /lote/{name}/history` | versions of the list (JSON) |
+| `GET /lote/{name}/{sequence}` | a past signed version |
+| `GET /health` | `application/health+json` |
+
+## Configuration
+
+| Variable | Default | |
+| --- | --- | --- |
+| `ADDR` | `:8080` | |
+| `TRUST_LISTS_BASE_URL` | `https://ohvea-trust.fikua.com` | base of the URLs inside the lists |
+| `DATABASE_URL` | empty | PostgreSQL (schema `trust_lists`, created at start); empty keeps the versions in memory |
+| `TRUST_LISTS_INTERVAL` | `24h` | |
+| `FIKUA_DSS_URL`, `FIKUA_DSS_CLIENT_ID`, `FIKUA_DSS_CLIENT_SECRET` | | Fikua Sign (CSC v2) and its OAuth2 client |
+| `FIKUA_DSS_CREDENTIAL_ID` | `sandbox-eu-scheme-operator-ohvea-002` | |
+| `FIKUA_DSS_CREDENTIAL_PASSWORD` | | |
+| `TRUST_LISTS_DEV_SIGNER` | | `1` signs with a throw-away key when Fikua Sign is not configured. Local runs only; logs a warning |
+
+Without Fikua Sign and without `TRUST_LISTS_DEV_SIGNER=1` the service refuses to start. Secrets are never logged. The signature is made by `pkg/cscclient` (`SignDoc`, format JAdES).
+
+## Develop
+
+```sh
+make run     # local run on :8080 with the dev signer and no database
+go test ./services/trust-lists/...
+```
+
+The PostgreSQL test runs when `TEST_DATABASE_URL` (set by CI) or `DATABASE_URL` is set.
