@@ -202,6 +202,74 @@ func (c *Client) SignHash(ctx context.Context, hash []byte, hashAlgorithmOID str
 	return base64.RawURLEncoding.DecodeString(out.Signatures[0])
 }
 
+// Signature formats of SignDoc (CSC v2 signature_format). The DSS builds the
+// AdES signature at conformance level baseline B.
+const (
+	// FormatJAdES: compact JAdES, enveloping; the result is the compact JWS.
+	FormatJAdES = "J"
+	// FormatXAdES: enveloped XAdES; the result is the signed XML document.
+	FormatXAdES = "X"
+	// FormatCAdES: detached CAdES; the result is the CMS signature.
+	FormatCAdES = "C"
+)
+
+// es256OID is the CSC signAlgo of ECDSA with SHA-256 (ES256).
+const es256OID = "1.2.840.10045.4.3.2"
+
+// SignDoc authorizes and asks the DSS to build an AdES signature of document
+// (CSC v2 signatures/signDoc, documents mode, conformance level AdES-B-B).
+// For FormatJAdES and FormatXAdES it returns the document with its signature;
+// for FormatCAdES it returns the detached signature.
+func (c *Client) SignDoc(ctx context.Context, document []byte, signatureFormat string) ([]byte, error) {
+	switch signatureFormat {
+	case FormatJAdES, FormatXAdES, FormatCAdES:
+	default:
+		return nil, fmt.Errorf("cscclient: unsupported signature format %q", signatureFormat)
+	}
+	token, err := c.token(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sad, err := c.authorize(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+
+	reqBody, err := json.Marshal(map[string]any{
+		"credentialID": c.cfg.CredentialID,
+		"SAD":          sad,
+		"documents": []map[string]string{{
+			"document":          base64.StdEncoding.EncodeToString(document),
+			"signature_format":  signatureFormat,
+			"conformance_level": "AdES-B-B",
+			"signAlgo":          es256OID,
+		}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	req, err := c.newAuthedRequest(ctx, token, "/csc/v2/signatures/signDoc", reqBody)
+	if err != nil {
+		return nil, err
+	}
+
+	var out struct {
+		DocumentWithSignature []string `json:"DocumentWithSignature"`
+		SignatureObject       []string `json:"SignatureObject"`
+	}
+	if err := c.do(req, &out); err != nil {
+		return nil, fmt.Errorf("cscclient: signing document: %w", err)
+	}
+	results := out.DocumentWithSignature
+	if signatureFormat == FormatCAdES {
+		results = out.SignatureObject
+	}
+	if len(results) != 1 {
+		return nil, fmt.Errorf("cscclient: expected 1 signed result, got %d", len(results))
+	}
+	return base64.StdEncoding.DecodeString(results[0])
+}
+
 func (c *Client) newAuthedRequest(ctx context.Context, token, path string, body []byte) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.BaseURL+path, strings.NewReader(string(body)))
 	if err != nil {

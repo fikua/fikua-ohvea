@@ -1,8 +1,8 @@
 # fikua-dss-csc-client-go
 
 Go client for the Cloud Signature Consortium (CSC) API v2.0, as exposed by
-the [Fikua Digital Signature Service](https://github.com/fikua/fikua-digital-signature-service)
-(`fikua-dss`).
+[Fikua Sign](https://github.com/fikua/fikua-sign-service) (formerly the Fikua
+Digital Signature Service, `fikua-dss`).
 
 Each consumer authenticates as one tenant (`ClientID`/`ClientSecret` +
 `CredentialID`/`CredentialPassword`) and gets a `crypto.Signer` backed by a
@@ -13,7 +13,8 @@ remote-held key, instead of holding private key material in process memory.
 ```text
 .
 ├── client.go   Raw CSC v2.0 calls: OAuth2 token, credentials/info,
-│               credentials/authorize, signatures/signHash
+│               credentials/authorize, signatures/signHash and
+│               signatures/signDoc (JAdES, XAdES, CAdES baseline B)
 ├── signer.go   crypto.Signer adapter over Client, plus LeafDER() for
 │               x5c JOSE header construction
 └── integration_smoke_test.go   Live test against a real DSS instance,
@@ -34,6 +35,10 @@ client := cscclient.New(cscclient.Config{
 signer, err := cscclient.NewSigner(ctx, client)
 // signer implements crypto.Signer; signer.LeafDER(ctx) gets the tenant's
 // own certificate for an x5c header.
+
+// Or let the DSS build the AdES signature (CSC v2 signDoc, baseline B):
+jws, err := client.SignDoc(ctx, lote, cscclient.FormatJAdES) // compact JAdES, enveloping
+tl, err := client.SignDoc(ctx, tlXML, cscclient.FormatXAdES) // enveloped XAdES
 ```
 
 ## Why this exists
