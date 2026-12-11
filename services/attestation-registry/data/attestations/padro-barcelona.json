@@ -20,7 +20,7 @@
     "id": "urn:fikua:padro:barcelona:1",
     "catalogueId": "f91b64f9-67ce-4c25-85e2-c8acb71c4f0a",
     "version": "0.1",
-    "rulebookUri": "https://attestation-registry.fikua.com/rulebooks/urn:fikua:padro:barcelona:1",
+    "rulebookUri": "https://ohvea-attestation-registry.fikua.com/rulebooks/urn:fikua:padro:barcelona:1",
     "trustedAuthorities": [],
     "attestationLoS": "iso_18045_moderate",
     "bindingType": "key",

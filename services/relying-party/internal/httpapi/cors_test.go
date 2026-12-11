@@ -14,7 +14,7 @@ func TestWithCORSSetsHeadersOnOrdinaryRequest(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
-	req.Header.Set("Origin", "https://wallet.fikua.com")
+	req.Header.Set("Origin", "https://ohvea-wallet.fikua.com")
 	rec := httptest.NewRecorder()
 
 	WithCORS(next).ServeHTTP(rec, req)
@@ -43,7 +43,7 @@ func TestWithCORSShortCircuitsPreflight(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodOptions, "/oid4vp/v1/session", nil)
-	req.Header.Set("Origin", "https://wallet.fikua.com")
+	req.Header.Set("Origin", "https://ohvea-wallet.fikua.com")
 	req.Header.Set("Access-Control-Request-Method", "POST")
 	rec := httptest.NewRecorder()
 

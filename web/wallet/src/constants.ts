@@ -1,18 +1,24 @@
+// Build-time configuration (Vite): the hosts of the services the wallet
+// calls. Set VITE_ISSUER_BASE / VITE_WALLET_PROVIDER_BASE when running
+// `npm run build` (or `npm run dev`) to point the wallet at another
+// deployment; the defaults are Fikua Ohvea's.
+const fromEnv = (value: string | undefined, fallback: string): string =>
+    (value || fallback).replace(/\/+$/, '');
+
 // The Credential Issuer. Its own metadata's authorization_servers[0]
-// points at fikua-lab-idp (see protocol.ts's resolveAuthServerUrl) —
-// this constant is never assumed to also be the Authorization Server.
-export const ISSUER_BASE = 'https://issuer.fikua.com';
-// The wallet PWA is served at its own domain's root, wallet.fikua.com —
-// matching the convention issuer.fikua.com/idp.fikua.com/
-// attestation-registry.fikua.com already follow. location.origin alone
-// is correct here since there is no /wallet subpath to account for
-// anymore (see wrangler.toml / src/worker/index.ts).
+// names the Authorization Server (the issuer's own in Fikua Ohvea; see
+// protocol.ts's resolveAuthServerUrl) — this constant is never assumed
+// to also be the Authorization Server.
+export const ISSUER_BASE = fromEnv(import.meta.env.VITE_ISSUER_BASE, 'https://ohvea-issuer.fikua.com');
+// The wallet PWA is served at its own domain's root
+// (https://ohvea-wallet.fikua.com), so location.origin alone is correct.
 export const WALLET_BASE = location.origin;
 
-// Wallet Provider (Fikua Lab) — issues the Wallet Instance Attestation.
-// Standalone Go service, signs via the Fikua DSS. The wallet requests a
-// WP-signed WIA here; falls back to self-signed if offline.
-export const WALLET_PROVIDER_BASE = 'https://wallet-attestations.fikua.com/wallet-provider';
+// Wallet Provider — issues the Wallet Instance Attestation. Standalone Go
+// service, signs via Fikua Sign. The wallet requests a WP-signed WIA here;
+// falls back to self-signed if offline.
+export const WALLET_PROVIDER_BASE =
+    fromEnv(import.meta.env.VITE_WALLET_PROVIDER_BASE, 'https://ohvea-wallet-provider.fikua.com') + '/wallet-provider';
 
 export const DB_NAME = 'fikua-wallet';
 export const DB_VERSION = 1;

@@ -17,9 +17,9 @@ services/
   attestation-registry/   Catalogue of Attestations (rulebooks, schemes, type metadata)
   trust-lists/            Scheme operator: builds, signs and publishes the Lists of Trusted Entities
 web/
-  wallet/                 Wallet Instance (web)
+  wallet/                 Wallet Instance (web, Vite + PWA, served by nginx)
   cert/                   certificate enrolment page (mTLS)
-  landing/                landing page
+  landing/                landing page (static, served by nginx)
 e2e/                      OpenID conformance suite runs                  — planned
 ```
 
@@ -45,9 +45,25 @@ Each service keeps its own README with its configuration. The Go Dockerfiles bui
 docker build -f services/issuer/Dockerfile .
 ```
 
+## Hosts
+
+Every component has a prefixed sub-domain of `fikua.com` and its own image. The defaults of the services and of the wallet already point at them:
+
+| Component | Host | Image |
+|---|---|---|
+| landing (`web/landing`) | `ohvea.fikua.com` | `fikua-ohvea-landing` |
+| issuer (with its authorization server) | `ohvea-issuer.fikua.com` | `fikua-ohvea-issuer` |
+| relying party (OID4VP verifier + OpenID Provider) | `ohvea-relying-party.fikua.com` | `fikua-ohvea-relying-party` |
+| wallet provider | `ohvea-wallet-provider.fikua.com` | `fikua-ohvea-wallet-provider` |
+| attestation registry | `ohvea-attestation-registry.fikua.com` | `fikua-ohvea-attestation-registry` |
+| trust lists | `ohvea-trust.fikua.com` | `fikua-ohvea-trust-lists` |
+| wallet (`web/wallet`) | `ohvea-wallet.fikua.com` | `fikua-ohvea-wallet` |
+
+The signing services are the platform's: Fikua Sign (`dss.fikua.com`) and the PKI (`pki.fikua.com`). The wallet reads its hosts at build time (`VITE_ISSUER_BASE`, `VITE_WALLET_PROVIDER_BASE`, see `web/wallet/README.md`). `web/cert` (`cert.fikua.com`) is deployed on its own until it moves into Fikua Sign.
+
 ## Images
 
-On every push to `main`, CI publishes `ghcr.io/fikua/fikua-ohvea-<service>` with the tags `latest` and `sha-<short>`. Deploying is done in `fikua-platform-iac`.
+On every push to `main`, CI publishes `ghcr.io/fikua/fikua-ohvea-<name>` (the services, `wallet`, `landing` and `cert`) with the tags `latest` and `sha-<short>`. All of them deploy together, from the same `sha-<short>`. Deploying is done in `fikua-platform-iac`.
 
 ## License
 

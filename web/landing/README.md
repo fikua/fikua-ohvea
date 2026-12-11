@@ -1,47 +1,33 @@
-# Fikua Digital Identity Lab — Landing page
+# Fikua Ohvea — Landing page
 
-Landing page for the Fikua Digital Identity Lab, the OpenID Foundation
-conformance and EUDI ARF playground. Served at **<https://lab.fikua.com>**.
+Landing page of Fikua Ohvea, the lab of the European digital identity
+ecosystem. Served at **<https://ohvea.fikua.com>** (nginx, image
+`ghcr.io/fikua/fikua-ohvea-landing`).
 
 ## What lives here
 
 ```text
 .
-├── index.html      Landing page
-├── style.css       Page styles
-├── app.js          Theme toggle
-├── favicon.svg
-└── shared/         Vendored assets shared across all *.lab.fikua.com frontends
-    ├── favicon.svg
-    ├── 404.html
-    └── 50x.html
+├── public/         the site, copied as is into the image
+│   ├── index.html
+│   ├── style.css
+│   ├── app.js      Theme toggle
+│   ├── favicon.svg
+│   └── shared/     404.html, 50x.html, favicon
+├── nginx.conf      nginx template of the image (/healthz, error pages, OTel)
+└── Dockerfile
 ```
 
-The site is **fully static** — no build step. Cloudflare Workers serves
-the directory as-is.
+The site is **fully static** — no build step.
 
 ## Hosting
 
-- **Production:** Cloudflare Workers Static Assets (project
-  `fikua-lab-landing`), custom domain `lab.fikua.com`.
-- **DNS:** managed via OpenTofu in
-  [`fikua-platform-iac/tofu/cloudflare/`](https://github.com/fikua/fikua-platform-iac).
-- **Local preview:** open `index.html` directly, or
-  `npx wrangler dev` once you `npm i -g wrangler`.
-
-## Releases
-
-Every push to `main` is deployed automatically by the Workers project's
-GitHub integration; pull requests get a preview URL.
-
-## Architecture decisions
-
-- ADR 0008 — Fikua Lab frontends on Cloudflare Workers
-  (`fikua-platform-iac/docs/adrs/0008-fikua-lab-frontends-on-cloudflare-workers.md`)
-- Why subdomain-per-component (and not paths): OID4VC issuer URLs are
-  hard-coded into `.well-known/openid-credential-issuer` and into
-  every credential offer already in the wild.
+- **Production:** `fikua-platform-iac/projects/fikua-ohvea`, behind Traefik;
+  DNS in `fikua-platform-iac/tofu/`. CI publishes the image on every push to
+  `main`.
+- **Local preview:** `docker build -t fikua-ohvea-landing . && docker run --rm -p 8080:8080 fikua-ohvea-landing`,
+  or open `public/index.html`.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](../../LICENSE).

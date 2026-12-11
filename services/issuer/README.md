@@ -41,9 +41,9 @@ wallet's first proof-JWT nonce) and `client_id`.
 | --- | --- | --- |
 | `ADDR` | `:8080` | listen address |
 | `BASE_PATH` | *(empty)* | prefix the static UI is mounted under |
-| `FIKUA_BASE_URL` | `https://issuer.fikua.com` | Credential Issuer identifier **and** authorization server identifier (`iss`/`aud` of access tokens) |
+| `FIKUA_BASE_URL` | `https://ohvea-issuer.fikua.com` | Credential Issuer identifier **and** authorization server identifier (`iss`/`aud` of access tokens) |
 | `FIKUA_CERTS_DIR` | `./certs` | `as-key.pem` (required: access-token key, EC P-256), `root-ca.crt` (optional: Wallet Provider trust anchor for client attestation; absent = any self-consistent attestation accepted), `issuer-cert.pem` + `issuer-key.pem` (credential signing key when `FIKUA_DSS_URL` is unset) |
-| `FIKUA_ATTESTATION_REGISTRY_URL` | `https://attestation-registry.fikua.com` | scheme catalogue source |
+| `FIKUA_ATTESTATION_REGISTRY_URL` | `https://ohvea-attestation-registry.fikua.com` | scheme catalogue source |
 | `FIKUA_ISSUABLE_SCHEMES` | `urn:eudi:pid:1,urn:fikua:padro:barcelona:1` | schemes this issuer builds configurations for (the identification form renders their claims) |
 | `FIKUA_DSS_URL`, `FIKUA_DSS_CLIENT_ID`, `FIKUA_DSS_CLIENT_SECRET`, `FIKUA_DSS_CREDENTIAL_ID`, `FIKUA_DSS_CREDENTIAL_PASSWORD` | *(unset)* | remote credential signing via the Fikua DSS |
 | `FIKUA_DB_URL` | *(unset)* | Postgres DSN for issuance records |
@@ -127,7 +127,7 @@ This repository does not deploy. Production is
 merging it deploys (fikua-docs ADR 0019). No VPS or Cloudflare Access secret
 is needed here.
 
-Public at `https://issuer.fikua.com` — a plain Cloudflare-proxied A
+Public at `https://ohvea-issuer.fikua.com` — a plain Cloudflare-proxied A
 record straight to Traefik, same pattern as `fikua-lab-attestation-registry`.
 No Cloudflare Access, no Tunnel, no Worker in front.
 

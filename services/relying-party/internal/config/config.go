@@ -65,9 +65,9 @@ type Config struct {
 func Load() Config {
 	return Config{
 		Addr:                    ListenAddr(),
-		BaseURL:                 getenv("FIKUA_BASE_URL", "https://idp.fikua.com"),
+		BaseURL:                 getenv("FIKUA_BASE_URL", "https://ohvea-relying-party.fikua.com"),
 		CertsDir:                getenv("FIKUA_CERTS_DIR", "./certs"),
-		VerifierBaseURL:         getenv("FIKUA_VERIFIER_BASE_URL", getenv("FIKUA_BASE_URL", "https://idp.fikua.com")),
+		VerifierBaseURL:         getenv("FIKUA_VERIFIER_BASE_URL", getenv("FIKUA_BASE_URL", "https://ohvea-relying-party.fikua.com")),
 		DSSURL:                  getenv("FIKUA_DSS_URL", ""),
 		DSSClientID:             getenv("FIKUA_DSS_CLIENT_ID", ""),
 		DSSClientSecret:         getenv("FIKUA_DSS_CLIENT_SECRET", ""),

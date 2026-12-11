@@ -62,7 +62,7 @@ to start rather than sign with a throwaway CA nobody trusts) or remote via
 a Fikua Digital Signature Service CSC v2.0 instance (`internal/cscclient`,
 when `FIKUA_DSS_URL` is set — the default for every real deployment).
 What remains before a production cutover:
-pointing the real `issuer.fikua.com` hostname/DNS at this service instead
+pointing the real `ohvea-issuer.fikua.com` hostname/DNS at this service instead
 of the Java issuer.
 
 ## Architecture
@@ -121,7 +121,7 @@ This repository does not deploy. Production is
 merging it deploys (fikua-docs ADR 0019). No VPS or Cloudflare Access secret
 is needed here.
 
-Public at `issuer.fikua.com` — a plain Cloudflare-proxied A record
+Public at `ohvea-issuer.fikua.com` — a plain Cloudflare-proxied A record
 straight to Traefik, same pattern as `fikua-lab-attestation-registry`.
 No Tunnel, no Cloudflare Access, no Worker in front.
 

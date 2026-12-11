@@ -38,7 +38,7 @@ services:
       # *.fikua.com wildcard already configured on the `cloudflare`
       # certResolver — no new ACME request needed.
       traefik.enable: "true"
-      traefik.http.routers.attestation-registry.rule: "Host(`attestation-registry.fikua.com`)"
+      traefik.http.routers.attestation-registry.rule: "Host(`ohvea-attestation-registry.fikua.com`)"
       traefik.http.routers.attestation-registry.entrypoints: "websecure"
       traefik.http.routers.attestation-registry.tls: "true"
       traefik.http.routers.attestation-registry.service: "attestation-registry"

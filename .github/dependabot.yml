@@ -16,6 +16,8 @@ updates:
       - /services/attestation-registry
       - /services/trust-lists
       - /web/cert
+      - /web/wallet
+      - /web/landing
     schedule:
       interval: weekly
   - package-ecosystem: github-actions

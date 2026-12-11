@@ -72,7 +72,7 @@ type Service struct {
 }
 
 // NewService builds a Service. baseURL is this issuer's own Credential
-// Issuer identifier (e.g. "https://issuer.fikua.com"), used as both the
+// Issuer identifier (e.g. "https://ohvea-issuer.fikua.com"), used as both the
 // SD-JWT/mdoc `iss`/docType binding and the expected proof/DPoP JWT
 // `aud`/`htu`. tokens verifies the access tokens presented at the
 // protected endpoints, against the in-process authorization server's key.

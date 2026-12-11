@@ -70,6 +70,9 @@ jobs:
           - { image: fikua-ohvea-wallet-provider, context: ., dockerfile: services/wallet-provider/Dockerfile }
           - { image: fikua-ohvea-attestation-registry, context: ., dockerfile: services/attestation-registry/Dockerfile }
           - { image: fikua-ohvea-trust-lists, context: ., dockerfile: services/trust-lists/Dockerfile }
+          # Web apps build from their own folder.
+          - { image: fikua-ohvea-wallet, context: web/wallet, dockerfile: web/wallet/Dockerfile }
+          - { image: fikua-ohvea-landing, context: web/landing, dockerfile: web/landing/Dockerfile }
           - { image: fikua-ohvea-cert, context: web/cert, dockerfile: web/cert/Dockerfile }
     uses: fikua/fikua-ci-workflows/.github/workflows/image-release.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
     with:

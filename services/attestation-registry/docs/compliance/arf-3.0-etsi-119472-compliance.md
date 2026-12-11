@@ -454,7 +454,7 @@ trust anchor instead of SHOULD, Commission-published verifiability).
   NFR-A-01) — Altia serves published artifacts from a CDN under an
   immutable, content-hashed caching policy, decoupling read availability
   from the registry's own uptime. This registry is served directly by
-  Traefik at `attestation-registry.fikua.com` with no CDN layer (see
+  Traefik at `ohvea-attestation-registry.fikua.com` with no CDN layer (see
   `CLAUDE.md` "Deployment"). The version-addressed `/type-metadata` route
   (see [Modeling fix: version-addressed type-metadata](#modeling-fix-version-addressed-type-metadata))
   makes responses cacheable in principle, but nothing currently sits in

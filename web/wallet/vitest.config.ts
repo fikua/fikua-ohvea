@@ -10,7 +10,7 @@ export default defineConfig({
             // lcov is what SonarCloud's sonar.javascript.lcov.reportPaths reads.
             reporter: ['text', 'lcov'],
             include: ['src/**/*.ts'],
-            exclude: ['src/**/*.test.ts', 'src/test/**', 'src/worker/**'],
+            exclude: ['src/**/*.test.ts', 'src/test/**'],
         },
     },
 });

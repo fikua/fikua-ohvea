@@ -59,7 +59,7 @@ func testHolderJWK(t *testing.T) json.RawMessage {
 }
 
 func TestIssueWIA(t *testing.T) {
-	svc := NewService("https://wallet-attestations.fikua.com", testSigningKey(t), 24*time.Hour)
+	svc := NewService("https://ohvea-wallet-provider.fikua.com", testSigningKey(t), 24*time.Hour)
 	holderJWK := testHolderJWK(t)
 
 	result, err := svc.IssueWIA(IssueWIARequest{ClientID: "wallet-instance-1", JWK: holderJWK})
@@ -93,7 +93,7 @@ func TestIssueWIA(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parsing WIA claims: %v", err)
 	}
-	if iss, _ := token.Issuer(); iss != "https://wallet-attestations.fikua.com" {
+	if iss, _ := token.Issuer(); iss != "https://ohvea-wallet-provider.fikua.com" {
 		t.Errorf("iss = %q, want the service base URL", iss)
 	}
 	sub, ok := token.Subject()
@@ -110,7 +110,7 @@ func TestIssueWIA(t *testing.T) {
 }
 
 func TestIssueWIA_MissingClientID(t *testing.T) {
-	svc := NewService("https://wallet-attestations.fikua.com", testSigningKey(t), 24*time.Hour)
+	svc := NewService("https://ohvea-wallet-provider.fikua.com", testSigningKey(t), 24*time.Hour)
 	_, err := svc.IssueWIA(IssueWIARequest{JWK: testHolderJWK(t)})
 	if err == nil {
 		t.Fatal("expected an error for a missing client_id")
@@ -118,7 +118,7 @@ func TestIssueWIA_MissingClientID(t *testing.T) {
 }
 
 func TestIssueWIA_MissingJWK(t *testing.T) {
-	svc := NewService("https://wallet-attestations.fikua.com", testSigningKey(t), 24*time.Hour)
+	svc := NewService("https://ohvea-wallet-provider.fikua.com", testSigningKey(t), 24*time.Hour)
 	_, err := svc.IssueWIA(IssueWIARequest{ClientID: "wallet-instance-1"})
 	if err == nil {
 		t.Fatal("expected an error for a missing jwk")
@@ -126,7 +126,7 @@ func TestIssueWIA_MissingJWK(t *testing.T) {
 }
 
 func TestIssueWIA_InvalidJWK(t *testing.T) {
-	svc := NewService("https://wallet-attestations.fikua.com", testSigningKey(t), 24*time.Hour)
+	svc := NewService("https://ohvea-wallet-provider.fikua.com", testSigningKey(t), 24*time.Hour)
 	_, err := svc.IssueWIA(IssueWIARequest{ClientID: "wallet-instance-1", JWK: json.RawMessage(`{"not":"a jwk"}`)})
 	if err == nil {
 		t.Fatal("expected an error for an invalid jwk")
@@ -134,7 +134,7 @@ func TestIssueWIA_InvalidJWK(t *testing.T) {
 }
 
 func TestStatus(t *testing.T) {
-	svc := NewService("https://wallet-attestations.fikua.com", testSigningKey(t), 24*time.Hour)
+	svc := NewService("https://ohvea-wallet-provider.fikua.com", testSigningKey(t), 24*time.Hour)
 	status := svc.Status("wallet-instance-1")
 	if status.ID != "wallet-instance-1" {
 		t.Errorf("ID = %q, want %q", status.ID, "wallet-instance-1")
