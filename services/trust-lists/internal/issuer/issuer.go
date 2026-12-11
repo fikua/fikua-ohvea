@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/build"
@@ -96,7 +97,7 @@ func (i *Issuer) LogOnce(ctx context.Context) error {
 		}
 	}
 	if err != nil {
-		slog.ErrorContext(ctx, "issuing lists", "error", err)
+		slog.ErrorContext(ctx, "issuing lists", "error", oneLine(err))
 	}
 	return err
 }
@@ -197,4 +198,10 @@ func sameJSON(a, b []byte) bool {
 		return false
 	}
 	return reflect.DeepEqual(x, y)
+}
+
+// oneLine is err as a single line: the error can carry text from Fikua Sign's
+// response, and a line break in a log value could forge another entry.
+func oneLine(err error) string {
+	return strings.NewReplacer("\r", " ", "\n", " ").Replace(err.Error())
 }

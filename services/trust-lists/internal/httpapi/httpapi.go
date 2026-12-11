@@ -55,6 +55,12 @@ func (h *Handler) known(name string) bool {
 	return false
 }
 
+const (
+	headerCacheControl = "Cache-Control"
+	headerContentType  = "Content-Type"
+	cacheFiveMinutes   = "public, max-age=300"
+)
+
 func notFound(w http.ResponseWriter) { http.Error(w, "not found", http.StatusNotFound) }
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
@@ -62,7 +68,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		notFound(w)
 		return
 	}
-	slog.ErrorContext(r.Context(), "serving a list", "path", r.URL.Path, "error", err)
+	// The route pattern, not the request path: the path is the caller's input.
+	slog.ErrorContext(r.Context(), "serving a list", "route", r.Pattern, "error", err)
 	http.Error(w, "internal error", http.StatusInternalServerError)
 }
 
@@ -78,7 +85,7 @@ func (h *Handler) current(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.Header().Set(headerCacheControl, cacheFiveMinutes)
 	w.Header().Set("ETag", `"`+v.ContentHash[:16]+"-"+strconv.Itoa(v.Sequence)+`"`)
 	if asJSON {
 		var pretty bytes.Buffer
@@ -86,11 +93,11 @@ func (h *Handler) current(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, r, err)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set(headerContentType, "application/json; charset=utf-8")
 		_, _ = w.Write(append(pretty.Bytes(), '\n'))
 		return
 	}
-	w.Header().Set("Content-Type", ContentTypeJOSE)
+	w.Header().Set(headerContentType, ContentTypeJOSE)
 	_, _ = w.Write(v.JWS)
 }
 
@@ -108,8 +115,8 @@ func (h *Handler) past(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	// An issued version never changes.
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.Header().Set("Content-Type", ContentTypeJOSE)
+	w.Header().Set(headerCacheControl, "public, max-age=31536000, immutable")
+	w.Header().Set(headerContentType, ContentTypeJOSE)
 	_, _ = w.Write(v.JWS)
 }
 
@@ -142,8 +149,8 @@ func (h *Handler) history(w http.ResponseWriter, r *http.Request) {
 			Location:          h.builder.Location(name) + "/" + strconv.Itoa(v.Sequence),
 		}
 	}
-	w.Header().Set("Cache-Control", "public, max-age=300")
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set(headerCacheControl, cacheFiveMinutes)
+	w.Header().Set(headerContentType, "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(map[string]any{"list": name, "versions": entries})
 }
 
@@ -189,7 +196,7 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.Header().Set(headerContentType, "text/html; charset=utf-8")
+	w.Header().Set(headerCacheControl, cacheFiveMinutes)
 	_, _ = w.Write(page.Bytes())
 }
