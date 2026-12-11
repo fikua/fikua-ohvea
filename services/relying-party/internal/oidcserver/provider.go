@@ -12,10 +12,8 @@ import (
 )
 
 // BasePath is where this bridge's endpoints are mounted — a namespace of
-// its own, distinct from /oid4vci/v1 (internal/authz's wallet-facing
-// OAuth2 surface) and /oid4vp/v1 (the Verifier's own wallet/frontend
-// endpoints). See internal/authz's package doc for why these two OAuth2
-// surfaces are not merged into one.
+// its own, distinct from /oid4vp/v1 (the Verifier's own wallet/frontend
+// endpoints).
 const BasePath = "/oidc/v1"
 
 // LoginPath is BasePath's own login bridge — see login.go.

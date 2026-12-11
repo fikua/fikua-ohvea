@@ -1,29 +1,23 @@
-// Command idp runs the Fikua Identity Provider: the OAuth2 authorization
-// server for the Fikua Lab EUDI Wallet ecosystem, serving both its OAuth2
-// endpoints and the end-user identification UI from a single Go binary.
+// Command idp runs the Fikua Relying Party: the OID4VP Verifier and the
+// OpenID Provider (OpenID Connect bridge) for the Fikua Lab EUDI Wallet
+// ecosystem, from a single Go binary.
 package main
 
 import (
 	"context"
-	"io/fs"
 	"log"
 	"net/http"
 	"os"
 
 	cscclient "github.com/fikua/fikua-dss-csc-client-go"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/authz"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/config"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/health"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/httpapi"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/issuerclient"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oidcserver"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/telemetry"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/webui"
-	"github.com/fikua/fikua-ohvea/services/relying-party/web"
 )
 
 func main() {
@@ -40,27 +34,11 @@ func main() {
 
 	signingKey, err := fikuacrypto.LoadFromPEM(cfg.CertsDir)
 	if err != nil {
-		log.Fatalf("loading access-token signing key: %v", err)
+		log.Fatalf("loading OpenID Provider signing key: %v", err)
 	}
-	log.Printf("access-token signing key loaded (kid=%s)", signingKey.KID())
-
-	walletProviderAnchor, err := fikuacrypto.LoadWalletProviderAnchor(cfg.CertsDir)
-	if err != nil {
-		log.Fatalf("loading wallet provider trust anchor: %v", err)
-	}
-	if walletProviderAnchor == nil {
-		log.Printf("warning: no root-ca.crt found in %s — accepting any self-consistent client attestation (no Wallet Provider trust pinning)", cfg.CertsDir)
-	}
+	log.Printf("OpenID Provider signing key loaded (kid=%s)", signingKey.KID())
 
 	sessions := session.NewStore()
-	issuer := issuerclient.New(cfg.CredentialIssuerURL)
-	minter := oauth2.NewMinter(signingKey, cfg.BaseURL, cfg.CredentialIssuerURL)
-	authzService := authz.NewService(cfg.BaseURL, sessions, issuer, minter, walletProviderAnchor)
-
-	staticFS, err := fs.Sub(web.StaticFS, "static")
-	if err != nil {
-		log.Fatalf("static assets: %v", err)
-	}
 
 	verifierService, err := loadVerifier(cfg, sessions)
 	if err != nil {
@@ -73,8 +51,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	httpapi.NewHandler(cfg.BaseURL, signingKey, authzService, issuer, verifierService).Routes(mux)
-	webui.NewHandler(staticFS, cfg.BasePath).Routes(mux)
+	httpapi.NewHandler(verifierService).Routes(mux)
 	if oidcBridge != nil {
 		log.Printf("OpenID Connect bridge ready at %s (clients: %s)", oidcserver.BasePath, cfg.OIDCClientsPath)
 		mux.HandleFunc("GET "+oidcserver.LoginPath, oidcBridge.Login.ServeHTTP)
@@ -82,7 +59,7 @@ func main() {
 		mux.Handle(oidcserver.BasePath+"/", http.StripPrefix(oidcserver.BasePath, oidcBridge.Provider))
 	}
 
-	log.Printf("fikua-lab-idp listening on %s (issuing access tokens for %s)", cfg.Addr, cfg.CredentialIssuerURL)
+	log.Printf("fikua-lab-idp listening on %s", cfg.Addr)
 	if err := http.ListenAndServe(cfg.Addr, telemetry.HTTPHandler(httpapi.WithCORS(mux))); err != nil {
 		log.Fatal(err)
 	}

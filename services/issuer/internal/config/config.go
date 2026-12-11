@@ -22,11 +22,18 @@ type Config struct {
 	// services' credentials) — this list is what this issuer has actually
 	// decided to issue, not "whatever the registry happens to publish".
 	IssuableSchemes []string
-	// CertsDir holds issuer-cert.pem + issuer-key.pem for the signing key.
-	// If either is missing, the issuer fails to start (see
-	// internal/crypto.LoadFromPEM) — there is no ephemeral fallback.
-	// Ignored when DSSURL is set — remote signing takes over instead, and
-	// is what every real deployment should use.
+	// CertsDir holds the local key material:
+	//   - issuer-cert.pem + issuer-key.pem, the credential-signing key. If
+	//     either is missing, the issuer fails to start (see
+	//     internal/crypto.LoadFromPEM) — there is no ephemeral fallback.
+	//     Ignored when DSSURL is set — remote signing takes over instead,
+	//     and is what every real deployment should use.
+	//   - as-key.pem, the EC P-256 key the in-process authorization server
+	//     signs access tokens with (always required, never DSS-held; see
+	//     internal/crypto.LoadAuthServerKey).
+	//   - root-ca.crt (optional), the Wallet Provider trust anchor client
+	//     attestations are verified against; absent means any
+	//     self-consistent attestation is accepted.
 	CertsDir string
 	// DSSURL, if non-empty, switches this issuer to remote signing via a
 	// Fikua Digital Signature Service (CSC v2.0) instance at this base URL
@@ -45,14 +52,6 @@ type Config struct {
 	// falls back to an in-memory store (data lost on restart), which is
 	// fine for local development but not for a real deployment.
 	DBURL string
-	// AuthServerURL is the authorization server (fikua-lab-idp) that runs
-	// the OAuth2 authorization_code flow for this issuer: it is
-	// advertised as this issuer's `authorization_servers` metadata entry,
-	// and it is where the access tokens presented at /credential are
-	// verified against — its JWK Set and revoked-token list are both
-	// fetched from here. This used to be this issuer's own base URL, back
-	// when the AS was embedded in this process.
-	AuthServerURL string
 }
 
 // Load reads configuration from environment variables, applying defaults
@@ -72,7 +71,6 @@ func Load() Config {
 		DSSCredentialID:         getenv("FIKUA_DSS_CREDENTIAL_ID", ""),
 		DSSCredentialPassword:   getenv("FIKUA_DSS_CREDENTIAL_PASSWORD", ""),
 		DBURL:                   getenv("FIKUA_DB_URL", ""),
-		AuthServerURL:           getenv("FIKUA_AUTH_SERVER_URL", "https://idp.fikua.com"),
 	}
 }
 

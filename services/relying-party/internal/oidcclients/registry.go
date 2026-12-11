@@ -1,11 +1,8 @@
 // Package oidcclients loads the static registry of OpenID Connect
 // Relying Parties allowed to use this Verifier as their login method.
 //
-// This is deliberately separate from the ATCA client-attestation model
-// internal/oauth2.ClientAttestationValidator uses for the /oid4vci/v1/*
-// wallet-facing endpoints: a wallet proves its identity cryptographically
-// on every request and needs no registry entry at all, but a classic web
-// Relying Party (a Rails app doing browser-based OpenID Connect login,
+// A wallet proves its identity cryptographically on every request and
+// needs no registry entry at all, but a classic web Relying Party (a Rails app doing browser-based OpenID Connect login,
 // the case this package exists for) has no attestation to present — it
 // authenticates the ordinary way, by being a known client_id with
 // registered redirect_uris. Confusing the two models, or trying to make
@@ -46,7 +43,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Client is one Relying Party allowed to use this AS's OpenID Connect
+// Client is one Relying Party allowed to use this OpenID Provider's OpenID Connect
 // endpoints (internal/oidcserver). Every field maps to an RFC 7591 §2
 // client-metadata property of the same meaning.
 type Client struct {
@@ -76,9 +73,7 @@ type Client struct {
 
 	// Scope is RFC 7591 §2's space-delimited scope string — the RP's own
 	// registered DEFAULT/allowed scopes. Must include "openid" — this
-	// registry exists for OpenID Connect clients, not bare OAuth2 ones
-	// (see internal/authz.Service for the latter, which this registry is
-	// not involved in at all). Per-request, the RP may name any ONE of
+	// registry exists for OpenID Connect clients, not bare OAuth2 ones. Per-request, the RP may name any ONE of
 	// this bridge's registered CredentialScope aliases (see LookupCredential
 	// Scope) in its actual /authorize scope parameter to select which
 	// credential that particular login presents — that choice is not
@@ -96,7 +91,7 @@ type Client struct {
 // bridge resolves it to CredentialType/Claims to build the OID4VP
 // session with. Collision-resistant naming (§5.5's own
 // RECOMMENDED) is this catalogue's job, not each RP's — a scope name
-// only has to be unique across this one AS's registered scopes, not
+// only has to be unique across this one OpenID Provider's registered scopes, not
 // globally.
 type CredentialScope struct {
 	// Name is the OIDC scope value a Relying Party's /authorize request

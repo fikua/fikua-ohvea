@@ -10,7 +10,6 @@ import (
 
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/httpapi"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/issuerclient"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 )
@@ -20,14 +19,11 @@ import (
 // trip needed to exercise the HTTP layer these tests cover).
 func newTestServerWithVerifier(t *testing.T) *httptest.Server {
 	t.Helper()
-	issuerSrv := newStubIssuerServer(t, true)
-	issuer := issuerclient.New(issuerSrv.URL)
 	sessions := session.NewStore()
-	signingKey := fikuacrypto.NewTestSigningKey(t)
 	verifierService := verifier.NewService(testBaseURL, fikuacrypto.NewTestRequestSigningKey(t), sessions, verifier.ResponseModeDirectPost)
 
 	mux := http.NewServeMux()
-	httpapi.NewHandler(testBaseURL, signingKey, nil, issuer, verifierService).Routes(mux)
+	httpapi.NewHandler(verifierService).Routes(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv

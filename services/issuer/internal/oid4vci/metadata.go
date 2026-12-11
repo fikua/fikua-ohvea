@@ -6,7 +6,6 @@ package oid4vci
 // /.well-known/openid-credential-issuer.
 type CredentialIssuerMetadata struct {
 	CredentialIssuer                  string         `json:"credential_issuer"`
-	AuthorizationServers              []string       `json:"authorization_servers"`
 	CredentialEndpoint                string         `json:"credential_endpoint"`
 	NonceEndpoint                     string         `json:"nonce_endpoint"`
 	NotificationEndpoint              string         `json:"notification_endpoint"`
@@ -23,11 +22,11 @@ type Display struct {
 }
 
 // BuildCredentialIssuerMetadata assembles the Credential Issuer Metadata
-// document. authServerURL is the separate authorization server
-// (fikua-lab-idp) that runs the authorization_code flow for this issuer —
-// it used to be this issuer's own baseURL, back when the AS was embedded
-// here; a wallet follows authorization_servers to discover PAR/authorize/
-// token, so pointing it anywhere else would strand the flow.
+// document. authorization_servers is deliberately omitted: this issuer
+// runs its own authorization server, and OID4VCI 1.0 Final §12.2.4 says
+// that when the parameter is absent the Credential Issuer's identifier is
+// the Authorization Server identifier, whose RFC 8414 metadata a wallet
+// then fetches from /.well-known/oauth-authorization-server on this host.
 //
 // credential_response_encryption and batch_credential_issuance are
 // deliberately omitted: this issuer does neither request/response
@@ -36,10 +35,9 @@ type Display struct {
 // Final schema also rejects a declared batch_size of 1 (minimum is 2,
 // since a "batch" of one credential isn't a batch), which the Java
 // issuer this was ported from got wrong.
-func BuildCredentialIssuerMetadata(baseURL, authServerURL string, credentialConfigs map[string]any) CredentialIssuerMetadata {
+func BuildCredentialIssuerMetadata(baseURL string, credentialConfigs map[string]any) CredentialIssuerMetadata {
 	return CredentialIssuerMetadata{
 		CredentialIssuer:                  baseURL,
-		AuthorizationServers:              []string{authServerURL},
 		CredentialEndpoint:                baseURL + "/oid4vci/v1/credential",
 		NonceEndpoint:                     baseURL + "/oid4vci/v1/nonce",
 		NotificationEndpoint:              baseURL + "/oid4vci/v1/notification",

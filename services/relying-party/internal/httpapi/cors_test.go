@@ -42,7 +42,7 @@ func TestWithCORSShortCircuitsPreflight(t *testing.T) {
 		called = true
 	})
 
-	req := httptest.NewRequest(http.MethodOptions, "/oid4vci/v1/par", nil)
+	req := httptest.NewRequest(http.MethodOptions, "/oid4vp/v1/session", nil)
 	req.Header.Set("Origin", "https://wallet.fikua.com")
 	req.Header.Set("Access-Control-Request-Method", "POST")
 	rec := httptest.NewRecorder()

@@ -2,12 +2,11 @@
 // single-use nonces its Nonce Endpoint hands out, and credential offers
 // stored for by-reference retrieval. In-memory only.
 //
-// The OAuth2 state that used to live here — PAR requests, authorization
-// codes, access tokens, deferred authorizations awaiting end-user
-// identification — moved to fikua-lab-idp along with the authorization
-// server itself. Access tokens in particular are no longer stored
-// anywhere: they are self-contained RFC 9068 JWTs this issuer verifies
-// offline (see internal/accesstoken).
+// The OAuth2 authorization server's own state (PAR requests, authorization
+// codes, pending identifications, revoked tokens) lives in
+// internal/authserver. Access tokens are not stored anywhere: they are
+// self-contained RFC 9068 JWTs this issuer verifies in-process (see
+// internal/accesstoken).
 package session
 
 import (

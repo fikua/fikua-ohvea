@@ -16,8 +16,7 @@ const authRequestTTL = 5 * time.Minute
 
 // authCodeTTL is deliberately short: the code exists only for the
 // instant between AuthorizeCallback minting it and the RP's own /token
-// call, mirroring internal/authz's authorization_code lifetime
-// philosophy (RFC 6749 §4.1.2 "SHOULD expire shortly").
+// call (RFC 6749 §4.1.2 "SHOULD expire shortly").
 const authCodeTTL = time.Minute
 
 // refreshTokenTTL governs how long a refresh token (issued only to a
@@ -56,10 +55,9 @@ type refreshTokenEntry struct {
 // store holds this bridge's own OpenID Connect session state — AuthRequests,
 // the authorization-code-to-AuthRequest-ID mapping, and refresh tokens.
 // Deliberately separate from session.Store (which already exists for
-// internal/authz and internal/verifier): this state has a different
-// shape (op.AuthRequest, not that package's PAR/auth-code metadata maps)
-// and this package should not need to touch session.Store's internals to
-// add or change its own fields. The two only meet where oidcLogin (see
+// internal/verifier): this state has a different shape (op.AuthRequest,
+// not verification sessions) and this package should not need to touch
+// session.Store's internals to add or change its own fields. The two only meet where oidcLogin (see
 // login.go) reads a session.VerificationSession by ID to learn whether
 // the Verifier has finished.
 type store struct {
@@ -129,8 +127,7 @@ func (s *store) putAuthCode(code, authRequestID string) {
 }
 
 // consumeAuthCode returns and deletes the AuthRequest ID a code was
-// issued for — single-use, matching internal/authz.Service's
-// ConsumeAuthCode philosophy (RFC 6749 §4.1.2: a code MUST NOT be used
+// issued for — single-use (RFC 6749 §4.1.2: a code MUST NOT be used
 // more than once).
 func (s *store) consumeAuthCode(code string) (authRequestID string, ok bool) {
 	s.mu.Lock()

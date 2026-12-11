@@ -1,15 +1,11 @@
-// Package crypto provides the authorization server's EC P-256/ES256
-// access-token signing key, loaded from local PEM files.
+// Package crypto provides this service's EC P-256/ES256 signing keys: the
+// OpenID Provider's local ID Token key (loaded from PEM files), the
+// OID4VP Verifier's remote Request Object key, and the per-session
+// response-encryption keys.
 //
-// Deliberately simpler than fikua-lab-issuer's package of the same name:
-// there is no remote (Fikua DSS / CSC) signing backend here, and no x5c
-// chain. Those exist for the issuer's *credential* signing key, whose
-// trust chains back to an eIDAS-relevant trust anchor relying parties
-// check. This key signs RFC 9068 access tokens, which only ever travel
-// between this AS and the Credential Issuer that fetches this key from
-// /oid4vci/v1/jwks — a plain key with a thumbprint kid is exactly the
-// right amount of ceremony, and paying for a DSS round-trip on every
-// /token call would not buy any trust nobody was asking for.
+// The ID Token key is a plain local key with a thumbprint kid: no remote
+// (Fikua DSS / CSC) backend and no x5c chain, since nothing outside this
+// ecosystem validates it against an eIDAS trust anchor.
 package crypto
 
 import (
@@ -17,7 +13,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"os"
@@ -27,29 +22,28 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 )
 
-// Algorithm is the JWS algorithm this authorization server signs access
-// tokens with — ES256 throughout, matching every other signature in this
-// ecosystem.
+// Algorithm is the JWS algorithm this service signs ID Tokens with —
+// ES256 throughout, matching every other signature in this ecosystem.
 var Algorithm = jwa.ES256()
 
-// SigningKey is the AS's local EC P-256 access-token signing key, paired
-// with the public JWK served at /oid4vci/v1/jwks.
+// SigningKey is the local EC P-256 ID Token signing key, paired with its
+// public JWK.
 type SigningKey struct {
 	kid     string
 	private *ecdsa.PrivateKey
 	public  jwk.Key
 }
 
-// LoadFromPEM loads the access-token signing key from
-// <certsDir>/idp-key.pem, with <certsDir>/idp-cert.pem alongside it.
-// There is no ephemeral fallback: a key regenerated on every restart
-// would silently invalidate every access token already in flight and
-// every JWKS response the Credential Issuer has cached, which fails as a
-// mystery 401 rather than as a startup error somebody can read.
+// LoadFromPEM loads the ID Token signing key from
+// <certsDir>/idp-key.pem. There is no ephemeral fallback: a key
+// regenerated on every restart would silently invalidate every ID Token
+// in flight and every JWKS response a Relying Party has cached, which
+// fails as a mystery login error rather than as a startup error somebody
+// can read.
 func LoadFromPEM(certsDir string) (*SigningKey, error) {
 	keyPath := filepath.Join(certsDir, "idp-key.pem")
 	if !fileExists(keyPath) {
-		return nil, fmt.Errorf("crypto: no access-token signing key configured — place idp-key.pem in %s", certsDir)
+		return nil, fmt.Errorf("crypto: no ID Token signing key configured — place idp-key.pem in %s", certsDir)
 	}
 
 	keyPEM, err := os.ReadFile(keyPath)
@@ -123,17 +117,6 @@ func (k *SigningKey) Signer() crypto.Signer {
 // PublicJWK returns the key's public JWK (kid/alg/use already set).
 func (k *SigningKey) PublicJWK() jwk.Key {
 	return k.public
-}
-
-// JWKSetJSON returns the public JWK Set as served at /oid4vci/v1/jwks:
-// {"keys": [<public JWK>]}. This is what the Credential Issuer fetches
-// to verify the access tokens this AS mints.
-func (k *SigningKey) JWKSetJSON() ([]byte, error) {
-	set := jwk.NewSet()
-	if err := set.AddKey(k.public); err != nil {
-		return nil, err
-	}
-	return json.Marshal(set)
 }
 
 func fileExists(path string) bool {

@@ -54,7 +54,7 @@ func generateTestECKey(t tHelper) *ecdsa.PrivateKey {
 // production deliberately has no ephemeral-key fallback, so tests go
 // through the same file-loading path rather than a separate code path
 // that could drift from it). Shared by internal/httpapi and
-// internal/oidcserver's test suites, which both need an AS signing key
+// internal/oidcserver's test suites, which both need a signing key
 // with no real production key material.
 func NewTestSigningKey(t tHelper) *SigningKey {
 	t.Helper()

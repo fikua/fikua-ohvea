@@ -1,18 +1,19 @@
 // Package httpapi exposes the issuer's JSON API: OID4VCI Credential
-// Issuer metadata, the nonce and credential endpoints, and issuance
-// triggering/listing. Credential configurations are sourced from
-// fikua-lab-attestation-registry via internal/credentialconfig.
-//
-// The OAuth2 endpoints this used to serve (PAR, authorize, token, and the
-// identification flow behind them) moved to fikua-lab-idp; the metadata
-// document below now points wallets there via authorization_servers.
+// Issuer metadata, the nonce and credential endpoints, issuance
+// triggering/listing, and the endpoints of the in-process OAuth 2.0
+// Authorization Server (RFC 8414 metadata, PAR, authorize, token, and the
+// end-user identification flow behind /authorize). Credential
+// configurations are sourced from fikua-lab-attestation-registry via
+// internal/credentialconfig.
 package httpapi
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/credentialconfig"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/health"
@@ -23,28 +24,29 @@ import (
 
 // Handler serves the issuer's JSON API.
 type Handler struct {
-	baseURL string
-	// authServerURL is the authorization server (fikua-lab-idp) wallets
-	// are sent to for the authorization_code flow, advertised as this
-	// issuer's authorization_servers entry.
-	authServerURL   string
+	baseURL         string
 	cache           *registryclient.Cache
 	issuableSchemes []string
 	issuerKey       *fikuacrypto.SigningKey
 	issuance        *issuance.Service
 	openAPISpec     []byte
+	// authServer and authServerKey are the in-process OAuth 2.0
+	// Authorization Server and its access-token signing key (whose public
+	// JWK Set is served at /oid4vci/v1/as/jwks).
+	authServer    *authserver.Service
+	authServerKey *fikuacrypto.SigningKey
 }
 
-// NewHandler builds an httpapi Handler. authServerURL is the
-// authorization server this issuer delegates the OAuth2 flow to; cache is
-// the attestation-registry scheme cache this issuer builds its credential
+// NewHandler builds an httpapi Handler. authServer is the in-process
+// authorization server and authServerKey its access-token signing key;
+// cache is the attestation-registry scheme cache this issuer builds its credential
 // configurations from; issuableSchemes is the explicit allowlist of
 // scheme ids to build configurations for (the registry may define schemes
 // this issuer isn't meant to issue); issuerKey signs credentials and
 // serves the JWK Set; issuanceService implements the OID4VCI flows;
 // openAPISpec is served at /openapi.yaml and rendered by /swagger.
-func NewHandler(baseURL, authServerURL string, cache *registryclient.Cache, issuableSchemes []string, issuerKey *fikuacrypto.SigningKey, issuanceService *issuance.Service, openAPISpec []byte) *Handler {
-	return &Handler{baseURL: baseURL, authServerURL: authServerURL, cache: cache, issuableSchemes: issuableSchemes, issuerKey: issuerKey, issuance: issuanceService, openAPISpec: openAPISpec}
+func NewHandler(baseURL string, cache *registryclient.Cache, issuableSchemes []string, issuerKey *fikuacrypto.SigningKey, issuanceService *issuance.Service, authServer *authserver.Service, authServerKey *fikuacrypto.SigningKey, openAPISpec []byte) *Handler {
+	return &Handler{baseURL: baseURL, cache: cache, issuableSchemes: issuableSchemes, issuerKey: issuerKey, issuance: issuanceService, authServer: authServer, authServerKey: authServerKey, openAPISpec: openAPISpec}
 }
 
 // Routes registers this handler's endpoints on mux.
@@ -54,11 +56,6 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /oid4vci/v1/jwks", h.jwks)
 	mux.HandleFunc("GET /oid4vci/v1/issuance", h.listIssuanceRecords)
 	mux.HandleFunc("POST /oid4vci/v1/issuance", h.triggerIssuance)
-	// Consumed by fikua-lab-idp at /authorize, to resolve a credential
-	// offer's issuer_state back to the record that produced it — the one
-	// lookup the authorization server cannot do on its own now that the
-	// record store lives only here.
-	mux.HandleFunc("GET /oid4vci/v1/issuance/by-issuer-state/{issuerState}", h.issuanceByIssuerState)
 	mux.HandleFunc("GET /oid4vci/v1/credential-offer/{id}", h.credentialOffer)
 	mux.HandleFunc("POST /oid4vci/v1/nonce", h.nonce)
 	mux.HandleFunc("POST /oid4vci/v1/credential", h.credential)
@@ -67,6 +64,23 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /oid4vci/v1/issuance/{id}/revoke", h.revokeIssuance)
 	mux.HandleFunc("GET /openapi.yaml", h.openAPISpecHandler)
 	mux.HandleFunc("GET /swagger", h.swaggerUI)
+
+	// The OAuth 2.0 Authorization Server this issuer runs for itself.
+	// /jwks lives under /oid4vci/v1/as/ because /oid4vci/v1/jwks is the
+	// credential-signing key's.
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", h.authServerMetadata)
+	mux.HandleFunc("GET /oid4vci/v1/as/jwks", h.authServerJWKS)
+	mux.HandleFunc("POST /oid4vci/v1/par", h.par)
+	mux.HandleFunc("GET /oid4vci/v1/authorize", h.authorize)
+	mux.HandleFunc("POST /oid4vci/v1/token", h.token)
+	// The identification endpoints are same-origin with the UI that
+	// calls them (served from web/static/identify/ at /identify/), so
+	// they sit at /identify/* rather than under the /oid4vci/v1 prefix
+	// the wallet-facing OAuth2 endpoints use. Nothing but that page
+	// calls them.
+	mux.HandleFunc("GET /identify/claims", h.identifyClaims)
+	mux.HandleFunc("POST /identify/complete", h.identifyComplete)
+	mux.HandleFunc("POST /identify/reject", h.identifyReject)
 }
 
 func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
@@ -78,7 +92,9 @@ func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
 	}})(w, r)
 }
 
-func (h *Handler) credentialIssuerMetadata(w http.ResponseWriter, r *http.Request) {
+// credentialConfigurations builds credential_configurations_supported from
+// the attestation-registry cache, for the issuable schemes only.
+func (h *Handler) credentialConfigurations() map[string]any {
 	configs := make(map[string]any)
 	for _, schemeID := range h.issuableSchemes {
 		def, ok := h.cache.Get(schemeID)
@@ -89,22 +105,37 @@ func (h *Handler) credentialIssuerMetadata(w http.ResponseWriter, r *http.Reques
 			configs[id] = cfg
 		}
 	}
-	metadata := oid4vci.BuildCredentialIssuerMetadata(h.baseURL, h.authServerURL, configs)
-	writeJSON(w, http.StatusOK, metadata)
+	return configs
 }
 
-// issuanceByIssuerState resolves a credential offer's issuer_state to the
-// issuance record it was created for. Called by fikua-lab-idp during
-// /authorize; 404 is an ordinary answer (a wallet may send a stale
-// issuer_state, or none at all), which is why it returns bare JSON rather
-// than an OAuth2 error body.
-func (h *Handler) issuanceByIssuerState(w http.ResponseWriter, r *http.Request) {
-	rec, ok := h.issuance.FindByIssuerState(r.PathValue("issuerState"))
+// credentialClaims returns the claim metadata of one credential
+// configuration (its credential_metadata.claims, as published in the
+// Credential Issuer metadata), for the identification form to render.
+func (h *Handler) credentialClaims(credentialConfigID string) (json.RawMessage, error) {
+	cfg, ok := h.credentialConfigurations()[credentialConfigID]
 	if !ok {
-		http.NotFound(w, r)
-		return
+		return nil, fmt.Errorf("credential issuer does not offer %q", credentialConfigID)
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"id": rec.ID})
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		CredentialMetadata struct {
+			Claims json.RawMessage `json:"claims"`
+		} `json:"credential_metadata"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, err
+	}
+	if parsed.CredentialMetadata.Claims == nil {
+		return json.RawMessage("[]"), nil
+	}
+	return parsed.CredentialMetadata.Claims, nil
+}
+
+func (h *Handler) credentialIssuerMetadata(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, oid4vci.BuildCredentialIssuerMetadata(h.baseURL, h.credentialConfigurations()))
 }
 
 // credentialOffer resolves a by-reference credential_offer_uri (from

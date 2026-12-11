@@ -1,9 +1,8 @@
-// Package oidcserver implements this AS's OpenID Connect Core 1.0
-// endpoints for classic web Relying Parties (e.g. Decidim's own
-// omniauth-openid-connect login) — a separate protocol surface from
-// internal/authz.Service's HAIP-only, ATCA-attested, wallet-facing OAuth2
-// flow. See internal/oidcclients's package doc for why the two client
-// models are kept apart rather than merged.
+// Package oidcserver implements this service's OpenID Provider: the
+// OpenID Connect Core 1.0 endpoints for classic web Relying Parties (e.g.
+// Decidim's own omniauth-openid-connect login), whose login method is
+// presenting a credential to the OID4VP Verifier. See
+// internal/oidcclients's package doc for the client model.
 //
 // Built on github.com/zitadel/oidc/v3's pkg/op, an OpenID
 // Foundation-certified OP implementation: this package supplies op.Client
@@ -31,7 +30,7 @@ import (
 // confidential-client method is implemented.
 type client struct {
 	cfg oidcclients.Client
-	// loginBasePath is where LoginURL sends the browser — this AS's own
+	// loginBasePath is where LoginURL sends the browser — this OpenID Provider's own
 	// /oidc/v1/login page (see login.go), never the RP's own UI.
 	loginBasePath string
 	// registry backs IsScopeAllowed — a credential-selecting scope (e.g.
@@ -67,11 +66,9 @@ func (c *client) LoginURL(authRequestID string) string {
 	return c.loginBasePath + "?id=" + authRequestID
 }
 
-// AccessTokenType is Bearer, not the JWT variant: this AS's OpenID
-// Connect surface exists to hand a Relying Party an ID Token it decodes
-// itself, not an access token any resource server needs to verify
-// offline — unlike internal/oauth2.Minter's RFC 9068 tokens, which
-// fikua-lab-issuer does verify offline via this AS's JWKS. A future RP
+// AccessTokenType is Bearer, not the JWT variant: this OpenID Provider
+// exists to hand a Relying Party an ID Token it decodes itself, not an
+// access token any resource server needs to verify offline. A future RP
 // that calls back into a Fikua resource server with its access token
 // would be the reason to revisit this.
 func (c *client) AccessTokenType() op.AccessTokenType { return op.AccessTokenTypeBearer }

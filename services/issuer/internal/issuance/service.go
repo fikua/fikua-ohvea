@@ -52,12 +52,11 @@ const (
 // nonce, credential and notification endpoints, plus issuance-record
 // management and the status list.
 //
-// The OAuth2 authorization server this used to embed — PAR, /authorize,
-// /token, and the end-user identification flow behind them — now lives in
-// fikua-lab-idp. This service is a resource server: it verifies the
-// access tokens that AS mints (see internal/accesstoken) rather than
-// issuing them, and holds no authorization state of its own beyond the
-// nonces its own Nonce Endpoint hands out.
+// The OAuth2 authorization server (internal/authserver) runs in the same
+// process but is a separate concern: this service is the resource server,
+// verifying the access tokens that AS mints (see internal/accesstoken)
+// and holding no authorization state beyond the nonces its own Nonce
+// Endpoint hands out.
 type Service struct {
 	baseURL    string
 	issuerKey  *fikuacrypto.SigningKey
@@ -76,8 +75,8 @@ type Service struct {
 // Issuer identifier (e.g. "https://issuer.fikua.com"), used as both the
 // SD-JWT/mdoc `iss`/docType binding and the expected proof/DPoP JWT
 // `aud`/`htu`. tokens verifies the access tokens presented at the
-// protected endpoints, against the authorization server's published JWK
-// Set. issuances is either the in-memory Store (dev/no-Postgres fallback)
+// protected endpoints, against the in-process authorization server's key.
+// issuances is either the in-memory Store (dev/no-Postgres fallback)
 // or a PostgresStore. statusList is the same underlying store, typed as
 // StatusListStore — see cmd/issuer/main.go's wiring.
 func NewService(baseURL string, issuerKey *fikuacrypto.SigningKey, sessions *session.Store, issuances RecordStore, statusList StatusListStore, tokens *accesstoken.Verifier) *Service {
@@ -151,19 +150,10 @@ func (s *Service) GetCredentialOffer(id string) (string, bool) {
 	return s.sessions.GetCredentialOffer(id)
 }
 
-// FindByIssuerState resolves a credential offer's issuer_state to the
-// issuance record TriggerIssuance created it for. Exposed for the
-// authorization server, which needs this link at /authorize but has no
-// record store of its own.
-func (s *Service) FindByIssuerState(issuerState string) (Record, bool) {
-	return s.issuances.FindByIssuerState(issuerState)
-}
-
 // GenerateNonce implements the Nonce Endpoint (OID4VCI 1.0 §7). It stays
-// on the Credential Issuer rather than moving to the authorization server
-// with the rest of the OAuth2 endpoints: the spec defines it as a
-// Credential Issuer endpoint, unauthenticated, and the nonces it hands
-// out are bound to this issuer as the proof JWT's `aud`.
+// on the credential-issuer side, not the authorization server's: the spec
+// defines it as a Credential Issuer endpoint, unauthenticated, and the
+// nonces it hands out are bound to this issuer as the proof JWT's `aud`.
 //
 // A fresh nonce is always registered. If accessToken is present it is
 // verified and its DPoP binding enforced, so a caller cannot use this
@@ -175,7 +165,7 @@ func (s *Service) GenerateNonce(ctx context.Context, accessToken, dpopHeader str
 	s.sessions.RegisterNonce(nonce)
 
 	if accessToken != "" {
-		claims, err := s.tokens.Verify(ctx, accessToken)
+		claims, err := s.tokens.Verify(accessToken)
 		if err != nil {
 			return "", err
 		}
@@ -193,10 +183,9 @@ func (s *Service) GenerateNonce(ctx context.Context, accessToken, dpopHeader str
 
 // IssueCredential implements the credential endpoint. Everything it needs
 // about the authorization comes from the verified access token's claims —
-// there is no session to look up since the authorization server became a
-// separate service.
+// there is no authorization session to look up.
 func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader string, body []byte) (oid4vci.CredentialResponse, error) {
-	claims, err := s.tokens.Verify(ctx, accessToken)
+	claims, err := s.tokens.Verify(accessToken)
 	if err != nil {
 		return oid4vci.CredentialResponse{}, err
 	}

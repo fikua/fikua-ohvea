@@ -6,12 +6,13 @@ info:
     ecosystem. Issues EUDI PID (SD-JWT VC and mdoc); Student ID is not
     supported.
 
-    The OAuth2 authorization server is a separate service,
-    fikua-lab-idp — PAR, /authorize and /token are documented there, and
-    advertised here via authorization_servers in the Credential Issuer
-    Metadata. This service verifies the RFC 9068 JWT access tokens that
-    AS mints. DPoP sender-constraining (RFC 9449) remains mandatory on
-    every protected endpoint here.
+    The issuer runs its own OAuth 2.0 authorization server in-process
+    (RFC 8414 metadata, PAR, /authorize, /token, and the end-user
+    identification step behind /authorize), so `authorization_servers`
+    is omitted from the Credential Issuer Metadata (OID4VCI 1.0 §12.2.4).
+    The credential endpoint verifies the RFC 9068 JWT access tokens that
+    AS mints. DPoP sender-constraining (RFC 9449) is mandatory on every
+    protected endpoint.
   version: "0.1.0"
   license:
     name: Proprietary
@@ -137,35 +138,6 @@ paths:
                 description: An OID4VCI Credential Offer (authorization_code grant, issuer_state set).
         "404":
           description: Unknown or already-expired offer id
-  /oid4vci/v1/issuance/by-issuer-state/{issuerState}:
-    get:
-      summary: Resolve a credential offer's issuer_state to its issuance record
-      description: >
-        Called by fikua-lab-idp during /authorize, to link a wallet's
-        authorization request back to the record that triggered its
-        credential offer — the one lookup that authorization server
-        cannot do on its own, since the record store lives here. 404 is
-        an ordinary answer: a wallet may present a stale issuer_state or
-        none at all, and the AS then defers to end-user identification.
-      operationId: issuanceByIssuerState
-      parameters:
-        - name: issuerState
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: The issuance record this issuer_state points at
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  id:
-                    type: string
-        "404":
-          description: No issuance record matches this issuer_state
   /oid4vci/v1/nonce:
     post:
       summary: Nonce endpoint
@@ -289,7 +261,230 @@ paths:
         "400":
           $ref: "#/components/responses/OAuthError"
 
+  /.well-known/oauth-authorization-server:
+    get:
+      summary: RFC 8414 authorization server metadata
+      description: >-
+        This issuer is its own authorization server, so
+        `authorization_servers` is absent from the Credential Issuer
+        Metadata and wallets fetch this document from the issuer's own
+        host (OID4VCI 1.0 §12.2.4).
+      operationId: authServerMetadata
+      responses:
+        "200":
+          description: This authorization server's metadata document (HAIP profile only).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthServerMetadata" }
+
+  /oid4vci/v1/as/jwks:
+    get:
+      summary: Authorization-server access-token key (public JWK Set)
+      description: >-
+        The key the in-process authorization server signs access tokens
+        with (the `jwks_uri` of its RFC 8414 metadata). Distinct from
+        `/oid4vci/v1/jwks`, which holds the credential-signing key.
+        `Cache-Control: max-age=600`.
+      operationId: authServerJwks
+      responses:
+        "200":
+          description: JWK Set containing the current access-token key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JWKSet" }
+
+  /oid4vci/v1/par:
+    post:
+      tags: [oauth2]
+      summary: Pushed Authorization Request (RFC 9126)
+      description: >-
+        Requires client attestation (ATCA draft-07) and PKCE S256; only
+        `response_type=code` is supported. Accepts an optional DPoP-PAR
+        binding via `dpop_jkt` or a `DPoP` proof header.
+      operationId: par
+      parameters:
+        - $ref: "#/components/parameters/ClientAttestation"
+        - $ref: "#/components/parameters/ClientAttestationPoP"
+        - $ref: "#/components/parameters/DPoP"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: "#/components/schemas/PushedAuthorizationRequest" }
+      responses:
+        "201":
+          description: Request accepted; request_uri valid for 60s.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushedAuthorizationResponse" }
+        "400":
+          $ref: "#/components/responses/OAuthError"
+
+  /oid4vci/v1/authorize:
+    get:
+      tags: [oauth2]
+      summary: Resolve a PAR request_uri into an authorization code
+      description: >-
+        Browser-facing, not JSON: on first visit (no prior identification)
+        redirects to the identification UI at `/identify/?session=...`;
+        on a subsequent visit with the `fikua_as_identified` cookie set,
+        redirects to the client's own `redirect_uri` carrying `code`,
+        `state`, and `iss` (FAPI 2.0 §5.3.2.2 Note 3). Errors render an
+        HTML page, not JSON.
+      operationId: authorize
+      parameters:
+        - name: request_uri
+          in: query
+          required: true
+          schema: { type: string }
+        - name: client_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "302":
+          description: >-
+            Redirect to the identification UI, or back to the client's
+            redirect_uri with an authorization code.
+        "400":
+          description: An HTML error page (not JSON).
+          content:
+            text/html:
+              schema: { type: string }
+
+  /oid4vci/v1/token:
+    post:
+      tags: [oauth2]
+      summary: Token endpoint (authorization_code grant only)
+      description: >-
+        Validates PKCE `code_verifier`, DPoP proof-of-possession, and
+        client attestation against the client the code was bound to at
+        PAR time. Mints a DPoP-bound RFC 9068 `at+jwt` access token.
+      operationId: token
+      parameters:
+        - $ref: "#/components/parameters/ClientAttestation"
+        - $ref: "#/components/parameters/ClientAttestationPoP"
+        - name: DPoP
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: "#/components/schemas/TokenRequest" }
+      responses:
+        "200":
+          description: DPoP-bound access token.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: no-store }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+        "400":
+          $ref: "#/components/responses/OAuthError"
+
+  /identify/claims:
+    get:
+      summary: Claim metadata for a pending identification session
+      operationId: identifyClaims
+      parameters:
+        - name: session
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The target credential configuration and its claim metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  credential_configuration_id: { type: string }
+                  claims: { type: array, items: { type: object } }
+
+  /identify/complete:
+    post:
+      summary: Complete an identification session
+      description: >-
+        Sets the `fikua_as_identified` cookie
+        (`Path=/oid4vci/v1/authorize`, `HttpOnly`, `SameSite=Lax`,
+        `MaxAge=60`) and returns a redirect back to `/authorize` — not
+        the client's own redirect_uri (FAPI 2.0 §5.3.2.2 Note 3).
+      operationId: identifyComplete
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session]
+              properties:
+                session: { type: string }
+                credential_data: { type: object }
+                source_type: { type: string }
+                source_ref: { type: string }
+      responses:
+        "200":
+          description: Redirect target for the frontend to navigate to.
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  redirect: { type: string }
+
+  /identify/reject:
+    post:
+      summary: Deny access for a pending identification session
+      description: >-
+        Returns a redirect carrying `error=access_denied`
+        (RFC 6749 §4.1.2.1) instead of an authorization code.
+      operationId: identifyReject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session]
+              properties:
+                session: { type: string }
+      responses:
+        "200":
+          description: Redirect target for the frontend to navigate to.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  redirect: { type: string }
+
 components:
+  parameters:
+    ClientAttestation:
+      name: OAuth-Client-Attestation
+      in: header
+      required: true
+      description: ATCA draft-07 client attestation JWT (WIA).
+      schema: { type: string }
+    ClientAttestationPoP:
+      name: OAuth-Client-Attestation-PoP
+      in: header
+      required: true
+      description: ATCA draft-07 client attestation proof-of-possession JWT.
+      schema: { type: string }
+    DPoP:
+      name: DPoP
+      in: header
+      required: false
+      description: RFC 9449 DPoP proof JWT.
+      schema: { type: string }
   responses:
     OAuthError:
       description: OAuth2/OID4VCI error response
@@ -307,6 +502,9 @@ components:
             - invalid_request
             - invalid_grant
             - invalid_client
+            - invalid_client_attestation
+            - unsupported_response_type
+            - unsupported_grant_type
             - invalid_token
             - invalid_proof
             - invalid_nonce
@@ -315,15 +513,94 @@ components:
             - invalid_credential_request
         error_description:
           type: string
+    AuthServerMetadata:
+      type: object
+      properties:
+        issuer: { type: string }
+        token_endpoint: { type: string }
+        authorization_endpoint: { type: string }
+        pushed_authorization_request_endpoint: { type: string }
+        jwks_uri: { type: string }
+        response_types_supported:
+          type: array
+          items: { type: string }
+        grant_types_supported:
+          type: array
+          items: { type: string }
+        code_challenge_methods_supported:
+          type: array
+          items: { type: string }
+        token_endpoint_auth_methods_supported:
+          type: array
+          items: { type: string }
+        dpop_signing_alg_values_supported:
+          type: array
+          items: { type: string }
+        client_attestation_signing_alg_values_supported:
+          type: array
+          items: { type: string }
+        client_attestation_pop_signing_alg_values_supported:
+          type: array
+          items: { type: string }
+        require_pushed_authorization_requests: { type: boolean }
+        token_endpoint_auth_signing_alg_values_supported:
+          type: array
+          items: { type: string }
+        authorization_response_iss_parameter_supported: { type: boolean }
+        subject_types_supported:
+          type: array
+          items: { type: string }
+
+    JWKSet:
+      type: object
+      properties:
+        keys:
+          type: array
+          items: { type: object }
+
+    PushedAuthorizationRequest:
+      type: object
+      required: [response_type, client_id, code_challenge, code_challenge_method]
+      properties:
+        response_type: { type: string, enum: [code] }
+        client_id: { type: string }
+        redirect_uri: { type: string }
+        scope: { type: string }
+        state: { type: string }
+        code_challenge: { type: string }
+        code_challenge_method: { type: string, enum: [S256] }
+        dpop_jkt: { type: string }
+        issuer_state: { type: string }
+
+    PushedAuthorizationResponse:
+      type: object
+      properties:
+        request_uri: { type: string }
+        expires_in: { type: integer, example: 60 }
+
+    TokenRequest:
+      type: object
+      required: [grant_type, code, code_verifier]
+      properties:
+        grant_type: { type: string, enum: [authorization_code] }
+        code: { type: string }
+        redirect_uri: { type: string }
+        code_verifier: { type: string }
+        client_id: { type: string }
+
+    TokenResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+          description: RFC 9068 at+jwt, DPoP-bound via cnf.jkt.
+        token_type: { type: string, enum: [DPoP] }
+        expires_in: { type: integer, example: 300 }
     CredentialIssuerMetadata:
       type: object
       properties:
         credential_issuer:
           type: string
-        authorization_servers:
-          type: array
-          items:
-            type: string
         credential_endpoint:
           type: string
         nonce_endpoint:

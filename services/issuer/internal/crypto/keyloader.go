@@ -71,3 +71,51 @@ func loadFromPEM(certPath, keyPath string) (*SigningKey, error) {
 	}
 	return &SigningKey{kid: kid, signer: ecPrivate, public: pub, x5cChain: x5cChain}, nil
 }
+
+// LoadAuthServerKey loads the key the in-process authorization server
+// signs RFC 9068 access tokens with, from <certsDir>/as-key.pem (PKCS#8 or
+// SEC 1 EC P-256).
+//
+// Deliberately a plain local key, separate from the credential-signing
+// key: access tokens never leave this process, so no DSS round trip per
+// /token call and no x5c chain are needed, and a leak of the token key
+// does not let anyone forge credentials. There is no ephemeral fallback —
+// a key regenerated on every restart would invalidate every token in
+// flight.
+func LoadAuthServerKey(certsDir string) (*SigningKey, error) {
+	keyPath := filepath.Join(certsDir, "as-key.pem")
+	if !fileExists(keyPath) {
+		return nil, fmt.Errorf("crypto: no authorization-server signing key configured — place as-key.pem in %s", certsDir)
+	}
+	keyPEM, err := os.ReadFile(keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: reading %s: %w", keyPath, err)
+	}
+	block, _ := pem.Decode(keyPEM)
+	if block == nil {
+		return nil, fmt.Errorf("crypto: %s: no PEM block found", keyPath)
+	}
+	private, err := parseECPrivateKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: parsing %s: %w", keyPath, err)
+	}
+	pub, kid, _, err := buildPublicJWK(private, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &SigningKey{kid: kid, signer: private, public: pub}, nil
+}
+
+// parseECPrivateKey accepts both PKCS#8 ("BEGIN PRIVATE KEY") and SEC 1
+// ("BEGIN EC PRIVATE KEY") encodings, since `openssl ecparam -genkey`
+// emits the latter by default.
+func parseECPrivateKey(der []byte) (*ecdsa.PrivateKey, error) {
+	if key, err := x509.ParsePKCS8PrivateKey(der); err == nil {
+		ecKey, ok := key.(*ecdsa.PrivateKey)
+		if !ok {
+			return nil, fmt.Errorf("not an EC private key")
+		}
+		return ecKey, nil
+	}
+	return x509.ParseECPrivateKey(der)
+}

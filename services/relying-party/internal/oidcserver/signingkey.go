@@ -8,16 +8,10 @@ import (
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 )
 
-// signingKey adapts fikuacrypto.SigningKey — this AS's existing EC P-256
-// key, already used to sign RFC 9068 access tokens for
-// internal/oauth2.Minter — to op.SigningKey/op.Key, so ID Tokens minted
-// through this bridge are signed by the same key and published on the
-// same JWK Set the Credential Issuer already fetches. A second signing
-// key here would mean a second key an operator has to provision, back
-// up, and eventually rotate for no isolation benefit: nothing outside
-// this AS's own JWKS response ever needs to tell "was this an OAuth2
-// access token or an OpenID Connect ID Token" apart by which key signed
-// it.
+// signingKey adapts fikuacrypto.SigningKey — this service's local EC P-256
+// key (idp-key.pem) — to op.SigningKey/op.Key, so ID Tokens minted
+// through this bridge are signed by it and published on the JWK Set the
+// bridge serves at its own discovery-advertised jwks_uri.
 type signingKey struct{ k *fikuacrypto.SigningKey }
 
 var _ op.SigningKey = signingKey{}
@@ -31,10 +25,7 @@ func (s signingKey) Use() string                                 { return "sig" 
 
 // publicKey adapts the same fikuacrypto.SigningKey's public half for
 // op.Storage.KeySet — the JWKS this OpenID Connect surface serves at its
-// own discovery-advertised jwks_uri (see discovery.go), kept separate
-// from /oid4vci/v1/jwks (httpapi.Handler.jwks) even though the key
-// material is identical, since the two are unrelated specs' endpoints
-// and a Relying Party has no reason to know about the OAuth2 one.
+// own discovery-advertised jwks_uri.
 type publicKey struct{ k *fikuacrypto.SigningKey }
 
 var _ op.Key = publicKey{}

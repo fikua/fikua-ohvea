@@ -10,22 +10,21 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 
-	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 )
 
 const AuthorizationCodeGrantType = "authorization_code"
 
 // AccessTokenTTL is how long a minted access token stays valid. Short by
 // OAuth2 standards, and deliberately so: these tokens are stateless JWTs
-// the Credential Issuer validates offline, so this window is also the
-// only bound on how long a revoked token stays honoured there in the
-// worst case — see Minter.Mint's doc comment on revocation.
+// the credential endpoint validates offline, so this window bounds how
+// long a token stays usable even if the revocation denylist were lost.
 const AccessTokenTTL = 5 * time.Minute
 
 // AccessTokenType is the RFC 9068 §2.1 media type this AS stamps on the
 // access token's `typ` header. It is what tells a resource server it is
 // looking at an access token and not, say, an id_token replayed at the
-// credential endpoint — the Credential Issuer rejects any other typ.
+// credential endpoint — the credential endpoint rejects any other typ.
 const AccessTokenType = "at+jwt"
 
 // TokenRequest is the token-endpoint request, parsed from form parameters.
@@ -79,17 +78,14 @@ type TokenResponse struct {
 }
 
 // AccessTokenClaims is everything an access token carries beyond the
-// registered JWT claims. It exists because the Credential Issuer is a
-// separate process now: it has no shared session store to consult, so
-// every fact it needs to complete issuance must survive here.
+// registered JWT claims. The token is self-contained, so every fact the
+// credential endpoint needs to complete issuance travels inside it.
 type AccessTokenClaims struct {
 	// IssuanceRecordID is the issuance record the credential endpoint
-	// builds its credential from — previously session.Data.Metadata's
-	// "issuanceRecordId".
+	// builds its credential from.
 	IssuanceRecordID string
 	// CNonce is the c_nonce bound at /token, which the credential
-	// endpoint accepts as its proof JWT's nonce. Previously
-	// session.Data.CNonce.
+	// endpoint accepts as its proof JWT's nonce.
 	CNonce string
 	// ClientID is the attested client this token was issued to.
 	ClientID string
@@ -102,16 +98,16 @@ type AccessTokenClaims struct {
 type Minter struct {
 	key    *fikuacrypto.SigningKey
 	issuer string
-	// audience is the Credential Issuer these tokens are valid at. RFC
-	// 9068 §4 requires the resource server reject a token whose `aud`
-	// isn't itself, which is what stops a token minted for one resource
-	// being replayed at another.
+	// audience is the resource these tokens are valid at — this issuer's
+	// own base URL. RFC 9068 §4 requires the resource server reject a
+	// token whose `aud` isn't itself.
 	audience string
 }
 
 // NewMinter builds a Minter signing with key. issuer is this AS's own
 // identifier (the `iss` claim); audience is the Credential Issuer's base
-// URL (the `aud` claim).
+// URL (the `aud` claim). The issuer is its own AS, so both are normally
+// the same URL.
 func NewMinter(key *fikuacrypto.SigningKey, issuer, audience string) *Minter {
 	return &Minter{key: key, issuer: issuer, audience: audience}
 }
@@ -123,11 +119,8 @@ func NewMinter(key *fikuacrypto.SigningKey, issuer, audience string) *Minter {
 // stateless: nothing to delete when RFC 6749 §4.1.2 says a reused
 // authorization code's already-issued token SHOULD be revoked. The
 // caller records the jti against the authorization code (see
-// session.Store.RecordIssuedJTI) and, on a code reuse, publishes it to
-// the denylist this AS serves at /oid4vci/v1/revoked-tokens, which the
-// Credential Issuer polls. Combined with AccessTokenTTL, that bounds a
-// revoked token's remaining usefulness to one poll interval rather than
-// the ~24h the old opaque-token TTL allowed.
+// Store.RecordIssuedJTI) and, on a code reuse, adds it to the in-process
+// denylist the access-token verifier consults.
 func (m *Minter) Mint(claims AccessTokenClaims) (token string, jti string, err error) {
 	thumbprint, err := DPoPThumbprint(claims.DPoPKey)
 	if err != nil {
@@ -152,8 +145,7 @@ func (m *Minter) Mint(claims AccessTokenClaims) (token string, jti string, err e
 		Claim("client_id", claims.ClientID).
 		// RFC 9449 §6.1: DPoP sender-constraining is expressed as a cnf
 		// claim carrying the RFC 7638 thumbprint of the proof key. This
-		// is what replaces the old shared-memory session.Data.DPoPKey —
-		// the Credential Issuer compares it against the thumbprint of
+		// the credential endpoint compares it against the thumbprint of
 		// whatever DPoP proof accompanies the request.
 		Claim("cnf", map[string]any{"jkt": thumbprint}).
 		Claim("issuance_record_id", claims.IssuanceRecordID)
@@ -176,9 +168,8 @@ func (m *Minter) Mint(claims AccessTokenClaims) (token string, jti string, err e
 }
 
 // accessTokenHeaders builds the JWS protected headers RFC 9068 §2.1
-// mandates: `typ` of at+jwt, plus the `kid` that lets the Credential
-// Issuer pick the right key out of this AS's JWK Set without trial
-// verification.
+// mandates: `typ` of at+jwt, plus the `kid` that lets the verifier pick
+// the right key out of this AS's JWK Set without trial verification.
 func accessTokenHeaders(kid string) jws.Headers {
 	headers := jws.NewHeaders()
 	_ = headers.Set(jws.TypeKey, AccessTokenType)
