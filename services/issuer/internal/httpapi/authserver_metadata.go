@@ -23,16 +23,16 @@ type authServerMetadata struct {
 }
 
 // buildHAIPAuthServerMetadata assembles the HAIP-profile Authorization
-// Server Metadata. jwks_uri is what makes the split from the Credential
-// Issuer work: that service discovers this AS's access-token signing key
-// here rather than sharing a process with it.
+// Server Metadata. The AS is this issuer itself, so every endpoint hangs
+// off the issuer's base URL. jwks_uri points at the access-token key's
+// own JWK Set, not at /oid4vci/v1/jwks (the credential-signing key).
 func buildHAIPAuthServerMetadata(baseURL string) authServerMetadata {
 	return authServerMetadata{
 		Issuer:                                        baseURL,
 		TokenEndpoint:                                 baseURL + "/oid4vci/v1/token",
 		AuthorizationEndpoint:                         baseURL + "/oid4vci/v1/authorize",
 		PushedAuthorizationRequestEndpoint:            baseURL + "/oid4vci/v1/par",
-		JWKSURI:                                       baseURL + "/oid4vci/v1/jwks",
+		JWKSURI:                                       baseURL + "/oid4vci/v1/as/jwks",
 		ResponseTypesSupported:                        []string{"code"},
 		GrantTypesSupported:                           []string{"authorization_code"},
 		CodeChallengeMethodsSupported:                 []string{"S256"},

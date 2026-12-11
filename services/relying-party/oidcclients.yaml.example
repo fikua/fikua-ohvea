@@ -7,8 +7,8 @@
 # Registration Protocol) §2 — the standard vocabulary, not any one
 # vendor's own registry file shape.
 #
-# NOT for the ATCA-attested wallet clients /oid4vci/v1/* serves — those
-# need no registry entry at all (see internal/oidcclients's package doc).
+# Wallets need no registry entry at all (see internal/oidcclients's package
+# doc).
 
 clients:
   # A single Decidim installation's login. Which credential a given login

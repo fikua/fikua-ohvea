@@ -1,5 +1,7 @@
 // Command issuer runs the Fikua Lab Issuer: an OID4VCI credential issuer
-// serving both its JSON API and its issuance UI from a single Go binary.
+// with its own OAuth 2.0 Authorization Server in-process, serving its JSON
+// API, the end-user identification UI and its issuance UI from a single Go
+// binary.
 package main
 
 import (
@@ -11,15 +13,18 @@ import (
 	"os"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	cscclient "github.com/fikua/fikua-dss-csc-client-go"
 	"github.com/fikua/fikua-ohvea/services/issuer/db"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/accesstoken"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/config"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/health"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/telemetry"
@@ -69,8 +74,33 @@ func main() {
 		log.Fatalf("setting up issuance store: %v", err)
 	}
 
-	log.Printf("access tokens verified against the authorization server at %s", cfg.AuthServerURL)
-	tokens := accesstoken.New(cfg.AuthServerURL, cfg.BaseURL, cfg.AuthServerURL)
+	// The OAuth 2.0 Authorization Server runs in this process, so access
+	// tokens are verified against its public key and revocation denylist
+	// directly — see internal/accesstoken.
+	asKey, err := fikuacrypto.LoadAuthServerKey(cfg.CertsDir)
+	if err != nil {
+		log.Fatalf("loading authorization-server signing key: %v", err)
+	}
+	log.Printf("authorization-server access-token key loaded (kid=%s)", asKey.KID())
+
+	walletProviderAnchor, err := fikuacrypto.LoadWalletProviderAnchor(cfg.CertsDir)
+	if err != nil {
+		log.Fatalf("loading wallet provider trust anchor: %v", err)
+	}
+	if walletProviderAnchor == nil {
+		log.Printf("warning: no root-ca.crt found in %s — accepting any self-consistent client attestation (no Wallet Provider trust pinning)", cfg.CertsDir)
+	}
+
+	// The issuer is its own authorization server: `iss` and `aud` of the
+	// access tokens are both its base URL.
+	minter := oauth2.NewMinter(asKey, cfg.BaseURL, cfg.BaseURL)
+	authServer := authserver.NewService(cfg.BaseURL, authserver.NewStore(), issuance.NewAuthServerRecords(issuances), minter, walletProviderAnchor)
+
+	asKeys := jwk.NewSet()
+	if err := asKeys.AddKey(asKey.PublicJWK()); err != nil {
+		log.Fatalf("authorization-server key set: %v", err)
+	}
+	tokens := accesstoken.New(cfg.BaseURL, cfg.BaseURL, asKeys, authServer)
 
 	sessions := session.NewStore()
 	issuanceService := issuance.NewService(cfg.BaseURL, issuerKey, sessions, issuances, issuances.(issuance.StatusListStore), tokens)
@@ -81,7 +111,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	httpapi.NewHandler(cfg.BaseURL, cfg.AuthServerURL, cache, cfg.IssuableSchemes, issuerKey, issuanceService, web.OpenAPISpec).Routes(mux)
+	httpapi.NewHandler(cfg.BaseURL, cache, cfg.IssuableSchemes, issuerKey, issuanceService, authServer, asKey, web.OpenAPISpec).Routes(mux)
 	webui.NewHandler(staticFS, cfg.BasePath).Routes(mux)
 
 	log.Printf("fikua-lab-issuer listening on %s (issuing %d/%d configured schemes; %d total in catalogue from %s)", cfg.Addr, foundSchemes, len(cfg.IssuableSchemes), len(cache.All()), cfg.AttestationRegistryURL)

@@ -1,14 +1,46 @@
 package httpapi
 
 import (
+	_ "embed"
 	"encoding/json"
+	"html/template"
 	"net/http"
 	"strings"
 
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/audit"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/authz"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 )
+
+//go:embed authorize_error.html
+var authorizeErrorHTML string
+
+// authorizeErrorTemplate renders authorize_error.html — a human-readable
+// error page for GET /oid4vci/v1/authorize failures, since a browser (not
+// a wallet backend) is the one rendering this response, unlike every
+// other OAuth2 endpoint here which is called machine-to-machine and can
+// stay plain JSON.
+var authorizeErrorTemplate = template.Must(template.New("authorize_error").Parse(authorizeErrorHTML))
+
+func (h *Handler) authServerMetadata(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, buildHAIPAuthServerMetadata(h.baseURL))
+}
+
+// authServerJWKS serves the JWK Set of the AS's access-token key. The
+// issuer verifies its own tokens in-process, but RFC 8414 requires
+// jwks_uri and external resource servers may use it. Not the same set as
+// /oid4vci/v1/jwks, which holds the credential-signing key.
+func (h *Handler) authServerJWKS(w http.ResponseWriter, r *http.Request) {
+	body, err := h.authServerKey.JWKSetJSON()
+	if err != nil {
+		writeOAuthError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to build JWK Set: "+err.Error()))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "max-age=600")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
 
 func (h *Handler) par(w http.ResponseWriter, r *http.Request) {
 	form, err := parseForm(r)
@@ -23,7 +55,7 @@ func (h *Handler) par(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	requestURI, expiresIn, err := h.authz.HandlePar(form, wiaHeader, popHeader, dpopHeader)
+	requestURI, expiresIn, err := h.authServer.HandlePar(form, wiaHeader, popHeader, dpopHeader)
 	if err != nil {
 		writeOAuthError(w, err)
 		return
@@ -33,10 +65,10 @@ func (h *Handler) par(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 	var identifiedCookie string
-	if c, err := r.Cookie(authz.IdentifiedCookieName); err == nil {
+	if c, err := r.Cookie(authserver.IdentifiedCookieName); err == nil {
 		identifiedCookie = c.Value
 	}
-	result, err := h.authz.HandleAuthorize(r.Context(), r.URL.Query().Get("request_uri"), r.URL.Query().Get("client_id"), identifiedCookie)
+	result, err := h.authServer.HandleAuthorize(r.Context(), r.URL.Query().Get("request_uri"), r.URL.Query().Get("client_id"), identifiedCookie)
 	if err != nil {
 		writeAuthorizeError(w, err)
 		return
@@ -45,7 +77,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, result.IdentifyRedirect, http.StatusFound)
 		return
 	}
-	redirect, err := authz.BuildAuthorizationRedirect(result, h.baseURL)
+	redirect, err := authserver.BuildAuthorizationRedirect(result, h.baseURL)
 	if err != nil {
 		writeAuthorizeError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid redirect_uri: "+err.Error()))
 		return
@@ -83,7 +115,7 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 	}
 	wiaHeader, popHeader := clientAttestationHeaders(r)
 
-	resp, err := h.authz.HandleAuthCodeToken(req, dpopHeader, wiaHeader, popHeader)
+	resp, err := h.authServer.HandleAuthCodeToken(req, dpopHeader, wiaHeader, popHeader)
 	if err != nil {
 		audit.TokenRejected(r.Context(), oauthErrorCode(err))
 		writeOAuthError(w, err)
@@ -95,17 +127,18 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 
 // identifyClaims implements GET /identify/claims: resolves which
 // credential_configuration_id a pending identification session is for,
-// then asks the Credential Issuer for that configuration's claim
-// metadata — no claim metadata is hardcoded here.
+// then returns that configuration's claim metadata from the same
+// credential_configurations_supported the issuer publishes — no claim
+// metadata is hardcoded here.
 func (h *Handler) identifyClaims(w http.ResponseWriter, r *http.Request) {
 	sessionToken := r.URL.Query().Get("session")
-	credentialConfigID, err := h.authz.ResolveIdentifyScope(sessionToken)
+	credentialConfigID, err := h.authServer.ResolveIdentifyScope(sessionToken)
 	if err != nil {
 		writeOAuthError(w, err)
 		return
 	}
 
-	claims, err := h.issuer.CredentialClaims(r.Context(), credentialConfigID)
+	claims, err := h.credentialClaims(credentialConfigID)
 	if err != nil {
 		writeOAuthError(w, oauth2.ServiceUnavailable(oauth2.InvalidRequest, "Could not load claim metadata: "+err.Error()))
 		return
@@ -130,7 +163,7 @@ type identifyCompleteRequest struct {
 // deferred authorization's request_uri as identified (setting a cookie
 // naming that session) and hands the frontend a redirect URL to follow —
 // back to /authorize?request_uri=<original>, not the client's own
-// redirect_uri (see authz.CompleteIdentification's doc comment for why:
+// redirect_uri (see authserver.CompleteIdentification's doc comment for why:
 // FAPI 2.0 Security Profile §5.3.2.2 Note 3 requires a *second*
 // /authorize visit be the one that completes the OAuth2 response). It
 // does not itself redirect — the frontend's own JS drives
@@ -142,7 +175,7 @@ func (h *Handler) identifyComplete(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid request body: "+err.Error()))
 		return
 	}
-	redirect, cookieValue, err := h.authz.CompleteIdentification(r.Context(), req.Session, req.CredentialData, req.SourceType, req.SourceRef)
+	redirect, cookieValue, err := h.authServer.CompleteIdentification(r.Context(), req.Session, req.CredentialData, req.SourceType, req.SourceRef)
 	if err != nil {
 		writeOAuthError(w, err)
 		return
@@ -162,12 +195,11 @@ func (h *Handler) identifyComplete(w http.ResponseWriter, r *http.Request) {
 //     document.cookie) — no reason to expose it to script, every reason
 //     not to (XSS exfiltration).
 //   - Secure based on h.baseURL's scheme rather than the inbound request's
-//     own r.TLS: this AS typically sits behind a TLS-terminating reverse
-//     proxy (see the README's Traefik/nginx mentions for the sibling
-//     X.509 flow), so the connection reaching this process is often plain
-//     HTTP even in production and r.TLS would wrongly read as insecure.
+//     own r.TLS: this service sits behind a TLS-terminating reverse proxy
+//     (Traefik), so the connection reaching this process is plain HTTP
+//     even in production and r.TLS would wrongly read as insecure.
 //     h.baseURL is this service's own externally-visible identifier
-//     (FIKUA_BASE_URL, "https://idp.fikua.com" by default) and is already
+//     (FIKUA_BASE_URL, "https://issuer.fikua.com" by default) and is already
 //     authoritative elsewhere in this codebase (e.g. the `iss` claim) —
 //     using it here means local `make run` (baseURL defaults aside, a
 //     dev override would use an http:// baseURL) still gets a cookie the
@@ -186,7 +218,7 @@ func (h *Handler) identifyComplete(w http.ResponseWriter, r *http.Request) {
 //     a cookie the server already considers dead.
 func (h *Handler) setIdentifiedCookie(w http.ResponseWriter, value string) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     authz.IdentifiedCookieName,
+		Name:     authserver.IdentifiedCookieName,
 		Value:    value,
 		Path:     "/oid4vci/v1/authorize",
 		MaxAge:   60,
@@ -212,7 +244,7 @@ func (h *Handler) identifyReject(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid request body: "+err.Error()))
 		return
 	}
-	redirect, err := h.authz.RejectIdentification(req.Session)
+	redirect, err := h.authServer.RejectIdentification(req.Session)
 	if err != nil {
 		writeOAuthError(w, err)
 		return
@@ -241,24 +273,6 @@ func parseForm(r *http.Request) (map[string]string, error) {
 // header-based client attestation.
 func clientAttestationHeaders(r *http.Request) (wia, pop string) {
 	return r.Header.Get(oauth2.HeaderClientAttestation), r.Header.Get(oauth2.HeaderClientAttestationPoP)
-}
-
-// oauthErrorCode is the stable OAuth2 error code of err, for the audit event
-// and the business counter; never its description.
-func oauthErrorCode(err error) string {
-	if exc, ok := err.(*oauth2.Exception); ok {
-		return string(exc.Err.Code)
-	}
-	return "server_error"
-}
-
-func writeOAuthError(w http.ResponseWriter, err error) {
-	exc, ok := err.(*oauth2.Exception)
-	if !ok {
-		writeJSON(w, http.StatusInternalServerError, oauth2.Error{Code: oauth2.InvalidRequest, Description: err.Error()})
-		return
-	}
-	writeJSON(w, exc.HTTPStatus, exc.Err)
 }
 
 // writeAuthorizeError renders authorizeErrorTemplate instead of JSON —

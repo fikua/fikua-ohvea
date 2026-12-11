@@ -1,24 +1,19 @@
-// Package authz implements this authorization server's OAuth2 flow —
-// HAIP only: authorization_code grant via PAR, with DPoP
-// sender-constraining and ATCA client attestation mandatory throughout,
-// and PKCE (S256) mandatory at the token endpoint. There is no
-// pre-authorized_code profile; this AS does not implement one.
+// This file is the AS's OAuth2 flow — HAIP only: authorization_code grant
+// via PAR, with DPoP sender-constraining and ATCA client attestation
+// mandatory throughout, and PKCE (S256) mandatory at the token endpoint.
+// There is no pre-authorized_code profile; this AS does not implement
+// one. Access tokens are RFC 9068 JWTs (see internal/oauth2.Minter).
 //
-// Extracted from fikua-lab-issuer's internal/issuance, which used to
-// embed this AS alongside the credential issuance it actually exists to
-// do. The one behavioural change from that extraction: access tokens are
-// now RFC 9068 JWTs (see internal/oauth2.Minter) rather than opaque
-// strings looked up in a session store the Credential Issuer shared.
-package authz
+// The AS reaches the issuer's issuance records only through the
+// IssuanceRecords port.
+package authserver
 
 import (
 	"context"
 	"crypto/x509"
 	"net/url"
 
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/issuerclient"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 )
 
 // boundClientIDKey is the internal (non-spec) key used to carry the
@@ -29,18 +24,18 @@ const boundClientIDKey = "_bound_client_id"
 // pendingRequestURIKey is the internal (non-spec) key HandleAuthorize
 // stashes the original request_uri under when it defers to
 // identification. CompleteIdentification needs it to know which
-// request_uri to mark identified (session.Store.MarkIdentified) and
+// request_uri to mark identified (Store.MarkIdentified) and
 // which /authorize call to redirect back to — the PAR params themselves
 // never carry request_uri (HandlePar rejects it per RFC 9126 §2.1).
 const pendingRequestURIKey = "_pending_request_uri"
 
 // IdentifiedCookieName is the opaque cookie CompleteIdentification sets
 // and HandleAuthorize's second visit reads back, naming a completed
-// identification bound to one request_uri — see session.Store's
+// identification bound to one request_uri — see Store's
 // MarkIdentified/CheckIdentified for the actual state. Exported so the
 // httpapi layer (which alone touches http.Cookie) uses the exact same
 // name on both ends without duplicating the literal.
-const IdentifiedCookieName = "fikua_idp_identified"
+const IdentifiedCookieName = "fikua_as_identified"
 
 // identifiedScope returns the credential_configuration_id a pending
 // authorization's own params identify — its `scope`. Every
@@ -66,29 +61,43 @@ func identifiedScope(params map[string]string) (string, error) {
 // requestURIPrefix is the PAR request_uri format prefix, per RFC 9126.
 const requestURIPrefix = "urn:ietf:params:oauth:request_uri:"
 
+// IssuanceRecords is the AS's only dependency on the Credential Issuer:
+// the issuance records an authorization is bound to. Implemented
+// in-process by the issuer's issuance package.
+type IssuanceRecords interface {
+	// FindByIssuerState resolves the issuance record a credential
+	// offer's issuer_state points at. found is false when none matches —
+	// an ordinary outcome, since a wallet may send no issuer_state or a
+	// stale one.
+	FindByIssuerState(ctx context.Context, issuerState string) (recordID string, found bool, err error)
+	// CreateRecord records a new issuance carrying the credential data
+	// collected by the identification flow, returning its id.
+	CreateRecord(ctx context.Context, credentialType string, credentialData map[string]any, sourceType, sourceRef string) (recordID string, err error)
+}
+
 // Service implements the authorization server's endpoints.
 type Service struct {
 	baseURL      string
-	sessions     *session.Store
-	issuer       *issuerclient.Client
+	sessions     *Store
+	records      IssuanceRecords
 	minter       *oauth2.Minter
 	jtis         *oauth2.JTIStore
 	attestations *oauth2.ClientAttestationValidator
 }
 
-// NewService builds a Service. baseURL is this AS's own identifier (e.g.
-// "https://idp.fikua.com"), used as the expected `htu` of every DPoP
-// proof presented here and the expected `aud` of every client-attestation
-// PoP. issuer resolves and creates issuance records on the Credential
-// Issuer. minter signs the access tokens. walletProviderAnchor optionally
+// NewService builds a Service. baseURL is this AS's own identifier (the
+// issuer's base URL, e.g. "https://issuer.fikua.com"), used as the
+// expected `htu` of every DPoP proof presented here and the expected
+// `aud` of every client-attestation PoP. records resolves and creates
+// issuance records. minter signs the access tokens. walletProviderAnchor optionally
 // pins client-attestation (WIA) signature verification to a single
 // trusted CA — pass nil to accept any self-consistent WIA (no
 // chain-of-trust check).
-func NewService(baseURL string, sessions *session.Store, issuer *issuerclient.Client, minter *oauth2.Minter, walletProviderAnchor *x509.Certificate) *Service {
+func NewService(baseURL string, sessions *Store, records IssuanceRecords, minter *oauth2.Minter, walletProviderAnchor *x509.Certificate) *Service {
 	return &Service{
 		baseURL:      baseURL,
 		sessions:     sessions,
-		issuer:       issuer,
+		records:      records,
 		minter:       minter,
 		jtis:         oauth2.NewJTIStore(),
 		attestations: oauth2.NewClientAttestationValidator(walletProviderAnchor, baseURL),
@@ -122,7 +131,7 @@ func BuildAuthorizationRedirect(result AuthorizeResult, issuer string) (string, 
 // HandlePar implements the Pushed Authorization Request endpoint (RFC
 // 9126). Client attestation is mandatory; code_challenge_method, if
 // given, must be S256. Returns the request_uri and its 60s lifetime
-// (enforced by session.parRequestTTL, not merely advertised).
+// (enforced by parRequestTTL, not merely advertised).
 //
 // DPoP-PAR binding (RFC 9449 §10.1): a client may bind the eventual
 // authorization code to a DPoP key either by sending a dpop_jkt form
@@ -190,7 +199,7 @@ func (s *Service) HandlePar(params map[string]string, wiaHeader, popHeader, dpop
 		params["dpop_jkt"] = thumbprint
 	}
 
-	requestURI = requestURIPrefix + session.RandomToken(16)
+	requestURI = requestURIPrefix + randomToken(16)
 	s.sessions.StoreParRequest(requestURI, params)
 	return requestURI, 60, nil
 }
@@ -222,7 +231,7 @@ type AuthorizeResult struct {
 // — it must not complete the authorization. Only a *second* /authorize
 // visit, made after identification has succeeded, is allowed to mint the
 // code. That second visit is recognized by identifiedCookie: an opaque
-// cookie value (session.Store.MarkIdentified/CheckIdentified) that
+// cookie value (Store.MarkIdentified/CheckIdentified) that
 // CompleteIdentification sets and redirects the browser straight back to
 // this same /authorize call with. So request_uri is only PEEKed (not
 // consumed) here on a first visit — burning its one RFC 9126 §2.2 use
@@ -260,12 +269,12 @@ func (s *Service) HandleAuthorize(ctx context.Context, requestURI, queryClientID
 
 	var recordID string
 	if issuerState := params["issuer_state"]; issuerState != "" {
-		rec, found, err := s.issuer.FindByIssuerState(ctx, issuerState)
+		id, found, err := s.records.FindByIssuerState(ctx, issuerState)
 		if err != nil {
-			return AuthorizeResult{}, oauth2.ServiceUnavailable(oauth2.InvalidRequest, "Credential Issuer unreachable: "+err.Error())
+			return AuthorizeResult{}, oauth2.ServiceUnavailable(oauth2.InvalidRequest, "Issuance records unavailable: "+err.Error())
 		}
 		if found {
-			recordID = rec.ID
+			recordID = id
 		}
 	}
 	if recordID != "" {
@@ -279,8 +288,8 @@ func (s *Service) HandleAuthorize(ctx context.Context, requestURI, queryClientID
 		if !ok {
 			return AuthorizeResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid or expired request_uri")
 		}
-		code := s.sessions.CreateAuthCode(session.Data{
-			SessionID: session.RandomToken(16),
+		code := s.sessions.CreateAuthCode(Data{
+			SessionID: randomToken(16),
 			Metadata:  authCodeMetadata(recordID, params),
 		})
 		return AuthorizeResult{Code: code, RedirectURI: params["redirect_uri"], State: params["state"]}, nil
@@ -290,7 +299,7 @@ func (s *Service) HandleAuthorize(ctx context.Context, requestURI, queryClientID
 	// FAPI test targets. A valid session cookie bound to this exact
 	// request_uri (CheckIdentified enforces the binding — never accept a
 	// cookie minted for a different request_uri, see
-	// session.Store.CheckIdentified's doc comment for why) means
+	// Store.CheckIdentified's doc comment for why) means
 	// identification already happened and this is the legitimate second
 	// visit: complete the response using the params CheckIdentified
 	// already carries — NOT a fresh ConsumeParRequest, which would
@@ -301,8 +310,8 @@ func (s *Service) HandleAuthorize(ctx context.Context, requestURI, queryClientID
 	// bound by.
 	if identifiedRecordID, identifiedParams, identified := s.sessions.CheckIdentified(identifiedCookie, requestURI); identified {
 		params = identifiedParams
-		code := s.sessions.CreateAuthCode(session.Data{
-			SessionID: session.RandomToken(16),
+		code := s.sessions.CreateAuthCode(Data{
+			SessionID: randomToken(16),
 			Metadata:  authCodeMetadata(identifiedRecordID, params),
 		})
 		return AuthorizeResult{Code: code, RedirectURI: params["redirect_uri"], State: params["state"]}, nil
@@ -359,7 +368,7 @@ func (s *Service) ResolveIdentifyScope(sessionToken string) (credentialConfigID 
 // authentication must not be considered done until a *second* visit to
 // /authorize observes it. So this only creates the issuance record and
 // then marks the original request_uri's session as identified
-// (session.Store.MarkIdentified), returning cookieValue for the httpapi
+// (Store.MarkIdentified), returning cookieValue for the httpapi
 // layer to set on the response and a redirect straight back to
 // /authorize?request_uri=<original> — whose second invocation (now
 // finding a valid, matching session) is what actually mints the code and
@@ -393,24 +402,19 @@ func (s *Service) CompleteIdentification(ctx context.Context, sessionToken strin
 	if err != nil {
 		return "", "", err
 	}
-	rec, err := s.issuer.Create(ctx, issuerclient.CreateRequest{
-		CredentialType: scope,
-		CredentialData: credentialData,
-		SourceType:     sourceType,
-		SourceRef:      sourceRef,
-	})
+	recordID, err := s.records.CreateRecord(ctx, scope, credentialData, sourceType, sourceRef)
 	if err != nil {
-		return "", "", oauth2.ServiceUnavailable(oauth2.InvalidRequest, "Credential Issuer unreachable: "+err.Error())
+		return "", "", oauth2.ServiceUnavailable(oauth2.InvalidRequest, "Issuance records unavailable: "+err.Error())
 	}
 
-	// rec.ID and the original PAR params both travel to the second
+	// recordID and the original PAR params both travel to the second
 	// /authorize visit via the identified session entry itself
-	// (session.Store.CheckIdentified returns both) — that visit has no
+	// (Store.CheckIdentified returns both) — that visit has no
 	// issuer_state PAR param of its own to resolve an issuance record
 	// from, since this whole branch only exists for requests that never
 	// had one, and must not re-fetch params from parRequests (see
 	// identifiedSessionEntry's doc comment for why).
-	cookieValue = s.sessions.MarkIdentified(requestURI, rec.ID, params)
+	cookieValue = s.sessions.MarkIdentified(requestURI, recordID, params)
 	redirect = s.baseURL + "/oid4vci/v1/authorize?request_uri=" + url.QueryEscape(requestURI)
 
 	s.sessions.StoreIdentifyReplay(sessionToken, redirect)
@@ -493,8 +497,8 @@ func (s *Service) HandleAuthCodeToken(req oauth2.TokenRequest, dpopHeader, wiaHe
 			// RFC 6749 §4.1.2: a reused authorization code must be
 			// denied, and any access token it previously minted SHOULD
 			// be revoked. The token is a stateless JWT, so "revoked"
-			// means published on the denylist the Credential Issuer
-			// polls — see session.Store.RevokeTokensForCode.
+			// means added to the denylist the access-token verifier
+			// checks — see Store.RevokeTokensForCode.
 			s.sessions.RevokeTokensForCode(req.Code)
 		}
 		return oauth2.TokenResponse{}, oauth2.BadRequest(oauth2.InvalidGrant, "Invalid authorization code")
@@ -532,11 +536,11 @@ func (s *Service) HandleAuthCodeToken(req oauth2.TokenRequest, dpopHeader, wiaHe
 	issuanceRecordID, _ := sess.Metadata["issuanceRecordId"].(string)
 	accessToken, jti, err := s.minter.Mint(oauth2.AccessTokenClaims{
 		IssuanceRecordID: issuanceRecordID,
-		// The c_nonce travels inside the token rather than in a shared
-		// nonce store, so the Credential Issuer can accept the wallet's
-		// first proof JWT without a round trip to its own Nonce
-		// Endpoint — which stays available for subsequent ones.
-		CNonce:   session.GenerateNonce(),
+		// The c_nonce travels inside the token, so the credential
+		// endpoint can accept the wallet's first proof JWT without a
+		// call to the Nonce Endpoint — which stays available for
+		// subsequent ones.
+		CNonce:   generateNonce(),
 		ClientID: clientID,
 		DPoPKey:  dpopKey,
 	})
@@ -548,10 +552,10 @@ func (s *Service) HandleAuthCodeToken(req oauth2.TokenRequest, dpopHeader, wiaHe
 	return oauth2.DPoPToken(accessToken), nil
 }
 
-// RevokedJTIs returns the access token identifiers this AS has revoked —
-// served to the Credential Issuer, which polls it and refuses any token
-// whose jti appears here. See session.Store.RevokeTokensForCode for why
-// a denylist replaced simply deleting a row.
-func (s *Service) RevokedJTIs() []string {
-	return s.sessions.RevokedJTIs()
+// IsRevoked reports whether the access token identified by jti was
+// revoked (its authorization code was reused). The access-token verifier
+// calls it before honouring a token. See Store.RevokeTokensForCode for
+// why a denylist is needed at all.
+func (s *Service) IsRevoked(jti string) bool {
+	return s.sessions.IsRevoked(jti)
 }

@@ -25,7 +25,7 @@ const swaggerPage = `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Fikua IdP &mdash; API docs</title>
+  <title>Fikua Relying Party &mdash; API docs</title>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.17.14/swagger-ui.min.css">
 </head>
 <body>

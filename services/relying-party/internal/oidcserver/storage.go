@@ -34,10 +34,9 @@ type Storage struct {
 
 var _ op.Storage = (*Storage)(nil)
 
-// NewStorage builds a Storage. signingKey is this AS's existing
-// access-token key (internal/crypto.SigningKey) — see signingkey.go's
-// doc comment for why ID Tokens are signed with the same key rather than
-// a new one. loginBasePath is this service's own /oidc/v1/login path
+// NewStorage builds a Storage. signingKey is this service's local
+// EC P-256 key (internal/crypto.SigningKey) that ID Tokens are signed
+// with. loginBasePath is this service's own /oidc/v1/login path
 // (see login.go's LoginPath), passed through rather than hardcoded so
 // the top-level New (provider.go) stays the one place that URL is
 // assembled.
@@ -231,7 +230,7 @@ func (s *Storage) AuthorizeClientIDSecret(ctx context.Context, clientID, clientS
 	// bridge does not support (client_credentials, RFC 7009 revocation
 	// with Basic auth), so returning "unauthorized" here is correct: a
 	// public client is never authorized by secret, by definition.
-	return errors.New("oidcserver: this AS has no confidential OpenID Connect clients")
+	return errors.New("oidcserver: this OpenID Provider has no confidential OpenID Connect clients")
 }
 
 // SetUserinfoFromScopes is deprecated by op itself in favor of

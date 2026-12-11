@@ -7,7 +7,10 @@
 //	issuance.created    an issuance record and its offer exist   issuance.id, scheme.id
 //	credential.issued   a credential was signed for the wallet    issuance.id, scheme.id, format
 //	credential.revoked  an issued credential was revoked         issuance.id
-//	auth.rejected       a credential request was refused         reason (the OAuth2 error code)
+//	auth.rejected       a credential or token request was refused reason (the OAuth2 error code)
+//	token.issued        an access token was issued               client.id
+//	identity.verified   the operator completed a holder identification  —
+//	identity.rejected   the operator rejected a holder identification   —
 //
 // Never the credential data, a token, a proof or an IP address.
 package audit
@@ -48,6 +51,30 @@ func CredentialRevoked(ctx context.Context, issuanceID string) {
 func CredentialRejected(ctx context.Context, reason string) {
 	Emit(ctx, "auth.rejected", attribute.String("reason", reason))
 	Count(ctx, "credential.issue", "rejected", reason)
+}
+
+// TokenIssued records an access token issued to clientID.
+func TokenIssued(ctx context.Context, clientID string) {
+	Emit(ctx, "token.issued", attribute.String("client.id", clientID))
+	Count(ctx, "token.issue", "success", "")
+}
+
+// IdentityVerified records a completed holder identification.
+func IdentityVerified(ctx context.Context) {
+	Emit(ctx, "identity.verified")
+	Count(ctx, "identity.verify", "verified", "")
+}
+
+// IdentityRejected records a rejected holder identification.
+func IdentityRejected(ctx context.Context) {
+	Emit(ctx, "identity.rejected")
+	Count(ctx, "identity.verify", "rejected", "")
+}
+
+// TokenRejected records a refused token request with its OAuth2 error code.
+func TokenRejected(ctx context.Context, reason string) {
+	Emit(ctx, "auth.rejected", attribute.String("reason", reason))
+	Count(ctx, "token.issue", "rejected", reason)
 }
 
 // Emit sends one audit event: an OpenTelemetry log record with

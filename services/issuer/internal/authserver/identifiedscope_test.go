@@ -1,4 +1,4 @@
-package authz
+package authserver
 
 import "testing"
 
