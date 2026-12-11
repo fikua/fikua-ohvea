@@ -26,12 +26,12 @@ import (
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
-	fikuacrypto "github.com/fikua/fikua-lab-idp/internal/crypto"
-	"github.com/fikua/fikua-lab-idp/internal/mdocverify"
-	"github.com/fikua/fikua-lab-idp/internal/oauth2"
-	"github.com/fikua/fikua-lab-idp/internal/sdjwtverify"
-	"github.com/fikua/fikua-lab-idp/internal/session"
-	"github.com/fikua/fikua-lab-idp/internal/statuslistcheck"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/mdocverify"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/sdjwtverify"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/statuslistcheck"
 )
 
 // APIPrefix is where this Verifier's wallet- and frontend-facing endpoints

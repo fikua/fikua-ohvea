@@ -3,8 +3,8 @@ package catalogue_test
 import (
 	"testing"
 
-	"github.com/fikua/fikua-lab-attestation-registry/internal/catalogue"
-	"github.com/fikua/fikua-lab-attestation-registry/internal/model"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/model"
 )
 
 // TestAllBundledDefinitionsAreConformant is this registry's publish gate

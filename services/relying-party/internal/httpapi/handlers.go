@@ -11,12 +11,12 @@ import (
 	"html/template"
 	"net/http"
 
-	"github.com/fikua/fikua-lab-idp/internal/authz"
-	fikuacrypto "github.com/fikua/fikua-lab-idp/internal/crypto"
-	"github.com/fikua/fikua-lab-idp/internal/health"
-	"github.com/fikua/fikua-lab-idp/internal/issuerclient"
-	"github.com/fikua/fikua-lab-idp/internal/oauth2"
-	"github.com/fikua/fikua-lab-idp/internal/verifier"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/authz"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/health"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/issuerclient"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 )
 
 //go:embed authorize_error.html

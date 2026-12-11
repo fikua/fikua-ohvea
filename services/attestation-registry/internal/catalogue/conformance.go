@@ -3,7 +3,7 @@ package catalogue
 import (
 	"fmt"
 
-	"github.com/fikua/fikua-lab-attestation-registry/internal/model"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/model"
 )
 
 // ValidateConformance checks one AttestationDefinition against the ARF 3.0

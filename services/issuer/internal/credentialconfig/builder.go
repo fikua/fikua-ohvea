@@ -5,7 +5,7 @@
 package credentialconfig
 
 import (
-	"github.com/fikua/fikua-lab-issuer/internal/registryclient"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 )
 
 // Config is one entry of the OID4VCI

@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	fikuacrypto "github.com/fikua/fikua-lab-idp/internal/crypto"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 )
 
 // Data is the state bound to an authorization code.

@@ -9,10 +9,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/fikua/fikua-lab-attestation-registry/internal/catalogue"
-	"github.com/fikua/fikua-lab-attestation-registry/internal/health"
-	"github.com/fikua/fikua-lab-attestation-registry/internal/model"
-	"github.com/fikua/fikua-lab-attestation-registry/internal/sdjwtvc"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/health"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/model"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/sdjwtvc"
 )
 
 // Handler serves the attestation catalogue over HTTP.

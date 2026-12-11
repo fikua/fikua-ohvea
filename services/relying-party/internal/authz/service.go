@@ -16,9 +16,9 @@ import (
 	"crypto/x509"
 	"net/url"
 
-	"github.com/fikua/fikua-lab-idp/internal/issuerclient"
-	"github.com/fikua/fikua-lab-idp/internal/oauth2"
-	"github.com/fikua/fikua-lab-idp/internal/session"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/issuerclient"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 )
 
 // boundClientIDKey is the internal (non-spec) key used to carry the

@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/fikua/fikua-lab-issuer/internal/audit"
-	"github.com/fikua/fikua-lab-issuer/internal/issuance"
-	"github.com/fikua/fikua-lab-issuer/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 )
 
 func (h *Handler) jwks(w http.ResponseWriter, r *http.Request) {

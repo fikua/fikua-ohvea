@@ -19,7 +19,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 
-	fikuacrypto "github.com/fikua/fikua-lab-idp/internal/crypto"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 )
 
 // testSigningKey is this package's own name for

@@ -5,7 +5,7 @@ package main
 import (
 	"os"
 
-	"github.com/fikua/fikua-lab-issuer/internal/health"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/health"
 )
 
 func main() { os.Exit(health.RunForPID1()) }

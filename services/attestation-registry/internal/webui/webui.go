@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/fikua/fikua-lab-attestation-registry/internal/catalogue"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
 )
 
 // Handler serves the server-rendered rulebook browser.

@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fikua/fikua-lab-attestation-registry/data/attestations"
-	"github.com/fikua/fikua-lab-attestation-registry/internal/catalogue"
-	"github.com/fikua/fikua-lab-attestation-registry/internal/model"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/data/attestations"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/model"
 )
 
 func mustSchema(t *testing.T, schemeID string, format model.CredentialFormat) model.FormatSchema {

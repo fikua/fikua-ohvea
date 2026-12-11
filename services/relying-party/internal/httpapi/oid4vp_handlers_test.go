@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	fikuacrypto "github.com/fikua/fikua-lab-idp/internal/crypto"
-	"github.com/fikua/fikua-lab-idp/internal/httpapi"
-	"github.com/fikua/fikua-lab-idp/internal/issuerclient"
-	"github.com/fikua/fikua-lab-idp/internal/session"
-	"github.com/fikua/fikua-lab-idp/internal/verifier"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/httpapi"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/issuerclient"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 )
 
 // newTestServerWithVerifier is newTestServer's counterpart with a real

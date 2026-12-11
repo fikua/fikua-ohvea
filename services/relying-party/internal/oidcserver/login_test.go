@@ -12,9 +12,9 @@ import (
 
 	"github.com/zitadel/oidc/v3/pkg/op"
 
-	fikuacrypto "github.com/fikua/fikua-lab-idp/internal/crypto"
-	"github.com/fikua/fikua-lab-idp/internal/session"
-	"github.com/fikua/fikua-lab-idp/internal/verifier"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 )
 
 // oidcS256Challenge computes an RFC 7636 §4.2 S256 code_challenge from a

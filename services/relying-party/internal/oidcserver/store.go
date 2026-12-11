@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fikua/fikua-lab-idp/internal/session"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 )
 
 // authRequestTTL bounds how long an unfinished AuthRequest survives —

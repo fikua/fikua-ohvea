@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/fikua/fikua-lab-idp/internal/session"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 )
 
 func writeExampleClientsYAML(t *testing.T) string {

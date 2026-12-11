@@ -5,7 +5,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/zitadel/oidc/v3/pkg/op"
 
-	fikuacrypto "github.com/fikua/fikua-lab-idp/internal/crypto"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 )
 
 // signingKey adapts fikuacrypto.SigningKey — this AS's existing EC P-256

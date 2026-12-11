@@ -6,9 +6,9 @@ import (
 
 	"github.com/zitadel/oidc/v3/pkg/op"
 
-	fikuacrypto "github.com/fikua/fikua-lab-idp/internal/crypto"
-	"github.com/fikua/fikua-lab-idp/internal/oidcclients"
-	"github.com/fikua/fikua-lab-idp/internal/verifier"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oidcclients"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 )
 
 // BasePath is where this bridge's endpoints are mounted — a namespace of

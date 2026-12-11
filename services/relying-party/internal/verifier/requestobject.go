@@ -7,7 +7,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 
-	"github.com/fikua/fikua-lab-idp/internal/session"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 )
 
 // authorizationRequest is the OID4VP Authorization Request (§5) that

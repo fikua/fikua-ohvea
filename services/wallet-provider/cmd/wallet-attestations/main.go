@@ -9,11 +9,11 @@ import (
 	"os"
 
 	cscclient "github.com/fikua/fikua-dss-csc-client-go"
-	"github.com/fikua/fikua-lab-wallet-attestations/internal/config"
-	"github.com/fikua/fikua-lab-wallet-attestations/internal/health"
-	"github.com/fikua/fikua-lab-wallet-attestations/internal/httpapi"
-	"github.com/fikua/fikua-lab-wallet-attestations/internal/telemetry"
-	"github.com/fikua/fikua-lab-wallet-attestations/internal/walletprovider"
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/config"
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/health"
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/httpapi"
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/telemetry"
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/walletprovider"
 )
 
 func main() {

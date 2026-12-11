@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/fikua/fikua-lab-idp/internal/audit"
-	"github.com/fikua/fikua-lab-idp/internal/authz"
-	"github.com/fikua/fikua-lab-idp/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/audit"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/authz"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
 )
 
 func (h *Handler) par(w http.ResponseWriter, r *http.Request) {

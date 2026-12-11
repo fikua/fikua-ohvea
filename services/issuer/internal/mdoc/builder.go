@@ -7,7 +7,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
-	fikuacrypto "github.com/fikua/fikua-lab-issuer/internal/crypto"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 )
 
 // defaultValidityDays is 1 year, matching the Java issuer's MdocBuilder

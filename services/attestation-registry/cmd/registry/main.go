@@ -11,13 +11,13 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/fikua/fikua-lab-attestation-registry/data/attestations"
-	"github.com/fikua/fikua-lab-attestation-registry/internal/catalogue"
-	"github.com/fikua/fikua-lab-attestation-registry/internal/health"
-	"github.com/fikua/fikua-lab-attestation-registry/internal/httpapi"
-	"github.com/fikua/fikua-lab-attestation-registry/internal/telemetry"
-	"github.com/fikua/fikua-lab-attestation-registry/internal/webui"
-	"github.com/fikua/fikua-lab-attestation-registry/web"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/data/attestations"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/health"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/httpapi"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/telemetry"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/webui"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/web"
 )
 
 // listenAddr is the address the server listens on (ADDR, default :8080).

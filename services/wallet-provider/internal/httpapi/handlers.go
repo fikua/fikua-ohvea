@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/fikua/fikua-lab-wallet-attestations/internal/audit"
-	"github.com/fikua/fikua-lab-wallet-attestations/internal/health"
-	"github.com/fikua/fikua-lab-wallet-attestations/internal/walletprovider"
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/audit"
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/health"
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/walletprovider"
 )
 
 // Handler serves the Wallet Provider's JSON API.

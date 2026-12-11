@@ -6,7 +6,7 @@ package catalogue
 import (
 	"fmt"
 
-	"github.com/fikua/fikua-lab-attestation-registry/internal/model"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/model"
 )
 
 // Catalogue is an in-memory, read-only registry of attestation definitions.

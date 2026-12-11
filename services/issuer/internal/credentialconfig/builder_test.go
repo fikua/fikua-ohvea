@@ -3,7 +3,7 @@ package credentialconfig
 import (
 	"testing"
 
-	"github.com/fikua/fikua-lab-issuer/internal/registryclient"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 )
 
 func TestBuildClaims_PropagatesMandatoryFromPresence(t *testing.T) {

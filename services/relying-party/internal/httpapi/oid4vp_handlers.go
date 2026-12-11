@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/fikua/fikua-lab-idp/internal/oauth2"
-	"github.com/fikua/fikua-lab-idp/internal/verifier"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 )
 
 // credentialRequest is one entry of createSessionRequest.Credentials.

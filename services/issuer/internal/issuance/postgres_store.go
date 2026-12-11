@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/fikua/fikua-lab-issuer/internal/session"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
 )
 
 // PostgresStore is a Postgres-backed RecordStore. See db/schema.sql for

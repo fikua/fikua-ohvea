@@ -5,7 +5,7 @@ package main
 import (
 	"os"
 
-	"github.com/fikua/fikua-lab-attestation-registry/internal/health"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/health"
 )
 
 func main() { os.Exit(health.RunForPID1()) }

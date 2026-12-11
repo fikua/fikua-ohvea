@@ -22,7 +22,7 @@ import (
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"github.com/zitadel/oidc/v3/pkg/op"
 
-	"github.com/fikua/fikua-lab-idp/internal/oidcclients"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oidcclients"
 )
 
 // client adapts an oidcclients.Client to op.Client. Every registered

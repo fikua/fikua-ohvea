@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fikua/fikua-lab-issuer/internal/registryclient"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 )
 
 // lister succeeds on its first call and fails afterwards, so the cache turns

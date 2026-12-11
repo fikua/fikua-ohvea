@@ -9,7 +9,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 
-	"github.com/fikua/fikua-lab-issuer/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 )
 
 // proofIATWindow is the allowed clock skew for a proof JWT's iat claim

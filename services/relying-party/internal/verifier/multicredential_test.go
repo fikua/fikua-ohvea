@@ -8,7 +8,7 @@ import (
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
-	"github.com/fikua/fikua-lab-idp/internal/session"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 )
 
 func mustJWK(t *testing.T) jwk.Key {

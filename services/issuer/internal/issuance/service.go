@@ -9,15 +9,15 @@ import (
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
-	"github.com/fikua/fikua-lab-issuer/internal/accesstoken"
-	"github.com/fikua/fikua-lab-issuer/internal/audit"
-	fikuacrypto "github.com/fikua/fikua-lab-issuer/internal/crypto"
-	"github.com/fikua/fikua-lab-issuer/internal/mdoc"
-	"github.com/fikua/fikua-lab-issuer/internal/oauth2"
-	"github.com/fikua/fikua-lab-issuer/internal/oid4vci"
-	"github.com/fikua/fikua-lab-issuer/internal/sdjwt"
-	"github.com/fikua/fikua-lab-issuer/internal/session"
-	"github.com/fikua/fikua-lab-issuer/internal/statuslist"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/accesstoken"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/mdoc"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oid4vci"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/sdjwt"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/statuslist"
 )
 
 // statusListID is the only Status List Token this issuer serves — a

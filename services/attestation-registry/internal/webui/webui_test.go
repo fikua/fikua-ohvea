@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fikua/fikua-lab-attestation-registry/data/attestations"
-	"github.com/fikua/fikua-lab-attestation-registry/internal/catalogue"
-	"github.com/fikua/fikua-lab-attestation-registry/internal/webui"
-	"github.com/fikua/fikua-lab-attestation-registry/web"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/data/attestations"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/webui"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/web"
 )
 
 func newTestServerWithBasePath(t *testing.T, basePath string) *httptest.Server {

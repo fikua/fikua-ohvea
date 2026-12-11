@@ -9,9 +9,9 @@ import (
 
 	"github.com/zitadel/oidc/v3/pkg/op"
 
-	"github.com/fikua/fikua-lab-idp/internal/oidcclients"
-	"github.com/fikua/fikua-lab-idp/internal/session"
-	"github.com/fikua/fikua-lab-idp/internal/verifier"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oidcclients"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 )
 
 // LoginHandler is this bridge's replacement for a classic username/

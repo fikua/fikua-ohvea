@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/fikua/fikua-lab-idp/internal/issuerclient"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/issuerclient"
 )
 
 // testBaseURL is this AS's own identifier for every test in this package

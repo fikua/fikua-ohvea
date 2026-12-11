@@ -7,7 +7,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 
-	fikuacrypto "github.com/fikua/fikua-lab-issuer/internal/crypto"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 )
 
 // ttlSeconds and validitySeconds are deliberately short — unlike an

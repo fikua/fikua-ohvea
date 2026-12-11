@@ -6,7 +6,7 @@ import (
 	"io/fs"
 	"path"
 
-	"github.com/fikua/fikua-lab-attestation-registry/internal/model"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/model"
 )
 
 // LoadFS loads every *.json attestation definition found directly under dir

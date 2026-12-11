@@ -10,7 +10,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 
-	fikuacrypto "github.com/fikua/fikua-lab-issuer/internal/crypto"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 )
 
 // defaultValiditySeconds is 1 year, matching the Java issuer's

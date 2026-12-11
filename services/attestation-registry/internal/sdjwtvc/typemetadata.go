@@ -16,7 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/fikua/fikua-lab-attestation-registry/internal/model"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/model"
 )
 
 // TypeMetadata is a Type Metadata Document per the SD-JWT VC "Type Metadata

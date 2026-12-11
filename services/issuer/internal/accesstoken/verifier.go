@@ -23,7 +23,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 
-	"github.com/fikua/fikua-lab-issuer/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 )
 
 // tokenType is the RFC 9068 §2.1 `typ` header every access token must

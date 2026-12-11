@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fikua/fikua-lab-issuer/internal/session"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
 )
 
 // Record is one issuance attempt. credentialData is a JSON-object string,
