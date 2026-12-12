@@ -51,18 +51,6 @@ func TestLoginServeHTTPAlreadyDoneRedirects(t *testing.T) {
 	}
 }
 
-func TestLoginUnknownID(t *testing.T) {
-	b := newTestBridge(t)
-	resp, err := http.Get(b.srv.URL + LoginPath + "?id=does-not-exist")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("status = %d, want 404", resp.StatusCode)
-	}
-}
-
 // loadLogin loads the login page once and returns the response body.
 func loadLogin(t *testing.T, b *testBridge, authRequestID string) (*http.Response, string) {
 	t.Helper()

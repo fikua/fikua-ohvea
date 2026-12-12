@@ -165,9 +165,14 @@ func TestIdentificationPageAndAssets(t *testing.T) {
 	if code, body := get("/static/identify.css"); code != 200 || !strings.Contains(body, ".form-input") {
 		t.Errorf("/static/identify.css = %d", code)
 	}
-	// The issuer serves no portal: that is web/issuer-portal on Cloudflare.
-	if code, _ := get("/"); code != http.StatusNotFound {
-		t.Errorf("/ = %d, want 404", code)
+	// The issuer serves no portal and no API docs page: they are frontends.
+	for _, p := range []string{"/", "/swagger"} {
+		if code, _ := get(p); code != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", p, code)
+		}
+	}
+	if code, body := get("/openapi.yaml"); code != 200 || !strings.Contains(body, "openapi:") {
+		t.Errorf("/openapi.yaml = %d", code)
 	}
 	// The AS endpoints are POST/GET-only as registered.
 	resp, err := http.Get(srv.URL + "/oid4vci/v1/token")

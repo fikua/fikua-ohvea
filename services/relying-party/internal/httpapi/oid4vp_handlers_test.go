@@ -162,3 +162,23 @@ func TestOid4vpResultUnknownSessionIs404(t *testing.T) {
 		t.Fatalf("status = %d, want 404", resp.StatusCode)
 	}
 }
+
+func TestOpenAPISpecIsServedAndSwaggerIsGone(t *testing.T) {
+	srv := newTestServerWithVerifier(t)
+	resp, err := http.Get(srv.URL + "/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/yaml" {
+		t.Errorf("/openapi.yaml = %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	resp, err = http.Get(srv.URL + "/swagger")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("/swagger = %d, want 404 (the explorer shows the spec)", resp.StatusCode)
+	}
+}

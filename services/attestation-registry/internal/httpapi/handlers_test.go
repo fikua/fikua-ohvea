@@ -194,3 +194,38 @@ func TestOpenAPISpecIsServed(t *testing.T) {
 		t.Fatal("embedded OpenAPI spec is empty")
 	}
 }
+
+func TestWithCORSLetsAnyOriginRead(t *testing.T) {
+	cat, err := catalogue.LoadFS(attestations.FS, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	httpapi.NewHandler(cat, web.OpenAPISpec).Routes(mux)
+	srv := httptest.NewServer(httpapi.WithCORS(mux))
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/v1/schemes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want *", got)
+	}
+}
+
+func TestNoPages(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	for _, p := range []string{"/", "/swagger", "/rulebooks/urn:eudi:pid:1", "/static/style.css"} {
+		resp, err := http.Get(srv.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404 (the explorer shows the catalogue)", p, resp.StatusCode)
+		}
+	}
+}

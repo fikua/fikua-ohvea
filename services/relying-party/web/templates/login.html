@@ -16,7 +16,7 @@
         .qr svg { display: block; width: 240px; height: 240px; }
         a.btn { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; font-size: 0.875rem; padding: 0.5rem 1.25rem; border-radius: 8px; }
         .error { color: var(--danger); }
-        code { display: block; font-size: 0.8rem; word-break: break-word; text-align: left; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.75rem; }
+        code { display: block; font-size: 0.8rem; overflow-wrap: anywhere; text-align: left; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.75rem; }
     </style>
 </head>
 <body>
@@ -30,6 +30,7 @@
         <p>Scan the QR code with the wallet and present your credential. This page continues by itself when the wallet answers.</p>
         <div class="qr">{{.QR}}</div>
         <p><a class="btn" href="{{.AuthorizeURL}}">Open in a wallet on this device</a></p>
+        <p>The page checks again every {{.Refresh}} seconds.</p>
     {{end}}
     </main>
 </body>

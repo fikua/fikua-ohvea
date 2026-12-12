@@ -63,6 +63,7 @@ const (
 	headerCacheControl = "Cache-Control"
 	headerContentType  = "Content-Type"
 	cacheFiveMinutes   = "public, max-age=300"
+	contentTypeJSON    = "application/json; charset=utf-8"
 )
 
 func notFound(w http.ResponseWriter) { http.Error(w, "not found", http.StatusNotFound) }
@@ -97,7 +98,7 @@ func (h *Handler) current(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, r, err)
 			return
 		}
-		w.Header().Set(headerContentType, "application/json; charset=utf-8")
+		w.Header().Set(headerContentType, contentTypeJSON)
 		_, _ = w.Write(append(pretty.Bytes(), '\n'))
 		return
 	}
@@ -154,7 +155,7 @@ func (h *Handler) history(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set(headerCacheControl, cacheFiveMinutes)
-	w.Header().Set(headerContentType, "application/json; charset=utf-8")
+	w.Header().Set(headerContentType, contentTypeJSON)
 	_ = json.NewEncoder(w).Encode(map[string]any{"list": name, "versions": entries})
 }
 
@@ -202,6 +203,6 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set(headerCacheControl, cacheFiveMinutes)
-	w.Header().Set(headerContentType, "application/json; charset=utf-8")
+	w.Header().Set(headerContentType, contentTypeJSON)
 	_ = json.NewEncoder(w).Encode(map[string]any{"schemeOperator": h.builder.Operator().Name, "lists": entries})
 }
