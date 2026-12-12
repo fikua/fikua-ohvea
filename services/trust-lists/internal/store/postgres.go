@@ -14,7 +14,7 @@ import (
 //go:embed sql/schema.sql
 var schemaSQL string
 
-// Postgres is a Store in PostgreSQL, in the schema trust_lists.
+// Postgres is a Store in PostgreSQL, in the role's own schema (search_path).
 type Postgres struct{ pool *pgxpool.Pool }
 
 // OpenPostgres connects to url and applies the embedded schema.
@@ -57,19 +57,19 @@ func scan(row pgx.Row, withBody bool) (Version, error) {
 
 // Latest implements Store.
 func (p *Postgres) Latest(ctx context.Context, list string) (Version, error) {
-	return scan(p.pool.QueryRow(ctx, `SELECT `+columns+`, lote_json, lote_jws FROM trust_lists.versions
+	return scan(p.pool.QueryRow(ctx, `SELECT `+columns+`, lote_json, lote_jws FROM versions
 		WHERE list_name = $1 ORDER BY sequence_number DESC LIMIT 1`, list), true)
 }
 
 // Get implements Store.
 func (p *Postgres) Get(ctx context.Context, list string, sequence int) (Version, error) {
-	return scan(p.pool.QueryRow(ctx, `SELECT `+columns+`, lote_json, lote_jws FROM trust_lists.versions
+	return scan(p.pool.QueryRow(ctx, `SELECT `+columns+`, lote_json, lote_jws FROM versions
 		WHERE list_name = $1 AND sequence_number = $2`, list, sequence), true)
 }
 
 // History implements Store.
 func (p *Postgres) History(ctx context.Context, list string) ([]Version, error) {
-	rows, err := p.pool.Query(ctx, `SELECT `+columns+` FROM trust_lists.versions
+	rows, err := p.pool.Query(ctx, `SELECT `+columns+` FROM versions
 		WHERE list_name = $1 ORDER BY sequence_number`, list)
 	if err != nil {
 		return nil, err
@@ -95,10 +95,10 @@ func (p *Postgres) History(ctx context.Context, list string) ([]Version, error) 
 // Add implements Store. The primary key makes two writers with the same
 // sequence number conflict; the insert refuses a gap in the sequence.
 func (p *Postgres) Add(ctx context.Context, v Version) error {
-	tag, err := p.pool.Exec(ctx, `INSERT INTO trust_lists.versions
+	tag, err := p.pool.Exec(ctx, `INSERT INTO versions
 		(list_name, sequence_number, issued_at, next_update, content_hash, lote_json, lote_jws)
 		SELECT $1::text, $2::integer, $3::timestamptz, $4::timestamptz, $5::text, $6::bytea, $7::bytea
-		WHERE $2::integer = COALESCE((SELECT max(sequence_number) FROM trust_lists.versions WHERE list_name = $1::text), 0) + 1`,
+		WHERE $2::integer = COALESCE((SELECT max(sequence_number) FROM versions WHERE list_name = $1::text), 0) + 1`,
 		v.List, v.Sequence, v.IssuedAt, v.NextUpdate, v.ContentHash, v.JSON, v.JWS)
 	if err != nil {
 		var pgErr *pgconn.PgError
