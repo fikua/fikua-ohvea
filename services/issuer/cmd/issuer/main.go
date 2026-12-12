@@ -69,7 +69,7 @@ func main() {
 
 	issuerKey, err := loadSigningKey(cfg)
 	if err != nil {
-		telemetry.Fatal("signing key not loaded", "startup.signing_key", err)
+		telemetry.Fatal("signing key not loaded", errSigningKey, err)
 	}
 	slog.Info("signing key loaded", "kid", issuerKey.KID())
 
@@ -119,6 +119,10 @@ func main() {
 		telemetry.Fatal("server stopped", "server.stopped", err)
 	}
 }
+
+// errSigningKey is the error.type of a signing key or certificate that
+// stops the start.
+const errSigningKey = "startup.signing_key"
 
 // loadSigningKey builds the issuer's signing key: remotely via the Fikua
 // DSS's CSC API when cfg.DSSURL is set (the default for every real
@@ -191,14 +195,14 @@ func loadIssuanceStore(cfg config.Config) (issuance.RecordStore, error) {
 func issuerIdentity(key *fikuacrypto.SigningKey) claimset.Issuer {
 	chain := key.X5CChain()
 	if len(chain) == 0 {
-		telemetry.Fatal("signing key has no certificate: issuing_authority and issuing_country come from it", "startup.signing_key", nil)
+		telemetry.Fatal("signing key has no certificate: issuing_authority and issuing_country come from it", errSigningKey, nil)
 	}
 	leaf, err := x509.ParseCertificate(chain[0])
 	if err != nil {
-		telemetry.Fatal("signing certificate not parsed", "startup.signing_key", err)
+		telemetry.Fatal("signing certificate not parsed", errSigningKey, err)
 	}
 	if len(leaf.Subject.Organization) == 0 || len(leaf.Subject.Country) == 0 {
-		telemetry.Fatal("signing certificate has no O or C in its subject", "startup.signing_key", nil)
+		telemetry.Fatal("signing certificate has no O or C in its subject", errSigningKey, nil)
 	}
 	iss := claimset.Issuer{Authority: leaf.Subject.Organization[0], Country: leaf.Subject.Country[0]}
 	slog.Info("issuer identity from the signing certificate", "issuing_authority", iss.Authority, "issuing_country", iss.Country)
@@ -223,7 +227,7 @@ func loadSchemeSigners(cfg config.Config) map[string]issuance.Signer {
 			CredentialPassword: s.CredentialPassword,
 		})
 		if err != nil {
-			telemetry.Fatal("scheme signer not loaded", "startup.signing_key", fmt.Errorf("%s (%s): %w", s.Name, s.SchemeID, err))
+			telemetry.Fatal("scheme signer not loaded", errSigningKey, fmt.Errorf("%s (%s): %w", s.Name, s.SchemeID, err))
 		}
 		out[s.SchemeID] = issuance.Signer{Key: key, Issuer: issuerIdentity(key)}
 		slog.Info("scheme signer loaded", "scheme", s.SchemeID, "signer", s.Name, "kid", key.KID())

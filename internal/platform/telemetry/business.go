@@ -64,6 +64,29 @@ func (o *Operations) Count(ctx context.Context, operation, outcome, errorType st
 	o.count.Add(ctx, 1, labels(operation, outcome, errorType))
 }
 
+// Classify tells a refused request from a failure of the service: code is
+// the stable error.type, client is true for a refusal (a 4xx).
+type Classify func(err error) (code string, client bool)
+
+// Record counts one operation from its error: success when err is nil;
+// rejected when classify says the client's request was refused, logged as
+// INFO without the message, which can echo the request (OBS-05, OBS-08);
+// error otherwise, logged as ERROR with the trace and the message.
+func (o *Operations) Record(ctx context.Context, operation string, err error, classify Classify) {
+	if err == nil {
+		o.Count(ctx, operation, OutcomeSuccess, "")
+		return
+	}
+	code, client := classify(err)
+	if client {
+		o.Count(ctx, operation, OutcomeRejected, code)
+		slog.InfoContext(ctx, operation+" rejected", "error.type", code)
+		return
+	}
+	o.Count(ctx, operation, OutcomeError, code)
+	slog.ErrorContext(ctx, operation+" failed", ErrorAttrs(code, err)...)
+}
+
 // Time records one scheduled operation and how long it took.
 func (o *Operations) Time(ctx context.Context, operation, outcome, errorType string, d time.Duration) {
 	o.Count(ctx, operation, outcome, errorType)

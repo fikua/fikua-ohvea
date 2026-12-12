@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
@@ -24,26 +23,19 @@ const (
 // provider binds it once telemetry.Setup has run.
 var operations = telemetry.NewOperations()
 
-// count records one operation from its error: success when err is nil;
-// rejected, with the OAuth 2.0 error code as error.type, when the client's
-// request was refused (4xx); error otherwise. A failure of the service is
-// logged as ERROR with the trace; a refusal only as INFO, without the
-// message, which can echo the request (OBS-05, OBS-08).
+// count records one operation from its error (telemetry.Record): a
+// refusal carries the OAuth 2.0 error code; a failure that is not an OAuth
+// error is server_error.
 func count(ctx context.Context, operation string, err error) {
-	if err == nil {
-		operations.Count(ctx, operation, telemetry.OutcomeSuccess, "")
-		return
-	}
+	operations.Record(ctx, operation, err, oauthClass)
+}
+
+// oauthClass classifies an error by its OAuth 2.0 exception: a 4xx is the
+// client's, anything else the service's.
+func oauthClass(err error) (string, bool) {
 	var exc *oauth2.Exception
-	if errors.As(err, &exc) && exc.HTTPStatus < http.StatusInternalServerError {
-		operations.Count(ctx, operation, telemetry.OutcomeRejected, exc.Err.Code)
-		slog.InfoContext(ctx, operation+" rejected", "error.type", exc.Err.Code)
-		return
+	if !errors.As(err, &exc) {
+		return "server_error", false
 	}
-	errorType := "server_error"
-	if exc != nil {
-		errorType = exc.Err.Code
-	}
-	operations.Count(ctx, operation, telemetry.OutcomeError, errorType)
-	slog.ErrorContext(ctx, operation+" failed", telemetry.ErrorAttrs(errorType, err)...)
+	return exc.Err.Code, exc.HTTPStatus < http.StatusInternalServerError
 }
