@@ -73,7 +73,7 @@ func (pidCatalogue) Resolve(id string) (registryclient.Definition, *registryclie
 	return registryclient.Definition{}, nil, false
 }
 
-func testService(t *testing.T) *Service {
+func newKey(t *testing.T) *fikuacrypto.SigningKey {
 	t.Helper()
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -83,6 +83,12 @@ func testService(t *testing.T) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return key
+}
+
+func testService(t *testing.T) *Service {
+	t.Helper()
+	key := newKey(t)
 	return NewService("https://issuer.test", key, session.NewStore(), NewStore(), nil, nil, Credentials{Catalogue: pidCatalogue{}, Issuer: claimset.Issuer{Authority: "Test PID Provider", Country: "ES"}})
 }
 
@@ -109,7 +115,7 @@ func completed(t *testing.T, s *Service) map[string]any {
 		t.Fatal(err)
 	}
 	rec, _ := s.issuances.FindByID(res.IssuanceID)
-	data, err := s.credentialData(pidScheme(), rec)
+	data, err := s.credentialData(pidScheme(), rec, s.signerFor("urn:eudi:pid:1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +136,7 @@ func TestTriggerIssuanceChecksTheData(t *testing.T) {
 func TestSDJWTFollowsTheScheme(t *testing.T) {
 	s := testService(t)
 	def := pidScheme()
-	sdjwtCred, err := s.buildSDJWTCredential(walletKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), 24*time.Hour, 0, "https://issuer.test/status")
+	sdjwtCred, err := s.buildSDJWTCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), 24*time.Hour, statusRef{0, "https://issuer.test/status"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +177,7 @@ func TestSDJWTFollowsTheScheme(t *testing.T) {
 func TestMdocFollowsTheScheme(t *testing.T) {
 	s := testService(t)
 	def := pidScheme()
-	cred, err := s.buildMdocCredential(walletKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), 24*time.Hour, 0, "https://issuer.test/status")
+	cred, err := s.buildMdocCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), 24*time.Hour, statusRef{0, "https://issuer.test/status"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,5 +213,23 @@ func TestMdocFollowsTheScheme(t *testing.T) {
 	}
 	if values["sex"] != uint64(2) || values["issuing_authority"] != "Test PID Provider" {
 		t.Errorf("values = %#v", values)
+	}
+}
+
+func TestASchemeSignsWithItsOwnSigner(t *testing.T) {
+	def, other := newKey(t), newKey(t)
+	s := NewService("https://issuer.test", def, session.NewStore(), NewStore(), nil, nil, Credentials{
+		Catalogue: pidCatalogue{},
+		Issuer:    claimset.Issuer{Authority: "Default", Country: "ES"},
+		BySchemes: map[string]Signer{"urn:fikua:padro:barcelona:1": {Key: other, Issuer: claimset.Issuer{Authority: "PuB-EAA", Country: "ES"}}},
+	})
+	if got := s.signerFor("urn:fikua:padro:barcelona:1"); got.Key != other || got.Issuer.Authority != "PuB-EAA" {
+		t.Errorf("padro signer = %+v", got)
+	}
+	if got := s.signerFor("urn:eudi:pid:1"); got.Key != def || got.Issuer.Authority != "Default" {
+		t.Errorf("pid signer = %+v", got)
+	}
+	if keys := s.SigningKeys(); len(keys) != 2 || keys[0] != def || keys[1] != other {
+		t.Errorf("signing keys = %v", keys)
 	}
 }

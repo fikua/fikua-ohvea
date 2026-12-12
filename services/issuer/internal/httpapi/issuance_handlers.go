@@ -8,12 +8,17 @@ import (
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 )
 
 func (h *Handler) jwks(w http.ResponseWriter, r *http.Request) {
-	body, err := h.issuerKey.JWKSetJSON()
+	keys := []*fikuacrypto.SigningKey{h.issuerKey}
+	if h.issuance != nil {
+		keys = h.issuance.SigningKeys()
+	}
+	body, err := fikuacrypto.KeySetJSON(keys...)
 	if err != nil {
 		writeOAuthError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to build JWK Set: "+err.Error()))
 		return
