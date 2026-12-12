@@ -17,6 +17,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -176,11 +177,15 @@ func (c *Client) SignHash(ctx context.Context, hash []byte, hashAlgorithmOID str
 		return nil, err
 	}
 
+	// CSC v2.1 signatures/signHash: hashes are Base64, signAlgo is
+	// required. Fikua Sign signs ES256 only and refuses a request without
+	// signAlgo (400).
 	reqBody, err := json.Marshal(map[string]any{
 		"credentialID":     c.cfg.CredentialID,
 		"SAD":              sad,
-		"hashes":           []string{base64.RawURLEncoding.EncodeToString(hash)},
+		"hashes":           []string{base64.StdEncoding.EncodeToString(hash)},
 		"hashAlgorithmOID": hashAlgorithmOID,
+		"signAlgo":         es256OID,
 	})
 	if err != nil {
 		return nil, err
@@ -199,7 +204,16 @@ func (c *Client) SignHash(ctx context.Context, hash []byte, hashAlgorithmOID str
 	if len(out.Signatures) != 1 {
 		return nil, fmt.Errorf("cscclient: expected 1 signature, got %d", len(out.Signatures))
 	}
-	return base64.RawURLEncoding.DecodeString(out.Signatures[0])
+	return decodeBase64(out.Signatures[0])
+}
+
+// decodeBase64 reads a signature value: Base64, as CSC specifies, or
+// base64url, which some servers send.
+func decodeBase64(s string) ([]byte, error) {
+	if b, err := base64.StdEncoding.DecodeString(s); err == nil {
+		return b, nil
+	}
+	return base64.RawURLEncoding.DecodeString(strings.TrimRight(s, "="))
 }
 
 // Signature formats of SignDoc (CSC v2 signature_format). The DSS builds the
@@ -288,6 +302,16 @@ func (c *Client) do(req *http.Request, out any) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		// The CSC error body ({"error", "error_description"}) says why. It
+		// carries no secret: the request's credentials are not echoed.
+		var cscErr struct {
+			Error       string `json:"error"`
+			Description string `json:"error_description"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&cscErr)
+		if cscErr.Error != "" {
+			return fmt.Errorf("%s %s: status %d: %s: %s", req.Method, req.URL.Path, resp.StatusCode, cscErr.Error, cscErr.Description)
+		}
 		return fmt.Errorf("%s %s: unexpected status %d", req.Method, req.URL.Path, resp.StatusCode)
 	}
 	return json.NewDecoder(resp.Body).Decode(out)

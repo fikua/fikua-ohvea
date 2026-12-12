@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,15 +59,27 @@ func signingDSS(t *testing.T, key *ecdsa.PrivateKey, chain [][]byte, signatures 
 		_ = json.NewEncoder(w).Encode(map[string]any{"SAD": "sad"})
 	})
 	mux.HandleFunc("POST /csc/v2/signatures/signHash", func(w http.ResponseWriter, r *http.Request) {
+		// As Fikua Sign (CSC v2.1): signAlgo is required, hashes and
+		// signatures are Base64.
 		var in struct {
-			Hashes []string `json:"hashes"`
+			Hashes   []string `json:"hashes"`
+			SignAlgo string   `json:"signAlgo"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		hash, _ := base64.RawURLEncoding.DecodeString(in.Hashes[0])
+		if in.SignAlgo != "1.2.840.10045.4.3.2" {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_request", "error_description": "Only ES256: signAlgo must be 1.2.840.10045.4.3.2"})
+			return
+		}
+		hash, err := base64.StdEncoding.DecodeString(in.Hashes[0])
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		sig, _ := ecdsa.SignASN1(rand.Reader, key, hash)
 		out := make([]string, signatures)
 		for i := range out {
-			out[i] = base64.RawURLEncoding.EncodeToString(sig)
+			out[i] = base64.StdEncoding.EncodeToString(sig)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"signatures": out})
 	})
@@ -222,5 +235,27 @@ func TestAnAuthorizeErrorStopsTheSignature(t *testing.T) {
 	}
 	if _, err := c.SignDoc(ctx, []byte("{}"), cscclient.FormatJAdES); err == nil {
 		t.Fatal("SignDoc: want the authorize error")
+	}
+}
+
+func TestSignHashErrorCarriesTheCSCReason(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /oauth2/token", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "token", "expires_in": 300})
+	})
+	mux.HandleFunc("POST /csc/v2/credentials/authorize", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"SAD": "sad"})
+	})
+	mux.HandleFunc("POST /csc/v2/signatures/signHash", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_request", "error_description": "Invalid SAD"})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	digest := sha256.Sum256([]byte("payload"))
+	_, err := newClient(srv.URL).SignHash(context.Background(), digest[:], "2.16.840.1.101.3.4.2.1")
+	if err == nil || !strings.Contains(err.Error(), "invalid_request: Invalid SAD") {
+		t.Fatalf("err = %v, want the CSC error and its description", err)
 	}
 }
