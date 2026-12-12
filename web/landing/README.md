@@ -1,32 +1,28 @@
 # Fikua Ohvea — Landing page
 
 Landing page of Fikua Ohvea, the lab of the European digital identity
-ecosystem. Served at **<https://ohvea.fikua.com>** (nginx, image
-`ghcr.io/fikua/fikua-ohvea-landing`).
+ecosystem. Served at **<https://ohvea.fikua.com>** from Cloudflare Workers
+(static assets only, no Worker code).
 
 ## What lives here
 
 ```text
 .
-├── public/         the site, copied as is into the image
+├── public/         the site, published as is
 │   ├── index.html
 │   ├── style.css
 │   ├── app.js      Theme toggle
 │   ├── favicon.svg
 │   └── shared/     404.html, 50x.html, favicon
-├── nginx.conf      nginx template of the image (/healthz, error pages, OTel)
-└── Dockerfile
+└── wrangler.toml   Cloudflare Workers configuration (custom domain ohvea.fikua.com)
 ```
 
 The site is **fully static** — no build step.
 
 ## Hosting
 
-- **Production:** `fikua-platform-iac/projects/fikua-ohvea`, behind Traefik;
-  DNS in `fikua-platform-iac/tofu/`. CI publishes the image on every push to
-  `main`.
-- **Local preview:** `docker build -t fikua-ohvea-landing . && docker run --rm -p 8080:8080 fikua-ohvea-landing`,
-  or open `public/index.html`.
+- **Production:** Cloudflare Workers, project `fikua-ohvea-landing`, deployed by Cloudflare's GitHub integration on every push to `main` that changes `web/landing/` (root directory `web/landing`, deploy command `npx wrangler deploy`). Every frontend is served from Cloudflare and every backend from the VPS (fikua-docs ADR 0008 and ADR 0019, frontend exception).
+- **Local preview:** `npx wrangler dev`, or open `public/index.html`.
 
 ## License
 

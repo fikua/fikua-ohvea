@@ -1,8 +1,8 @@
 # Fikua Ohvea — Wallet (holder)
 
 EUDI-style Wallet PWA of Fikua Ohvea. Served at
-**<https://ohvea-wallet.fikua.com>**, from the VPS like every other component
-(nginx, image `ghcr.io/fikua/fikua-ohvea-wallet`).
+**<https://ohvea-wallet.fikua.com>** from Cloudflare Workers (static assets
+only, no Worker code).
 
 Vite + TypeScript + `vite-plugin-pwa`. It is the OID4VCI client (against
 `ohvea-issuer.fikua.com`) and the OID4VP holder. The Authorization Server is
@@ -25,8 +25,7 @@ its Wallet Instance Attestation.
 ├── index.html          Vite entry
 ├── package.json        Scripts: dev / build / preview / test
 ├── vite.config.ts      Build config + PWA
-├── nginx.conf          nginx template of the image (SPA fallback, /healthz, OTel)
-├── Dockerfile          build with npm, serve dist/ with nginx
+├── wrangler.toml       Cloudflare Workers configuration (custom domain, SPA fallback)
 ├── tsconfig.json
 ├── vitest.config.ts
 └── shared/             Vendored shared assets (error pages)
@@ -50,22 +49,21 @@ VITE_ISSUER_BASE=http://localhost:8081 npm run dev   # against a local issuer
 npm test
 ```
 
-## Build and image
+## Build
 
 ```bash
 npm run build        # output in dist/
-docker build -t fikua-ohvea-wallet .
-docker build --build-arg VITE_ISSUER_BASE=https://issuer.example.org -t fikua-ohvea-wallet .
+VITE_ISSUER_BASE=https://issuer.example.org npm run build
 ```
-
-The image serves `dist/` with nginx as a single-page application: non-root
-user, port 8080, `GET /healthz`, OpenTelemetry traces (`OTEL_*` variables, see
-`nginx.conf`). The service worker is never cached; `/assets/*` is.
 
 ## Hosting
 
-- **Production:** `fikua-platform-iac/projects/fikua-ohvea`, behind Traefik.
-  CI publishes the image on every push to `main`.
+- **Production:** Cloudflare Workers, project `fikua-ohvea-wallet`, deployed by
+  Cloudflare's GitHub integration on every push to `main` that changes
+  `web/wallet/` (root directory `web/wallet`, build `npm ci && npm run build`,
+  deploy `npx wrangler deploy`). `dist/` is served from Cloudflare's edge as a
+  single-page application. Every frontend is served from Cloudflare and every
+  backend from the VPS (fikua-docs ADR 0008 and ADR 0019, frontend exception).
 - **No backend proxy:** the wallet calls the issuer and the wallet provider
   directly from the browser; both serve permissive CORS headers
   (`internal/httpapi/cors.go` of each service).
