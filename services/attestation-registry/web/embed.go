@@ -1,14 +1,9 @@
-// Package web embeds the human-facing UI's templates and static assets so
-// they ship inside the compiled binary.
+// Package web embeds the OpenAPI spec so it ships inside the compiled
+// binary. The service has no pages: the Ohvea explorer (web/explorer in the
+// monorepo) shows the catalogue from the JSON API.
 package web
 
-import "embed"
-
-//go:embed templates/*.html
-var TemplatesFS embed.FS
-
-//go:embed static/*
-var StaticFS embed.FS
+import _ "embed"
 
 //go:embed openapi.yaml
 var OpenAPISpec []byte

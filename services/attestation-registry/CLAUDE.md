@@ -41,9 +41,8 @@ internal/model/          domain types (Rulebook, Scheme, ClaimDefinition, enums)
 internal/catalogue/      in-memory registry + JSON loader (embed.FS) + claims validator
 internal/sdjwtvc/        converts model.Definition into a real SD-JWT VC Type Metadata Document
 internal/httpapi/        JSON API for machine consumers (issuer, verifier)
-internal/webui/          human-facing rulebook browser (html/template)
 data/attestations/*.json one file per attestation type — the actual catalogue content
-web/templates/, web/static/  UI assets, embedded into the binary
+web/openapi.yaml         OpenAPI spec, embedded into the binary (the UI is web/explorer in the monorepo)
 ```
 
 **Important distinction:** `model.AttestationScheme`/`FormatSchema` is this
@@ -112,16 +111,7 @@ This repository does not deploy. Production is
 merging it deploys (fikua-docs ADR 0019). No VPS or Cloudflare Access secret
 is needed here.
 
-This service is reachable directly at `ohvea-attestation-registry.fikua.com` — a
-plain Cloudflare-proxied A record straight to Traefik, same pattern as
-`niu` and `exam-room`. It deliberately does **not** use the
-`lab.fikua.com/<role>/` Workers-per-role + Cloudflare Tunnel + Access
-pattern that `fikua-lab`'s own frontends use (ADR 0008r1 in
-fikua-platform-iac): this service shares no code with that Java monorepo,
-and that pattern's Tunnel+Access+Worker indirection would only add
-complexity (a Worker hop, a `BASE_PATH`-style URL rewrite) with no benefit
-here. If `lab.fikua.com` itself is ever migrated to plain Traefik
-path-based routing, this service could move under it without a code
-change — `internal/webui` and `internal/httpapi` already support an
-optional `BASE_PATH` env var for exactly that scenario, unused for now
-(defaults to "", i.e. served at the root).
+This service is reachable directly at `ohvea-attestation-registry.fikua.com`
+(Cloudflare Tunnel to Traefik, as every Ohvea service). It serves JSON only;
+its human view is the Ohvea explorer (`web/explorer`), a frontend on
+Cloudflare that reads `/api/v1/schemes` cross-origin.

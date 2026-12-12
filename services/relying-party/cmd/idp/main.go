@@ -54,7 +54,6 @@ func main() {
 	if oidcBridge != nil {
 		log.Printf("OpenID Connect bridge ready at %s (clients: %s)", oidcserver.BasePath, cfg.OIDCClientsPath)
 		mux.HandleFunc("GET "+oidcserver.LoginPath, oidcBridge.Login.ServeHTTP)
-		mux.HandleFunc("GET "+oidcserver.LoginPath+"/poll", oidcBridge.Login.PollHandler)
 		mux.Handle(oidcserver.BasePath+"/", http.StripPrefix(oidcserver.BasePath, oidcBridge.Provider))
 	}
 

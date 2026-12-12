@@ -44,7 +44,7 @@ type Handler struct {
 // scheme ids to build configurations for (the registry may define schemes
 // this issuer isn't meant to issue); issuerKey signs credentials and
 // serves the JWK Set; issuanceService implements the OID4VCI flows;
-// openAPISpec is served at /openapi.yaml and rendered by /swagger.
+// openAPISpec is served at /openapi.yaml.
 func NewHandler(baseURL string, cache *registryclient.Cache, issuableSchemes []string, issuerKey *fikuacrypto.SigningKey, issuanceService *issuance.Service, authServer *authserver.Service, authServerKey *fikuacrypto.SigningKey, openAPISpec []byte) *Handler {
 	return &Handler{baseURL: baseURL, cache: cache, issuableSchemes: issuableSchemes, issuerKey: issuerKey, issuance: issuanceService, authServer: authServer, authServerKey: authServerKey, openAPISpec: openAPISpec}
 }
@@ -63,7 +63,6 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /oid4vci/v1/status-list/{listID}", h.statusList)
 	mux.HandleFunc("POST /oid4vci/v1/issuance/{id}/revoke", h.revokeIssuance)
 	mux.HandleFunc("GET /openapi.yaml", h.openAPISpecHandler)
-	mux.HandleFunc("GET /swagger", h.swaggerUI)
 
 	// The OAuth 2.0 Authorization Server this issuer runs for itself.
 	// /jwks lives under /oid4vci/v1/as/ because /oid4vci/v1/jwks is the

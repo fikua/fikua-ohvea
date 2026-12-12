@@ -1,6 +1,6 @@
 /* ============================================
-   Fikua Lab — Attestation Registry
-   Light theme — Fikua Lab design system (Joan Miró palette)
+   Fikua Ohvea — Explorer
+   Light theme, Fikua design system
    ============================================ */
 
 :root {
@@ -124,7 +124,37 @@ section.meta {
 section.format-schema { margin-top: 2rem; }
 section.format-schema h2 { font-size: 1.05rem; margin-bottom: 0.75rem; }
 
+.nav-links a { font-size: 0.85rem; color: var(--text-muted); }
+.nav-links a:hover, .nav-links a[aria-current="page"] { color: var(--accent); }
+
+.notice {
+    background: var(--warning-subtle); border-left: 4px solid var(--warning);
+    padding: 0.6rem 0.9rem; border-radius: var(--radius); margin: 1rem 0; font-size: 0.875rem;
+}
+.muted { color: var(--text-muted); }
+.error { color: var(--danger); }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+.card {
+    display: block; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); padding: 1.25rem; color: var(--text);
+}
+.card:hover { border-color: var(--accent); }
+.card strong { display: block; color: var(--heading); margin-bottom: 0.25rem; }
+.card span { font-size: 0.85rem; color: var(--text-muted); }
+
+.tabs { display: flex; gap: 0.5rem; margin: 1rem 0; flex-wrap: wrap; }
+.tabs a {
+    padding: 0.35rem 0.9rem; border: 1px solid var(--border); border-radius: 999px;
+    font-size: 0.85rem; color: var(--text);
+}
+.tabs a[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+
 /* --- Responsive --- */
+@media (max-width: 640px) {
+    .nav-inner { flex-wrap: wrap; gap: 0.5rem; }
+}
+
 @media (max-width: 480px) {
     .nav-name { display: none; }
     .nav-inner { padding: 0.6rem 1rem; }

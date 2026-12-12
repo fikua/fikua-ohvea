@@ -83,7 +83,7 @@ internal/mdoc/             mdoc builder (ISO 18013-5, CBOR)
 internal/issuance/         OID4VCI issuance: nonce, credential, issuance listing/revocation; Postgres or in-memory record store
 internal/session/          in-memory nonce + credential-offer store
 internal/httpapi/          JSON API — /oid4vci/v1/* (issuer and AS), /identify/*, well-known endpoints
-web/templates/             html/template of the identification page (no JavaScript), embedded into the binary
+web/templates/             html/templates of the identification page and the authorization error page (no JavaScript), embedded
 web/static/                its CSS and favicon, served at /static/
 db/                        embedded Postgres schema (schema.sql), applied idempotently at boot — no external migration tool
 ```

@@ -219,7 +219,8 @@ or mdoc doctype (`urn:eudi:pid:1`), used directly as the
 **Why:** this registry has no external registration workflow — there is no
 "submit your attestation type to the Commission and receive a UUID back"
 step, since it's a small, internally-run catalogue for `fikua-lab-issuer`
-and `fikua-lab-verifier`. A human-readable URL (`/rulebooks/urn:eudi:pid:1`)
+and `fikua-lab-verifier`. A human-readable id (`urn:eudi:pid:1`, shown by the Ohvea explorer at
+`/catalogue.html?id=urn:eudi:pid:1`)
 is far more usable for browsing and debugging than a UUID would be, and
 nothing external depends on this registry's ids being UUIDs.
 

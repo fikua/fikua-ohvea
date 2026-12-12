@@ -7,7 +7,6 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/health"
@@ -19,19 +18,21 @@ import (
 type Handler struct {
 	catalogue *catalogue.Catalogue
 	spec      []byte
-	basePath  string
 }
 
 // NewHandler builds an httpapi Handler. spec is the embedded OpenAPI
-// document served at {basePath}/openapi.yaml and rendered by the
-// {basePath}/swagger page. basePath is only relevant to the browser-facing
-// /swagger page (which needs to know where to fetch the spec from when
-// reached through a reverse-proxying Worker); the JSON endpoints
-// (/api/v1/schemes, /health) are consumed directly by issuer/verifier at
-// this service's own hostname and are unaffected by it. Pass "" when
-// served at the root (local dev, direct access).
-func NewHandler(c *catalogue.Catalogue, spec []byte, basePath string) *Handler {
-	return &Handler{catalogue: c, spec: spec, basePath: strings.TrimSuffix(basePath, "/")}
+// document served at /openapi.yaml.
+func NewHandler(c *catalogue.Catalogue, spec []byte) *Handler {
+	return &Handler{catalogue: c, spec: spec}
+}
+
+// WithCORS lets any origin read the catalogue: it is public, read-only and
+// carries no credentials. The Ohvea explorer reads it from another origin.
+func WithCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Routes registers this handler's endpoints on mux.
@@ -50,8 +51,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	// GET /api/v1/schemes/{id} and build this URL themselves.
 	mux.HandleFunc("GET /api/v1/schemes/{id}/{version}/type-metadata", h.getTypeMetadata)
 	mux.HandleFunc("GET /health", h.health)
-	mux.HandleFunc("GET "+h.basePath+"/openapi.yaml", h.openAPISpec)
-	mux.HandleFunc("GET "+h.basePath+"/swagger", h.swaggerUI)
+	mux.HandleFunc("GET /openapi.yaml", h.openAPISpec)
 }
 
 func (h *Handler) listSchemes(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +90,7 @@ type schemaURI struct {
 }
 
 // schemeDTO is AttestationScheme as served over HTTP: SchemaMeta's own
-// fields, plus schemaURIs computed from the request's host/basePath (the
+// fields, plus schemaURIs computed from the request's host (the
 // model package does no I/O and doesn't know its own deployed address).
 // Schemas (this registry's internal claim content, keyed by format) rides
 // along too — TS11 doesn't require it inline, but issuer/verifier consume
@@ -163,7 +163,7 @@ func (h *Handler) formatDocumentURI(r *http.Request, def model.Definition, forma
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	base := scheme + "://" + r.Host + h.basePath + "/api/v1/schemes/" + def.Scheme.ID + "/" + def.Scheme.Version + "/type-metadata"
+	base := scheme + "://" + r.Host + "/api/v1/schemes/" + def.Scheme.ID + "/" + def.Scheme.Version + "/type-metadata"
 	return base + "#integrity=" + integrity
 }
 
@@ -204,4 +204,9 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
+}
+
+func (h *Handler) openAPISpec(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/yaml")
+	_, _ = w.Write(h.spec)
 }

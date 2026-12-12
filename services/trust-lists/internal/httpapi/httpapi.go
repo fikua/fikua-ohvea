@@ -4,10 +4,8 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
-	"html/template"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -18,11 +16,6 @@ import (
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/profile"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/store"
 )
-
-//go:embed index.html.tmpl
-var indexSource string
-
-var indexTemplate = template.Must(template.New("index").Parse(indexSource))
 
 // ContentTypeJOSE is the media type of a compact JWS.
 const ContentTypeJOSE = "application/jose"
@@ -37,12 +30,23 @@ type Handler struct {
 func New(b *build.Builder, st store.Store) *Handler { return &Handler{builder: b, store: st} }
 
 // Routes registers the routes on mux. health answers GET /health.
+// The service has no pages: the Ohvea explorer (web/explorer) shows the
+// lists from GET /lote.
 func (h *Handler) Routes(mux *http.ServeMux, health http.HandlerFunc) {
-	mux.HandleFunc("GET /{$}", h.index)
 	mux.HandleFunc("GET /health", health)
+	mux.HandleFunc("GET /lote", h.index)
 	mux.HandleFunc("GET /lote/{name}", h.current)
 	mux.HandleFunc("GET /lote/{name}/history", h.history)
 	mux.HandleFunc("GET /lote/{name}/{sequence}", h.past)
+}
+
+// WithCORS lets any origin read the lists: they are public, read-only and
+// carry no credentials. The explorer reads them from another origin.
+func WithCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // known reports whether name is one of the configured lists.
@@ -154,49 +158,50 @@ func (h *Handler) history(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"list": name, "versions": entries})
 }
 
-type indexRow struct {
-	Name, Title, LoTEType string
-	Issued                bool
-	Sequence              int
-	IssueDate, NextUpdate string
-	Location              string
+// indexEntry is one list in GET /lote. Sequence and the dates are absent
+// while the list is not issued yet.
+type indexEntry struct {
+	Name              string      `json:"name"`
+	Title             string      `json:"title"`
+	LoTEType          string      `json:"loteType"`
+	Location          string      `json:"location"`
+	Sequence          int         `json:"sequence,omitempty"`
+	ListIssueDateTime *model.Time `json:"listIssueDateTime,omitempty"`
+	NextUpdate        *model.Time `json:"nextUpdate,omitempty"`
 }
 
-func (h *Handler) rows(ctx context.Context) ([]indexRow, error) {
-	var rows []indexRow
+func (h *Handler) entries(ctx context.Context) ([]indexEntry, error) {
+	entries := make([]indexEntry, 0, len(h.builder.Lists()))
 	for _, d := range h.builder.Lists() {
 		p, err := profile.Get(d.Profile)
 		if err != nil {
 			return nil, err
 		}
-		row := indexRow{Name: d.Name, Title: d.Title, LoTEType: p.LoTEType, Location: h.builder.Location(d.Name)}
+		e := indexEntry{Name: d.Name, Title: d.Title, LoTEType: p.LoTEType, Location: h.builder.Location(d.Name)}
 		v, err := h.store.Latest(ctx, d.Name)
 		switch {
 		case err == nil:
-			row.Issued, row.Sequence = true, v.Sequence
-			row.IssueDate, row.NextUpdate = v.IssuedAt.Format("2006-01-02 15:04 UTC"), v.NextUpdate.Format("2006-01-02")
+			e.Sequence = v.Sequence
+			e.ListIssueDateTime = &model.Time{Time: v.IssuedAt}
+			e.NextUpdate = &model.Time{Time: v.NextUpdate}
 		case errors.Is(err, store.ErrNotFound):
 		default:
 			return nil, err
 		}
-		rows = append(rows, row)
+		entries = append(entries, e)
 	}
-	return rows, nil
+	return entries, nil
 }
 
+// index implements GET /lote: the scheme operator and every configured
+// list, with its latest version when there is one.
 func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
-	rows, err := h.rows(r.Context())
+	entries, err := h.entries(r.Context())
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	var page bytes.Buffer
-	data := map[string]any{"Operator": h.builder.Operator().Name, "Rows": rows}
-	if err := indexTemplate.Execute(&page, data); err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	w.Header().Set(headerContentType, "text/html; charset=utf-8")
 	w.Header().Set(headerCacheControl, cacheFiveMinutes)
-	_, _ = w.Write(page.Bytes())
+	w.Header().Set(headerContentType, "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{"schemeOperator": h.builder.Operator().Name, "lists": entries})
 }

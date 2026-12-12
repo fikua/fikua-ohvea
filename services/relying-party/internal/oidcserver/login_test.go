@@ -77,7 +77,6 @@ func newTestBridge(t *testing.T) *testBridge {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+LoginPath, login.ServeHTTP)
-	mux.HandleFunc("GET "+LoginPath+"/poll", login.PollHandler)
 	mux.Handle(BasePath+"/", http.StripPrefix(BasePath, provider))
 	lis.Config.Handler = mux
 	lis.Start()
@@ -243,8 +242,9 @@ func TestLoginRejectsUnknownScope(t *testing.T) {
 // TestFullLoginToTokenFlow drives the whole bridge end to end: /authorize
 // (PKCE) -> login page (real OID4VP session creation) -> a simulated
 // wallet presentation (injected directly into session.Store, the same
-// state verifier.Service.HandleResponse would produce) -> poll (which
-// must complete the AuthRequest and redirect to op's callback) ->
+// state verifier.Service.HandleResponse would produce) -> login page
+// reload (which must complete the AuthRequest and redirect to op's
+// callback) ->
 // AuthorizeCallback (mints the code) -> /token (authorization_code grant
 // with PKCE, requesting offline_access) -> a working refresh_token grant.
 // This is the one test that exercises Storage's token-minting methods,
@@ -274,26 +274,21 @@ func TestFullLoginToTokenFlow(t *testing.T) {
 	// internal/verifier's own test surface, not this bridge's.
 	b.sessions.UpdateVerificationResult(sessID, "verified", map[string]string{"requested_credential": "vp-token"}, map[string]map[string]any{}, "subject-pseudonym-1", "")
 
-	pollResp, err := http.Get(b.srv.URL + LoginPath + "/poll?id=" + authRequestID)
+	// The next load of the login page sees the verified presentation,
+	// completes the AuthRequest and redirects to op's callback.
+	doneResp, err := noRedirectClient().Get(b.srv.URL + LoginPath + "?id=" + authRequestID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pollResp.Body.Close()
-	var pollBody struct {
-		Status   string `json:"status"`
-		Redirect string `json:"redirect"`
-	}
-	if err := json.NewDecoder(pollResp.Body).Decode(&pollBody); err != nil {
-		t.Fatalf("decoding poll response: %v", err)
-	}
-	if pollBody.Status != "done" || pollBody.Redirect == "" {
-		t.Fatalf("poll response = %+v, want status=done with a redirect", pollBody)
+	doneResp.Body.Close()
+	if doneResp.StatusCode != http.StatusSeeOther || doneResp.Header.Get("Location") == "" {
+		t.Fatalf("login after verification = %d %q, want a 303 to the callback", doneResp.StatusCode, doneResp.Header.Get("Location"))
 	}
 
-	// Follow the poll's redirect (op.AuthorizeCallback) — this is where
+	// Follow the login's redirect (op.AuthorizeCallback) — this is where
 	// op mints the actual authorization code and redirects on to the
 	// Relying Party's own redirect_uri.
-	callbackResp, err := noRedirectClient().Get(pollBody.Redirect)
+	callbackResp, err := noRedirectClient().Get(doneResp.Header.Get("Location"))
 	if err != nil {
 		t.Fatal(err)
 	}

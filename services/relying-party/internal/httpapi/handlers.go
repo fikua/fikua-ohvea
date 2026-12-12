@@ -30,7 +30,6 @@ func NewHandler(verifierService *verifier.Service) *Handler {
 // Routes registers this handler's endpoints on mux.
 func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /health", h.health)
-	mux.HandleFunc("GET /swagger", h.swaggerUI)
 	mux.HandleFunc("GET /openapi.yaml", h.openAPISpecHandler)
 
 	if h.verifier != nil {

@@ -20,7 +20,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 		t.Fatalf("LoadFS: %v", err)
 	}
 	mux := http.NewServeMux()
-	httpapi.NewHandler(cat, web.OpenAPISpec, "").Routes(mux)
+	httpapi.NewHandler(cat, web.OpenAPISpec).Routes(mux)
 	return httptest.NewServer(mux)
 }
 
@@ -192,19 +192,5 @@ func TestOpenAPISpecIsServed(t *testing.T) {
 	}
 	if len(web.OpenAPISpec) == 0 {
 		t.Fatal("embedded OpenAPI spec is empty")
-	}
-}
-
-func TestSwaggerUIPageIsServed(t *testing.T) {
-	srv := newTestServer(t)
-	defer srv.Close()
-
-	resp, err := http.Get(srv.URL + "/swagger")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
 }

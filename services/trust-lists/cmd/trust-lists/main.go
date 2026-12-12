@@ -101,7 +101,7 @@ func run() error {
 
 	mux := http.NewServeMux()
 	httpapi.New(builder, st).Routes(mux, health.Handler("", map[string]health.Check{"store:connection": st.Ping}))
-	srv := &http.Server{Addr: cfg.Addr, Handler: telemetry.HTTPHandler(mux), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: cfg.Addr, Handler: telemetry.HTTPHandler(httpapi.WithCORS(mux)), ReadHeaderTimeout: 10 * time.Second}
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
