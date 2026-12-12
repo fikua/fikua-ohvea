@@ -1,6 +1,7 @@
 # Build context: the repository root (one Go module for every service).
 FROM golang:1.26-alpine AS build
 WORKDIR /src
+RUN apk add --no-cache ca-certificates
 COPY go.mod go.sum ./
 RUN go mod download
 COPY pkg/ ./pkg/
@@ -9,6 +10,9 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/trust-lists ./serv
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/healthcheck ./services/trust-lists/cmd/healthcheck
 
 FROM scratch
+# Needed for outbound HTTPS to Fikua Sign (CSC signDoc): the lists are signed
+# there, so without the CA bundle no list is ever issued.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/trust-lists /trust-lists
 COPY --from=build /out/healthcheck /healthcheck
 EXPOSE 8080
