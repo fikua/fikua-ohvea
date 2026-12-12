@@ -38,6 +38,9 @@ type Config struct {
 	// signing credential at POST /csc/v2/credentials/authorize.
 	CredentialID       string
 	CredentialPassword string
+	// HTTPClient makes the calls; nil means a client with a 15 s timeout.
+	// A service passes one that traces its calls.
+	HTTPClient *http.Client
 }
 
 // Client is a CSC v2.0 client scoped to a single tenant/credential.
@@ -53,7 +56,11 @@ type Client struct {
 // New builds a Client for cfg. It performs no network calls until a method
 // is called.
 func New(cfg Config) *Client {
-	return &Client{cfg: cfg, http: &http.Client{Timeout: 15 * time.Second}}
+	httpClient := cfg.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 15 * time.Second}
+	}
+	return &Client{cfg: cfg, http: httpClient}
 }
 
 // token returns a cached access token, fetching a new one if missing or

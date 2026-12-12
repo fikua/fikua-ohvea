@@ -5,6 +5,7 @@ RUN apk add --no-cache ca-certificates
 COPY go.mod go.sum ./
 RUN go mod download
 COPY pkg/ ./pkg/
+COPY internal/ ./internal/
 COPY services/trust-lists/ ./services/trust-lists/
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/trust-lists ./services/trust-lists/cmd/trust-lists
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/healthcheck ./services/trust-lists/cmd/healthcheck

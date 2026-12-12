@@ -61,6 +61,7 @@ func (h *Handler) triggerIssuance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.issuance.TriggerIssuance(req)
+	count(r.Context(), opOfferCreate, err)
 	if err != nil {
 		writeOAuthError(w, err)
 		return
@@ -86,7 +87,9 @@ func (h *Handler) statusList(w http.ResponseWriter, r *http.Request) {
 
 // revokeIssuance marks an issued credential's status list entry INVALID.
 func (h *Handler) revokeIssuance(w http.ResponseWriter, r *http.Request) {
-	if err := h.issuance.RevokeCredential(r.PathValue("id")); err != nil {
+	err := h.issuance.RevokeCredential(r.PathValue("id"))
+	count(r.Context(), opCredentialRevoke, err)
+	if err != nil {
 		writeOAuthError(w, err)
 		return
 	}
@@ -113,6 +116,7 @@ func (h *Handler) nonce(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) credential(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	reject := func(err error) {
+		count(r.Context(), opCredentialIssue, err)
 		audit.CredentialRejected(r.Context(), oauthErrorCode(err))
 		writeOAuthError(w, err)
 	}
@@ -145,6 +149,7 @@ func (h *Handler) credential(w http.ResponseWriter, r *http.Request) {
 		reject(issueErr)
 		return
 	}
+	count(r.Context(), opCredentialIssue, nil)
 	writeJSON(w, http.StatusOK, resp)
 }
 

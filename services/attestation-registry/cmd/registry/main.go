@@ -6,15 +6,15 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/data/attestations"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/health"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/httpapi"
-	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/telemetry"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/web"
 )
 
@@ -30,9 +30,9 @@ func main() {
 	if health.IsHealthcheck() {
 		os.Exit(health.Probe(listenAddr()))
 	}
-	shutdownTelemetry, telErr := telemetry.Setup(context.Background(), "fikua-lab-attestation-registry")
+	shutdownTelemetry, telErr := telemetry.Setup(context.Background(), "fikua-ohvea-attestation-registry")
 	if telErr != nil {
-		log.Fatalf("telemetry: %v", telErr)
+		telemetry.Fatal("telemetry setup failed", "startup.telemetry", telErr)
 	}
 	defer func() { _ = shutdownTelemetry(context.Background()) }()
 
@@ -40,14 +40,14 @@ func main() {
 
 	cat, err := catalogue.LoadFS(attestations.FS, ".")
 	if err != nil {
-		log.Fatalf("loading attestation catalogue: %v", err)
+		telemetry.Fatal("attestation catalogue not loaded", "startup.catalogue", err)
 	}
 
 	mux := http.NewServeMux()
 	httpapi.NewHandler(cat, web.OpenAPISpec).Routes(mux)
 
-	log.Printf("fikua-lab-attestation-registry listening on %s (%d attestation definitions loaded)", addr, len(cat.All()))
+	slog.Info("listening", "addr", addr, "definitions", len(cat.All()))
 	if err := http.ListenAndServe(addr, telemetry.HTTPHandler(httpapi.WithCORS(mux))); err != nil {
-		log.Fatal(err)
+		telemetry.Fatal("server stopped", "server.stopped", err)
 	}
 }

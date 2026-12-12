@@ -2,11 +2,15 @@ package telemetry_test
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
-	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/telemetry"
+	"go.opentelemetry.io/otel"
+
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 )
 
 func TestSetupWithoutCollectorOnlyLogsToStdout(t *testing.T) {
@@ -26,7 +30,15 @@ func TestSetupWithCollectorShutsDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = shutdown(context.Background())
+	// Logs go to stdout and to OTLP (fanout), with the trace inside a span.
+	ctx, span := otel.Tracer("test").Start(context.Background(), "request")
+	logger := slog.Default().With("component", "test").WithGroup("g")
+	logger.InfoContext(ctx, "inside a span", "k", "v")
+	slog.DebugContext(ctx, "below the default level")
+	span.End()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = shutdown(ctx)
 }
 
 func TestHTTPHandlerServes(t *testing.T) {

@@ -8,8 +8,11 @@ package oauth2
 // Error codes, per OID4VCI 1.0 Final §8.3.1 and OAuth2 core.
 const (
 	InvalidRequest = "invalid_request"
-	InvalidGrant   = "invalid_grant"
-	InvalidClient  = "invalid_client"
+	// ServerError (RFC 6749 §4.1.2.1) is the issuer's own failure, with a
+	// 5xx status: signing, encoding, a service it depends on.
+	ServerError   = "server_error"
+	InvalidGrant  = "invalid_grant"
+	InvalidClient = "invalid_client"
 	// InvalidToken, per RFC 6750 §3.1, covers every way an access token
 	// presented at /credential can fail: malformed, badly signed, expired,
 	// revoked, minted for another audience, or not matching the DPoP key

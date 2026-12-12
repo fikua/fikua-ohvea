@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // Client fetches attestation definitions from a fikua-lab-attestation-registry
@@ -18,7 +20,7 @@ type Client struct {
 // New builds a Client against the registry at baseURL (e.g.
 // "https://ohvea-attestation-registry.fikua.com").
 func New(baseURL string) *Client {
-	return &Client{baseURL: baseURL, http: &http.Client{}}
+	return &Client{baseURL: baseURL, http: telemetry.HTTPClient(15 * time.Second)}
 }
 
 // ListSchemes fetches every registered attestation definition.

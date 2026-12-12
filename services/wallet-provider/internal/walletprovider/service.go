@@ -76,15 +76,15 @@ type IssueWIAResult struct {
 // to.
 func (s *Service) IssueWIA(req IssueWIARequest) (IssueWIAResult, error) {
 	if req.ClientID == "" {
-		return IssueWIAResult{}, fmt.Errorf("walletprovider: missing client_id")
+		return IssueWIAResult{}, &RequestError{Code: "missing_client_id"}
 	}
 	if len(req.JWK) == 0 {
-		return IssueWIAResult{}, fmt.Errorf("walletprovider: missing jwk")
+		return IssueWIAResult{}, &RequestError{Code: "missing_jwk"}
 	}
 
 	holderKey, err := jwk.ParseKey(req.JWK)
 	if err != nil {
-		return IssueWIAResult{}, fmt.Errorf("walletprovider: invalid jwk: %w", err)
+		return IssueWIAResult{}, &RequestError{Code: "invalid_jwk", Err: err}
 	}
 	holderKeyJSON, err := json.Marshal(holderKey)
 	if err != nil {
@@ -123,6 +123,22 @@ func (s *Service) IssueWIA(req IssueWIARequest) (IssueWIAResult, error) {
 	return IssueWIAResult{WIA: string(signed), ExpiresIn: int64(s.ttl.Seconds()),
 		KeyThumbprint: base64.RawURLEncoding.EncodeToString(thumbprint)}, nil
 }
+
+// RequestError is a refused request: the wallet sent something wrong.
+// Every other error of IssueWIA is the provider's own (signing).
+type RequestError struct {
+	Code string // stable: missing_client_id, missing_jwk, invalid_jwk
+	Err  error
+}
+
+func (e *RequestError) Error() string {
+	if e.Err != nil {
+		return "walletprovider: " + e.Code + ": " + e.Err.Error()
+	}
+	return "walletprovider: " + e.Code
+}
+
+func (e *RequestError) Unwrap() error { return e.Err }
 
 // AttestationStatus is the response body for GET /attestation/status.
 //

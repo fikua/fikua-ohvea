@@ -156,6 +156,7 @@ func (h *Handler) identifyComplete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	redirect, cookieValue, err := h.authServer.CompleteIdentification(r.Context(), session, data, sourceManualForm, sourceRefManual)
+	count(r.Context(), opIdentificationComplete, err)
 	if err != nil {
 		writeAuthorizeError(w, err)
 		return
@@ -177,6 +178,7 @@ func (h *Handler) identifyReject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirect, err := h.authServer.RejectIdentification(r.PostForm.Get("session"))
+	count(r.Context(), opIdentificationReject, err)
 	if err != nil {
 		writeAuthorizeError(w, err)
 		return

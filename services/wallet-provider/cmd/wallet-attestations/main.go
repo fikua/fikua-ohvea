@@ -4,15 +4,16 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/config"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/health"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/httpapi"
-	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/telemetry"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/walletprovider"
 )
 
@@ -20,9 +21,9 @@ func main() {
 	if health.IsHealthcheck() {
 		os.Exit(health.Probe(config.ListenAddr()))
 	}
-	shutdownTelemetry, telErr := telemetry.Setup(context.Background(), "fikua-lab-wallet-attestations")
+	shutdownTelemetry, telErr := telemetry.Setup(context.Background(), "fikua-ohvea-wallet-provider")
 	if telErr != nil {
-		log.Fatalf("telemetry: %v", telErr)
+		telemetry.Fatal("telemetry setup failed", "startup.telemetry", telErr)
 	}
 	defer func() { _ = shutdownTelemetry(context.Background()) }()
 
@@ -30,18 +31,18 @@ func main() {
 
 	signingKey, err := loadSigningKey(cfg)
 	if err != nil {
-		log.Fatalf("loading WIA signing key: %v", err)
+		telemetry.Fatal("wallet attestation signing key not loaded", "startup.signing_key", err)
 	}
-	log.Printf("WIA signing key loaded (kid=%s)", signingKey.KID())
+	slog.Info("wallet attestation signing key loaded", "kid", signingKey.KID())
 
 	service := walletprovider.NewService(cfg.BaseURL, signingKey, cfg.WIATTL)
 
 	mux := http.NewServeMux()
 	httpapi.NewHandler(service).Routes(mux)
 
-	log.Printf("fikua-lab-wallet-attestations listening on %s (iss=%s)", cfg.Addr, cfg.BaseURL)
+	slog.Info("listening", "addr", cfg.Addr, "iss", cfg.BaseURL)
 	if err := http.ListenAndServe(cfg.Addr, telemetry.HTTPHandler(httpapi.WithCORS(mux))); err != nil {
-		log.Fatal(err)
+		telemetry.Fatal("server stopped", "server.stopped", err)
 	}
 }
 
@@ -52,8 +53,9 @@ func main() {
 // throwaway key nobody trusts. A misconfigured or unreachable DSS fails
 // this service at boot.
 func loadSigningKey(cfg config.Config) (*walletprovider.SigningKey, error) {
-	log.Printf("signing via Fikua DSS at %s (credential=%s)", cfg.DSSURL, cfg.DSSWalletProviderCredentialID)
+	slog.Info("signing through Fikua Sign", "credential.id", cfg.DSSWalletProviderCredentialID)
 	client := cscclient.New(cscclient.Config{
+		HTTPClient:         telemetry.HTTPClient(15 * time.Second),
 		BaseURL:            cfg.DSSURL,
 		ClientID:           cfg.DSSClientID,
 		ClientSecret:       cfg.DSSClientSecret,
