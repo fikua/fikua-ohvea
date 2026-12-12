@@ -27,6 +27,7 @@ type Builder struct {
 	validitySeconds int64
 	plainClaims     []claimEntry
 	selectiveClaims []claimEntry
+	objectClaims    []objectEntry
 	holderKey       jwk.Key
 	x5cChain        [][]byte
 }
@@ -34,6 +35,21 @@ type Builder struct {
 type claimEntry struct {
 	name  string
 	value any
+}
+
+// Member is one member of an object claim (ObjectClaim).
+type Member struct {
+	Name  string
+	Value any
+	// Selective makes the member a disclosure of its own, listed in the
+	// object's _sd (SD-JWT §6.2, recursive disclosure); otherwise it stays
+	// visible in the object.
+	Selective bool
+}
+
+type objectEntry struct {
+	name    string
+	members []Member
 }
 
 // NewBuilder starts a Builder that signs with issuerKey.
@@ -61,6 +77,19 @@ func (b *Builder) SelectiveClaim(name string, value any) *Builder {
 	return b
 }
 
+// ObjectClaim adds a visible top-level object claim (for example address)
+// whose members may each be selectively disclosable.
+func (b *Builder) ObjectClaim(name string, members []Member) *Builder {
+	b.objectClaims = append(b.objectClaims, objectEntry{name, members})
+	return b
+}
+
+// Validity sets how long the SD-JWT is valid (exp - iat).
+func (b *Builder) Validity(d time.Duration) *Builder {
+	b.validitySeconds = int64(d / time.Second)
+	return b
+}
+
 // Build assembles and signs the SD-JWT, returning the combined
 // "<jwt>~<disclosure>~...~" serialization (SD-JWT §4).
 func (b *Builder) Build() (string, error) {
@@ -78,6 +107,27 @@ func (b *Builder) Build() (string, error) {
 		disclosures = append(disclosures, d)
 		sdDigests = append(sdDigests, d.Digest())
 	}
+	objects := make(map[string]map[string]any, len(b.objectClaims))
+	for _, o := range b.objectClaims {
+		obj := map[string]any{}
+		var inner []string
+		for _, m := range o.members {
+			if !m.Selective {
+				obj[m.Name] = m.Value
+				continue
+			}
+			d, err := NewDisclosure(m.Name, m.Value)
+			if err != nil {
+				return "", err
+			}
+			disclosures = append(disclosures, d)
+			inner = append(inner, d.Digest())
+		}
+		if len(inner) > 0 {
+			obj["_sd"] = inner
+		}
+		objects[o.name] = obj
+	}
 
 	now := time.Now()
 	builder := jwt.NewBuilder().
@@ -89,10 +139,16 @@ func (b *Builder) Build() (string, error) {
 		builder = builder.Subject(b.subject)
 	}
 	if len(sdDigests) > 0 {
-		builder = builder.Claim("_sd", sdDigests).Claim("_sd_alg", "sha-256")
+		builder = builder.Claim("_sd", sdDigests)
+	}
+	if len(disclosures) > 0 {
+		builder = builder.Claim("_sd_alg", "sha-256")
 	}
 	for _, c := range b.plainClaims {
 		builder = builder.Claim(c.name, c.value)
+	}
+	for _, o := range b.objectClaims {
+		builder = builder.Claim(o.name, objects[o.name])
 	}
 	if b.holderKey != nil {
 		holderPublicJWK, err := b.holderKey.PublicKey()

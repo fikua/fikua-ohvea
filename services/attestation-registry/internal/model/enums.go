@@ -29,6 +29,28 @@ const ETSICategoryMdocNamespace = "org.etsi.01947201.010101"
 
 // Presence states whether an attribute or claim is required, per the
 // Attestation Rulebook template §2.
+type ValueType string
+
+// The value types of a claim (ClaimDefinition.ValueType).
+const (
+	ValueString    ValueType = "string"
+	ValueDate      ValueType = "date" // ISO 8601-1 YYYY-MM-DD
+	ValueInteger   ValueType = "integer"
+	ValueCountry   ValueType = "country"   // ISO 3166-1 alpha-2
+	ValueCountries ValueType = "countries" // one or more ISO 3166-1 alpha-2 codes
+	ValuePlace     ValueType = "place"     // {country?, region?, locality?}, at least one
+	ValueImage     ValueType = "image"     // JPEG (data URL in SD-JWT VC, bstr in mdoc)
+)
+
+// ClaimSource says who supplies a claim's value.
+type ClaimSource string
+
+// The sources of a claim value (ClaimDefinition.Source).
+const (
+	SourceSubject ClaimSource = ""
+	SourceIssuer  ClaimSource = "issuer"
+)
+
 type Presence string
 
 const (

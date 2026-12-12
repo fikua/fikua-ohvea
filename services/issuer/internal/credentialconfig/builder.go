@@ -9,8 +9,7 @@ import (
 )
 
 // Config is one entry of the OID4VCI
-// credential_configurations_supported map, in the shape the issuer portal
-// (web/issuer-portal in the monorepo) renders: credential_metadata.display[] and
+// credential_configurations_supported map: credential_metadata.display[] and
 // credential_metadata.claims[], each claim keyed by a single-segment path
 // with its own display[].
 type Config struct {
@@ -46,16 +45,9 @@ type Display struct {
 type Claim struct {
 	Path    []string       `json:"path"`
 	Display []ClaimDisplay `json:"display,omitempty"`
-	// Mandatory mirrors the attestation-registry scheme's own presence
-	// declaration (registryclient.PresenceMandatory) — the identification
-	// form (internal/httpapi/identify.go) uses this to decide which fields to require,
-	// instead of a hardcoded field list only valid for one scheme.
+	// Mandatory (OID4VCI 1.0 Appendix B.2) is true when the issuer always
+	// includes the claim: the scheme's presence is mandatory.
 	Mandatory bool `json:"mandatory"`
-	// IsDate mirrors whether the scheme's own DataType describes a
-	// calendar date (see isDateType) — the identification form uses this
-	// to render a date input, instead of a hardcoded field-name list
-	// only valid for one scheme.
-	IsDate bool `json:"is_date,omitempty"`
 }
 
 type ClaimDisplay struct {
@@ -67,14 +59,9 @@ type ClaimDisplay struct {
 // credential_configurations_supported entries, keyed by
 // credential_configuration_id, for every format the scheme supports.
 //
-// Only single-segment, scalar-typed claims (e.g. "given_name", a string)
-// are included in credential_metadata.claims — the issuance form only
-// renders flat text/date inputs today. Nested claims (address.formatted)
-// and composite-typed ones despite a flat path (place_of_birth, an
-// object; nationalities, an array) are present in the scheme but omitted
-// from the form; the credential itself is built with its full claim set
-// regardless (see internal/issuance) — this only affects what the form
-// asks for.
+// credential_metadata.claims lists every claim of the format with its full
+// path (address.locality is ["address", "locality"]). The forms do not read
+// it: they use internal/claimset.
 func Build(def registryclient.Definition) map[string]Config {
 	out := make(map[string]Config)
 	for _, format := range def.Scheme.SupportedFormats {
@@ -95,7 +82,7 @@ func Build(def registryclient.Definition) map[string]Config {
 // credential_configurations_supported map.
 func configurationID(schemeID string, format registryclient.CredentialFormat) string {
 	if format == registryclient.FormatMDoc {
-		return schemeID + ".mdoc"
+		return schemeID + mdocSuffix
 	}
 	return schemeID
 }
@@ -130,14 +117,10 @@ func buildConfig(def registryclient.Definition, format registryclient.Credential
 func buildClaims(claims []registryclient.ClaimDefinition) []Claim {
 	out := make([]Claim, 0, len(claims))
 	for _, c := range claims {
-		if len(c.Path) != 1 || !isScalarType(c.DataType) {
-			continue
-		}
 		out = append(out, Claim{
 			Path:      c.Path,
 			Display:   []ClaimDisplay{{Name: claimLabel(c.DataIdentifier), Locale: "en"}},
 			Mandatory: c.Presence == registryclient.PresenceMandatory,
-			IsDate:    isDateType(c.DataType),
 		})
 	}
 	return out

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -11,10 +12,13 @@ import (
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/accesstoken"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/credentialconfig"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/mdoc"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oid4vci"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/sdjwt"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/statuslist"
@@ -34,19 +38,21 @@ const statusListID = "pid"
 // min(statusListCacheTTL, time since last revoke).
 const statusListCacheTTL = 60 * time.Second
 
-// PIDConfigID and PIDMdocConfigID are the only credential_configuration_ids
-// this issuer issues — Student ID is not carried over from the Java
-// issuer (see the migration plan).
-const (
-	PIDConfigID     = "urn:eudi:pid:1"
-	PIDMdocConfigID = "urn:eudi:pid:1.mdoc"
-)
+// subjectPrefix starts the opaque `sub` of an SD-JWT VC.
+const subjectPrefix = "urn:fikua:ohvea:"
 
-const (
-	pidVCT           = "urn:eudi:pid:1"
-	pidDocType       = "eu.europa.ec.eudi.pid.1"
-	pidSubjectPrefix = "urn:fikua:pid:"
-)
+// Catalogue resolves the credential configurations this issuer issues
+// (credentialconfig.Catalogue).
+type Catalogue interface {
+	Resolve(configID string) (registryclient.Definition, *registryclient.FormatSchema, bool)
+}
+
+// Credentials says what this issuer issues and what it puts in every
+// credential (issuing_authority, issuing_country).
+type Credentials struct {
+	Catalogue Catalogue
+	Issuer    claimset.Issuer
+}
 
 // Service implements this issuer's OID4VCI credential issuance: the
 // nonce, credential and notification endpoints, plus issuance-record
@@ -65,6 +71,8 @@ type Service struct {
 	statusList StatusListStore
 	jtis       *oauth2.JTIStore
 	tokens     *accesstoken.Verifier
+	catalogue  Catalogue
+	issuer     claimset.Issuer
 
 	statusCacheMu    sync.Mutex
 	statusCacheToken string
@@ -78,8 +86,9 @@ type Service struct {
 // protected endpoints, against the in-process authorization server's key.
 // issuances is either the in-memory Store (dev/no-Postgres fallback)
 // or a PostgresStore. statusList is the same underlying store, typed as
-// StatusListStore — see cmd/issuer/main.go's wiring.
-func NewService(baseURL string, issuerKey *fikuacrypto.SigningKey, sessions *session.Store, issuances RecordStore, statusList StatusListStore, tokens *accesstoken.Verifier) *Service {
+// StatusListStore — see cmd/issuer/main.go's wiring. credentials says
+// what this issuer issues.
+func NewService(baseURL string, issuerKey *fikuacrypto.SigningKey, sessions *session.Store, issuances RecordStore, statusList StatusListStore, tokens *accesstoken.Verifier, credentials Credentials) *Service {
 	return &Service{
 		baseURL:    baseURL,
 		issuerKey:  issuerKey,
@@ -88,10 +97,16 @@ func NewService(baseURL string, issuerKey *fikuacrypto.SigningKey, sessions *ses
 		statusList: statusList,
 		jtis:       oauth2.NewJTIStore(),
 		tokens:     tokens,
+		catalogue:  credentials.Catalogue,
+		issuer:     credentials.Issuer,
 	}
 }
 
 // TriggerIssuanceRequest is the POST /oid4vci/v1/issuance request body.
+//
+// CredentialData holds the subject's data as text, by input name: a data
+// identifier of the scheme, or <id>.country / .region / .locality for a
+// place (see claimset.Parse). The issuer adds its own claims.
 type TriggerIssuanceRequest struct {
 	CredentialType string         `json:"credential_type"`
 	CredentialData map[string]any `json:"credential_data"`
@@ -115,12 +130,13 @@ type TriggerIssuanceResult struct {
 // offer object itself.
 func (s *Service) TriggerIssuance(req TriggerIssuanceRequest) (TriggerIssuanceResult, error) {
 	credentialType := req.CredentialType
-	if credentialType == "" {
-		credentialType = PIDConfigID
+	def, _, ok := s.catalogue.Resolve(credentialType)
+	if !ok {
+		return TriggerIssuanceResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "This issuer does not issue credential_type "+strconv.Quote(credentialType))
 	}
-	credentialData := req.CredentialData
-	if credentialData == nil {
-		credentialData = map[string]any{}
+	credentialData, err := claimset.Parse(claimset.SubjectFields(def), textValues(req.CredentialData))
+	if err != nil {
+		return TriggerIssuanceResult{}, oauth2.BadRequest(oauth2.InvalidRequest, err.Error())
 	}
 	credentialDataJSON, err := json.Marshal(credentialData)
 	if err != nil {
@@ -210,7 +226,8 @@ func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader s
 	if req.CredentialIdentifier != "" {
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.UnknownCredentialIdentifier, "Identifier-based credential requests are not supported")
 	}
-	if req.CredentialConfigurationID != PIDConfigID && req.CredentialConfigurationID != PIDMdocConfigID {
+	def, schema, ok := s.catalogue.Resolve(req.CredentialConfigurationID)
+	if !ok {
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.UnknownCredentialConfiguration, "Unknown credential_configuration_id: "+req.CredentialConfigurationID)
 	}
 
@@ -235,6 +252,14 @@ func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader s
 	if !ok || rec.CredentialData == "" || rec.CredentialData == "{}" {
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "Issuance record has no credential data. Provide credential_data when triggering issuance.")
 	}
+	// The record is for one scheme; the wallet may ask for any format of it.
+	if credentialconfig.SchemeID(rec.CredentialType) != def.Scheme.ID {
+		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidCredentialRequest, "The authorization is for "+rec.CredentialType+", not "+req.CredentialConfigurationID)
+	}
+	data, err := s.credentialData(def, rec)
+	if err != nil {
+		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid issuance record: "+err.Error())
+	}
 
 	statusIdx, err := s.statusList.AllocateIdx(issuanceRecordID)
 	if err != nil {
@@ -243,10 +268,11 @@ func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader s
 	statusURI := s.baseURL + "/oid4vci/v1/status-list/" + statusListID
 
 	var credential string
-	if req.CredentialConfigurationID == PIDMdocConfigID {
-		credential, err = s.buildMdocCredential(walletKey, rec, statusIdx, statusURI)
+	validity := claimset.Validity(def)
+	if schema.Format == registryclient.FormatMDoc {
+		credential, err = s.buildMdocCredential(walletKey, schema, data, validity, statusIdx, statusURI)
 	} else {
-		credential, err = s.buildSDJWTCredential(walletKey, rec, statusIdx, statusURI)
+		credential, err = s.buildSDJWTCredential(walletKey, schema, data, validity, statusIdx, statusURI)
 	}
 	if err != nil {
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid credential request: "+err.Error())
@@ -255,11 +281,7 @@ func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader s
 	s.issuances.UpdateStatus(issuanceRecordID, "credential_issued")
 	s.sessions.InvalidateNonce(claims.CNonce)
 
-	format := "dc+sd-jwt"
-	if req.CredentialConfigurationID == PIDMdocConfigID {
-		format = "mso_mdoc"
-	}
-	audit.CredentialIssued(ctx, issuanceRecordID, req.CredentialConfigurationID, format)
+	audit.CredentialIssued(ctx, issuanceRecordID, req.CredentialConfigurationID, string(schema.Format))
 	return oid4vci.SuccessResponse(credential), nil
 }
 
@@ -373,47 +395,68 @@ func statusClaim(idx int64, uri string) map[string]any {
 	return map[string]any{"status_list": map[string]any{"idx": idx, "uri": uri}}
 }
 
-func (s *Service) buildSDJWTCredential(walletKey jwk.Key, rec Record, statusIdx int64, statusURI string) (string, error) {
-	var claims map[string]any
-	if err := json.Unmarshal([]byte(rec.CredentialData), &claims); err != nil {
-		return "", fmt.Errorf("parsing credential_data: %w", err)
+// credentialData reads a record's subject data and adds the issuer's
+// claims (claimset.Complete).
+func (s *Service) credentialData(def registryclient.Definition, rec Record) (map[string]any, error) {
+	var subject map[string]any
+	if err := json.Unmarshal([]byte(rec.CredentialData), &subject); err != nil {
+		return nil, fmt.Errorf("parsing credential_data: %w", err)
 	}
+	return claimset.Complete(def, subject, s.issuer, time.Now())
+}
 
+// textValues turns a JSON credential_data into the text values
+// claimset.Parse reads: strings stay, numbers and booleans are formatted.
+func textValues(in map[string]any) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		switch x := v.(type) {
+		case nil:
+		case string:
+			out[k] = x
+		default:
+			out[k] = fmt.Sprint(x)
+		}
+	}
+	return out
+}
+
+func (s *Service) buildSDJWTCredential(walletKey jwk.Key, schema *registryclient.FormatSchema, data map[string]any, validity time.Duration, statusIdx int64, statusURI string) (string, error) {
 	builder := sdjwt.NewBuilder(s.issuerKey).
-		VCT(pidVCT).
+		VCT(schema.TypeIdentifier).
 		Issuer(s.baseURL).
-		Subject(pidSubjectPrefix + session.RandomToken(8)).
+		Subject(subjectPrefix + session.RandomToken(8)).
 		HolderKey(walletKey).
-		X5CChain(s.issuerKey.X5CChain())
-
-	for name, value := range claims {
-		builder.SelectiveClaim(name, fmt.Sprintf("%v", value))
+		X5CChain(s.issuerKey.X5CChain()).
+		Validity(validity)
+	if err := addSDJWTClaims(builder, schema, data); err != nil {
+		return "", err
 	}
-	builder.PlainClaim("issuing_authority", "Fikua Lab")
-	builder.PlainClaim("issuing_country", "ES")
 	builder.PlainClaim("status", statusClaim(statusIdx, statusURI))
-
 	return builder.Build()
 }
 
-func (s *Service) buildMdocCredential(walletKey jwk.Key, rec Record, statusIdx int64, statusURI string) (string, error) {
-	var claims map[string]any
-	if err := json.Unmarshal([]byte(rec.CredentialData), &claims); err != nil {
-		return "", fmt.Errorf("parsing credential_data: %w", err)
-	}
-
+func (s *Service) buildMdocCredential(walletKey jwk.Key, schema *registryclient.FormatSchema, data map[string]any, validity time.Duration, statusIdx int64, statusURI string) (string, error) {
 	builder := mdoc.NewBuilder(s.issuerKey).
-		DocType(pidDocType).
-		Namespace(pidDocType).
+		DocType(schema.TypeIdentifier).
+		Namespace(mdocNamespace(schema)).
 		DeviceKey(walletKey).
-		X5CChain(s.issuerKey.X5CChain())
-
-	for name, value := range claims {
-		builder.Element(name, fmt.Sprintf("%v", value))
+		X5CChain(s.issuerKey.X5CChain()).
+		Validity(validity)
+	if err := addMdocElements(builder, schema, data); err != nil {
+		return "", err
 	}
-	builder.Element("issuing_authority", "Fikua Lab")
-	builder.Element("issuing_country", "ES")
-	builder.MapElement("status", statusClaim(statusIdx, statusURI))
-
+	builder.Element("status", statusClaim(statusIdx, statusURI))
 	return builder.BuildBase64URL()
+}
+
+// mdocNamespace is the namespace of the schema's claims; the doctype when
+// they name none.
+func mdocNamespace(schema *registryclient.FormatSchema) string {
+	for _, c := range schema.Claims {
+		if c.Namespace != "" {
+			return c.Namespace
+		}
+	}
+	return schema.TypeIdentifier
 }

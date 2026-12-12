@@ -17,18 +17,18 @@ const defaultValidityDays = 365
 // Builder builds an mdoc IssuerSigned credential, mirroring the Java
 // issuer's MdocBuilder fluent API and exact structural layout.
 type Builder struct {
-	issuerKey    *fikuacrypto.SigningKey
-	docType      string
-	namespace    string
-	elements     []element
-	deviceKey    jwk.Key
-	x5cChain     [][]byte
-	validityDays int
+	issuerKey *fikuacrypto.SigningKey
+	docType   string
+	namespace string
+	elements  []element
+	deviceKey jwk.Key
+	x5cChain  [][]byte
+	validity  time.Duration
 }
 
 // NewBuilder starts a Builder that signs with issuerKey.
 func NewBuilder(issuerKey *fikuacrypto.SigningKey) *Builder {
-	return &Builder{issuerKey: issuerKey, validityDays: defaultValidityDays}
+	return &Builder{issuerKey: issuerKey, validity: defaultValidityDays * 24 * time.Hour}
 }
 
 // DocType sets the mdoc docType (embedded in the MSO).
@@ -47,18 +47,24 @@ func (b *Builder) DeviceKey(key jwk.Key) *Builder { b.deviceKey = key; return b 
 // unprotected header's x5chain (label 33).
 func (b *Builder) X5CChain(chain [][]byte) *Builder { b.x5cChain = chain; return b }
 
-// Element adds a claim to the current namespace. Its CBOR encoding
-// (tstr vs full-date) is picked automatically by claim name — see
-// NewElement.
-func (b *Builder) Element(identifier, value string) *Builder {
-	b.elements = append(b.elements, NewElement(identifier, value))
+// Element adds a claim to the current namespace with value as CBOR encodes
+// it: a string (tstr), an int (uint), a []string (array of tstr), a
+// map[string]string or map[string]any (map), a []byte (bstr).
+func (b *Builder) Element(identifier string, value any) *Builder {
+	b.elements = append(b.elements, element{identifier: identifier, value: value})
 	return b
 }
 
-// MapElement adds a claim whose value is a CBOR map rather than a tstr —
-// used for the "status" element (IETF Token Status List).
-func (b *Builder) MapElement(identifier string, value map[string]any) *Builder {
-	b.elements = append(b.elements, MapElement(identifier, value))
+// DateElement adds a claim whose value is a full-date ("YYYY-MM-DD",
+// CBOR tag 1004).
+func (b *Builder) DateElement(identifier, date string) *Builder {
+	b.elements = append(b.elements, element{identifier: identifier, value: fullDate(date)})
+	return b
+}
+
+// Validity sets how long the mdoc is valid (MSO validityInfo.validUntil).
+func (b *Builder) Validity(d time.Duration) *Builder {
+	b.validity = d
 	return b
 }
 
@@ -130,7 +136,7 @@ func (b *Builder) buildValidityInfo() validityInfo {
 	return validityInfo{
 		Signed:     tdate(now),
 		ValidFrom:  tdate(now),
-		ValidUntil: tdate(now.AddDate(0, 0, b.validityDays)),
+		ValidUntil: tdate(now.Add(b.validity)),
 	}
 }
 

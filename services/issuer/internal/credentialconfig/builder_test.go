@@ -29,17 +29,13 @@ func TestBuildClaims_PropagatesMandatoryFromPresence(t *testing.T) {
 	}
 }
 
-func TestBuildClaims_SkipsNonScalarAndNestedClaims(t *testing.T) {
+func TestBuildClaims_ListsEveryClaimWithItsPath(t *testing.T) {
 	claims := buildClaims([]registryclient.ClaimDefinition{
-		{DataIdentifier: "given_name", Path: []string{"given_name"}, DataType: "string", Presence: registryclient.PresenceMandatory},
-		{DataIdentifier: "nationalities", Path: []string{"nationalities"}, DataType: "array", Presence: registryclient.PresenceMandatory},
-		{DataIdentifier: "formatted", Path: []string{"address", "formatted"}, DataType: "string", Presence: registryclient.PresenceMandatory},
+		{DataIdentifier: "given_name", Path: []string{"given_name"}, Presence: registryclient.PresenceMandatory},
+		{DataIdentifier: "nationality", Path: []string{"nationalities"}, ValueType: registryclient.ValueCountries},
+		{DataIdentifier: "resident_city", Path: []string{"address", "locality"}},
 	})
-
-	if len(claims) != 1 {
-		t.Fatalf("expected only the single-segment scalar claim to survive, got %d: %+v", len(claims), claims)
-	}
-	if claims[0].Path[0] != "given_name" {
-		t.Errorf("expected given_name, got %v", claims[0].Path)
+	if len(claims) != 3 || len(claims[2].Path) != 2 || claims[2].Path[1] != "locality" {
+		t.Fatalf("claims = %+v", claims)
 	}
 }

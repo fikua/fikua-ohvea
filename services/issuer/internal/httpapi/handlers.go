@@ -10,7 +10,6 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
@@ -24,12 +23,12 @@ import (
 
 // Handler serves the issuer's JSON API.
 type Handler struct {
-	baseURL         string
-	cache           *registryclient.Cache
-	issuableSchemes []string
-	issuerKey       *fikuacrypto.SigningKey
-	issuance        *issuance.Service
-	openAPISpec     []byte
+	baseURL     string
+	cache       *registryclient.Cache
+	catalogue   *credentialconfig.Catalogue
+	issuerKey   *fikuacrypto.SigningKey
+	issuance    *issuance.Service
+	openAPISpec []byte
 	// authServer and authServerKey are the in-process OAuth 2.0
 	// Authorization Server and its access-token signing key (whose public
 	// JWK Set is served at /oid4vci/v1/as/jwks).
@@ -46,7 +45,7 @@ type Handler struct {
 // serves the JWK Set; issuanceService implements the OID4VCI flows;
 // openAPISpec is served at /openapi.yaml.
 func NewHandler(baseURL string, cache *registryclient.Cache, issuableSchemes []string, issuerKey *fikuacrypto.SigningKey, issuanceService *issuance.Service, authServer *authserver.Service, authServerKey *fikuacrypto.SigningKey, openAPISpec []byte) *Handler {
-	return &Handler{baseURL: baseURL, cache: cache, issuableSchemes: issuableSchemes, issuerKey: issuerKey, issuance: issuanceService, authServer: authServer, authServerKey: authServerKey, openAPISpec: openAPISpec}
+	return &Handler{baseURL: baseURL, cache: cache, catalogue: credentialconfig.NewCatalogue(cache, issuableSchemes), issuerKey: issuerKey, issuance: issuanceService, authServer: authServer, authServerKey: authServerKey, openAPISpec: openAPISpec}
 }
 
 // Routes registers this handler's endpoints on mux.
@@ -55,6 +54,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /.well-known/openid-credential-issuer", h.credentialIssuerMetadata)
 	mux.HandleFunc("GET /oid4vci/v1/jwks", h.jwks)
 	mux.HandleFunc("GET /oid4vci/v1/issuance", h.listIssuanceRecords)
+	mux.HandleFunc("GET /oid4vci/v1/issuance/fields", h.issuanceFields)
 	mux.HandleFunc("POST /oid4vci/v1/issuance", h.triggerIssuance)
 	mux.HandleFunc("GET /oid4vci/v1/credential-offer/{id}", h.credentialOffer)
 	mux.HandleFunc("POST /oid4vci/v1/nonce", h.nonce)
@@ -91,31 +91,14 @@ func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
 	}})(w, r)
 }
 
-// credentialConfigurations builds credential_configurations_supported from
-// the attestation-registry cache, for the issuable schemes only.
+// credentialConfigurations builds credential_configurations_supported
+// from the attestation-registry cache, for the issuable schemes only.
 func (h *Handler) credentialConfigurations() map[string]any {
 	configs := make(map[string]any)
-	for _, schemeID := range h.issuableSchemes {
-		def, ok := h.cache.Get(schemeID)
-		if !ok {
-			continue // logged at startup instead of per-request; see main.go
-		}
-		for id, cfg := range credentialconfig.Build(def) {
-			configs[id] = cfg
-		}
+	for id, cfg := range h.catalogue.Configurations() {
+		configs[id] = cfg
 	}
 	return configs
-}
-
-// credentialClaims returns the claim metadata of one credential
-// configuration (its credential_metadata.claims, as published in the
-// Credential Issuer metadata), for the identification form to render.
-func (h *Handler) credentialClaims(credentialConfigID string) ([]credentialconfig.Claim, error) {
-	cfg, ok := h.credentialConfigurations()[credentialConfigID].(credentialconfig.Config)
-	if !ok {
-		return nil, fmt.Errorf("credential issuer does not offer %q", credentialConfigID)
-	}
-	return cfg.CredentialMetadata.Claims, nil
 }
 
 func (h *Handler) credentialIssuerMetadata(w http.ResponseWriter, r *http.Request) {

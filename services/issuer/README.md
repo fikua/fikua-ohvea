@@ -63,7 +63,8 @@ make run          # http://localhost:8080
 
 - `GET /.well-known/openid-credential-issuer` — OID4VCI metadata (no `authorization_servers`: the issuer is its own AS).
 - `GET /oid4vci/v1/jwks` — public JWK Set of the credential-signing key.
-- `POST /oid4vci/v1/issuance` — trigger an issuance, returns a `credential_offer_uri` (by-reference authorization_code credential offer).
+- `GET /oid4vci/v1/issuance/fields?credential_type=…` — the fields a person fills in for that credential, from its scheme in the attestation registry.
+- `POST /oid4vci/v1/issuance` — trigger an issuance with the subject's data (checked against those fields), returns a `credential_offer_uri` (by-reference authorization_code credential offer).
 - `GET /oid4vci/v1/credential-offer/{id}` — resolves a `credential_offer_uri` to its Credential Offer JSON.
 - `GET /oid4vci/v1/issuance` — paginated, sortable issuance record listing.
 - `POST /oid4vci/v1/nonce` — c_nonce issuance (OID4VCI §7), DPoP-validated when an access token is presented.
@@ -135,3 +136,28 @@ No Cloudflare Access, no Tunnel, no Worker in front.
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+## Credential data
+
+The issuer builds every credential from its scheme in the attestation
+registry (`internal/claimset`, `internal/issuance/encode.go`). Each claim of
+the registry has a `valueType` and a `source`:
+
+- **Subject claims** are the person's data: the portal and the
+  identification page ask for them, and the issuer checks them (required,
+  date, country code, list of countries, place of birth, allowed values).
+  The data is stored by data identifier, so one record can be issued as
+  SD-JWT VC and as mdoc.
+- **Issuer claims** are set by the issuer and never asked for:
+  `issuing_authority` and `issuing_country` (O and C of the signing
+  certificate), `issuance_date`, `expiry_date` (from the rulebook's maximum
+  validity, else one year), `document_number` when the scheme gives it to
+  the issuer, and fixed values of the scheme (`attestation_legal_category`).
+- **Portrait.** CIR 2024/2977 lets the person decline the portrait. This lab
+  does not collect one: the issuer sets it empty.
+
+The SD-JWT VC uses the scheme's `vct`; a claim with disclosability
+`MUST NOT` stays visible, the others are selectively disclosable, and
+nested claims (`address.locality`) are disclosed one by one inside their
+object. The mdoc encodes dates as full-date, numbers as uint, lists as
+arrays, the place of birth as a map and the portrait as a bstr.

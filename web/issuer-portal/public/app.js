@@ -63,24 +63,36 @@
         return id;
     }
 
-    // Backend-managed claims that the form should not show
-    const HIDDEN_CLAIMS = new Set(['issuing_authority', 'issuing_country']);
-
-    // Default test data for PID, keyed by config ID prefix — this issuer
-    // only issues PID (sd-jwt + mdoc); Student ID is not supported.
-    const DEFAULT_DATA = {
-        'urn:eudi:pid': {
-            given_name: 'Max',
+    // Test data for the "Fill test data" button, by scheme id and field id.
+    // Fictitious persons made only for these tests: never put real personal
+    // data here. Every required field of each scheme has a value.
+    const TEST_DATA = {
+        'urn:eudi:pid:1': {
+            given_name: 'Erika',
             family_name: 'Mustermann',
-            birth_date: '1990-06-15',
+            birth_date: '1984-01-26',
+            'birth_place.country': 'DE',
+            'birth_place.locality': 'Berlin',
+            nationality: 'DE',
+        },
+        'urn:fikua:padro:barcelona:1': {
+            given_name: 'Laia',
+            family_name: 'Puig Serra',
+            birth_date: '1992-03-14',
+            nationality: 'ES',
+            document_type: 'DNI',
+            document_number: '00000000T',
+            resident_street: 'Carrer de Prova, 1',
+            resident_municipality: 'Barcelona',
+            resident_district: 'Eixample',
+            resident_postal_code: '08001',
+            registration_date: '2020-09-01',
         },
     };
 
-    function getDefaults(configId) {
-        for (const prefix of Object.keys(DEFAULT_DATA)) {
-            if (configId.startsWith(prefix)) return DEFAULT_DATA[prefix];
-        }
-        return null;
+    // The scheme of a credential configuration: the mdoc one has a suffix.
+    function schemeOf(configId) {
+        return configId.replace(/\.mdoc$/, '');
     }
 
     // S2: Tab switching
@@ -152,42 +164,72 @@
         document.getElementById('form-title').textContent = display.name || configId;
         document.getElementById('form-sub').textContent = display.description || configId;
 
-        // Build form fields from claims
-        const claims = config.credential_metadata?.claims || [];
         const fieldsEl = document.getElementById('form-fields');
-        fieldsEl.innerHTML = '';
+        fieldsEl.replaceChildren(el('div', { class: 'spinner-wrap' }, el('div', { class: 'spinner' })));
+        showStep('form');
 
-        claims.forEach(claim => {
-            const path = claim.path?.[0];
-            if (!path || HIDDEN_CLAIMS.has(path)) return;
-            const claimDisplay = claim.display?.[0] || {};
-            const label = claimDisplay.name || path;
-            const isDate = path.includes('date') || path.includes('expiry');
-            const inputType = isDate ? 'date' : 'text';
+        // The fields come from the issuer: the subject's data of this
+        // scheme. The issuer adds its own claims (authority, country, dates).
+        api('GET', '/oid4vci/v1/issuance/fields?credential_type=' + encodeURIComponent(configId))
+            .then(data => renderFields(fieldsEl, data.fields || [], TEST_DATA[schemeOf(configId)]))
+            .catch(err => fieldsEl.replaceChildren(el('div', { class: 'empty-state' }, 'Failed to load the fields: ' + err.message)));
+    }
 
-            fieldsEl.innerHTML += `
-                <div class="form-group">
-                    <label for="field-${esc(path)}">${esc(label)}</label>
-                    <input type="${inputType}" id="field-${esc(path)}" name="${esc(path)}" required>
-                </div>`;
+    // el builds an element; text goes in as textContent, never as HTML.
+    function el(tag, attrs, ...children) {
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs || {})) {
+            if (v === true) node.setAttribute(k, '');
+            else if (v !== false && v !== undefined && v !== null) node.setAttribute(k, v);
+        }
+        for (const c of children.flat()) {
+            if (c !== null && c !== undefined && c !== '') node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+        }
+        return node;
+    }
+
+    const PLACE_PARTS = [['country', 'Country (2-letter code)'], ['region', 'Region'], ['locality', 'Municipality']];
+
+    function fieldInput(field) {
+        const common = { id: 'field-' + field.id, name: field.id, required: field.required };
+        if (field.enum && field.enum.length) {
+            return el('select', common, el('option', { value: '' }, '—'), field.enum.map(v => el('option', { value: v }, v)));
+        }
+        switch (field.type) {
+            case 'date': return el('input', { ...common, type: 'date' });
+            case 'integer': return el('input', { ...common, type: 'number', step: '1' });
+            case 'country': return el('input', { ...common, type: 'text', maxlength: '2', placeholder: 'ES' });
+            case 'countries': return el('input', { ...common, type: 'text', placeholder: 'ES, FR' });
+            default: return el('input', { ...common, type: 'text' });
+        }
+    }
+
+    function renderFields(container, fields, testData) {
+        const groups = fields.map(field => {
+            const label = field.label + (field.required ? '' : ' (optional)');
+            if (field.type === 'place') {
+                return el('fieldset', { class: 'form-group' },
+                    el('legend', {}, label),
+                    PLACE_PARTS.map(([part, partLabel]) => {
+                        const name = field.id + '.' + part;
+                        return [el('label', { for: 'field-' + name }, partLabel),
+                            el('input', { id: 'field-' + name, name, type: 'text', maxlength: part === 'country' ? '2' : null })];
+                    }));
+            }
+            return el('div', { class: 'form-group' }, el('label', { for: 'field-' + field.id }, label), fieldInput(field));
         });
-
-        // Add "Fill defaults" button if defaults exist for this config
-        const defaults = getDefaults(configId);
-        if (defaults) {
-            const btnWrap = document.createElement('div');
-            btnWrap.className = 'form-defaults-wrap';
-            btnWrap.innerHTML = `<button type="button" id="btn-fill-defaults" class="btn btn-sm">Fill test data</button>`;
-            fieldsEl.prepend(btnWrap);
-            document.getElementById('btn-fill-defaults').addEventListener('click', () => {
-                for (const [key, value] of Object.entries(defaults)) {
-                    const input = document.getElementById('field-' + key);
+        const children = [];
+        if (testData) {
+            const button = el('button', { type: 'button', class: 'btn btn-sm' }, 'Fill test data');
+            button.addEventListener('click', () => {
+                for (const [name, value] of Object.entries(testData)) {
+                    const input = document.getElementById('field-' + name);
                     if (input) input.value = value;
                 }
             });
+            children.push(el('div', { class: 'form-defaults-wrap' }, button));
         }
-
-        showStep('form');
+        container.replaceChildren(...children, ...groups);
     }
 
     // S4: Form steps
@@ -216,10 +258,11 @@
         submitBtn.textContent = 'Issuing...';
 
         try {
+            // Text values by input name; the issuer checks and types them.
             const formData = new FormData(form);
             const credentialData = {};
             for (const [key, value] of formData.entries()) {
-                credentialData[key] = value;
+                if (String(value).trim() !== '') credentialData[key] = String(value);
             }
 
             const result = await api('POST', '/oid4vci/v1/issuance', {

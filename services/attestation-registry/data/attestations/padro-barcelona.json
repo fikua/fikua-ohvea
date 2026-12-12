@@ -38,9 +38,16 @@
               "attestation_legal_category"
             ],
             "dataType": "string",
+            "valueType": "string",
+            "source": "issuer",
+            "value": "eaa:eu:non-qualified",
             "presence": "mandatory",
             "disclosability": "MUST NOT",
-            "enum": ["urn:etsi:esi:eaa:eu:qualified", "urn:etsi:esi:eaa:eu:pub", "eaa:eu:non-qualified"]
+            "enum": [
+              "urn:etsi:esi:eaa:eu:qualified",
+              "urn:etsi:esi:eaa:eu:pub",
+              "eaa:eu:non-qualified"
+            ]
           },
           {
             "dataIdentifier": "given_name",
@@ -48,6 +55,7 @@
               "given_name"
             ],
             "dataType": "string",
+            "valueType": "string",
             "presence": "mandatory",
             "disclosability": "MUST"
           },
@@ -57,6 +65,7 @@
               "family_name"
             ],
             "dataType": "string",
+            "valueType": "string",
             "presence": "mandatory",
             "disclosability": "MUST"
           },
@@ -66,6 +75,7 @@
               "birthdate"
             ],
             "dataType": "string (ISO 8601-1 YYYY-MM-DD)",
+            "valueType": "date",
             "presence": "mandatory",
             "disclosability": "MUST"
           },
@@ -75,6 +85,7 @@
               "nationalities"
             ],
             "dataType": "array of string (ISO 3166-1 alpha-2)",
+            "valueType": "countries",
             "presence": "mandatory",
             "disclosability": "MUST"
           },
@@ -84,9 +95,14 @@
               "document_type"
             ],
             "dataType": "string",
+            "valueType": "string",
             "presence": "mandatory",
             "disclosability": "MUST",
-            "enum": ["DNI", "NIE", "PASSPORT"]
+            "enum": [
+              "DNI",
+              "NIE",
+              "PASSPORT"
+            ]
           },
           {
             "dataIdentifier": "document_number",
@@ -94,6 +110,7 @@
               "document_number"
             ],
             "dataType": "string",
+            "valueType": "string",
             "presence": "mandatory",
             "disclosability": "MUST"
           },
@@ -104,6 +121,7 @@
               "street_address"
             ],
             "dataType": "string",
+            "valueType": "string",
             "presence": "mandatory",
             "disclosability": "MUST"
           },
@@ -114,6 +132,7 @@
               "locality"
             ],
             "dataType": "string",
+            "valueType": "string",
             "presence": "mandatory",
             "disclosability": "MUST"
           },
@@ -124,6 +143,7 @@
               "district"
             ],
             "dataType": "string",
+            "valueType": "string",
             "presence": "mandatory",
             "disclosability": "MUST"
           },
@@ -134,6 +154,7 @@
               "postal_code"
             ],
             "dataType": "string",
+            "valueType": "string",
             "presence": "mandatory",
             "disclosability": "MUST"
           },
@@ -144,6 +165,9 @@
               "country"
             ],
             "dataType": "string (ISO 3166-1 alpha-2)",
+            "valueType": "country",
+            "source": "issuer",
+            "value": "ES",
             "presence": "mandatory",
             "disclosability": "MUST NOT"
           },
@@ -153,6 +177,7 @@
               "registration_date"
             ],
             "dataType": "string (ISO 8601-1 YYYY-MM-DD)",
+            "valueType": "date",
             "presence": "mandatory",
             "disclosability": "MUST"
           },
@@ -162,6 +187,7 @@
               "cohabitants_count"
             ],
             "dataType": "number",
+            "valueType": "integer",
             "presence": "optional",
             "disclosability": "MUST"
           },
@@ -171,6 +197,8 @@
               "issuing_authority"
             ],
             "dataType": "string",
+            "valueType": "string",
+            "source": "issuer",
             "presence": "mandatory",
             "disclosability": "MUST NOT"
           },
@@ -180,6 +208,8 @@
               "issuing_country"
             ],
             "dataType": "string (ISO 3166-1 alpha-2)",
+            "valueType": "country",
+            "source": "issuer",
             "presence": "mandatory",
             "disclosability": "MUST NOT"
           },
@@ -189,6 +219,8 @@
               "date_of_issuance"
             ],
             "dataType": "string (ISO 8601-1 YYYY-MM-DD)",
+            "valueType": "date",
+            "source": "issuer",
             "presence": "mandatory",
             "disclosability": "MUST NOT"
           },
@@ -198,6 +230,8 @@
               "date_of_expiry"
             ],
             "dataType": "string (ISO 8601-1 YYYY-MM-DD)",
+            "valueType": "date",
+            "source": "issuer",
             "presence": "optional",
             "disclosability": "MUST NOT"
           },
@@ -207,6 +241,9 @@
               "cryptographically_bound_to"
             ],
             "dataType": "string (attestation type or vct)",
+            "valueType": "string",
+            "source": "issuer",
+            "value": "urn:eudi:pid:1",
             "presence": "mandatory",
             "disclosability": "MUST NOT"
           }

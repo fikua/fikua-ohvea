@@ -42,8 +42,10 @@ func (pidRegistry) ListSchemes(context.Context) ([]registryclient.Definition, er
 			Schemas: []registryclient.FormatSchema{{
 				Format: registryclient.FormatSDJWTVC, TypeIdentifier: "urn:eudi:pid:1",
 				Claims: []registryclient.ClaimDefinition{
-					{DataIdentifier: "given_name", Path: []string{"given_name"}, DataType: "string", Presence: registryclient.PresenceMandatory},
-					{DataIdentifier: "birth_date", Path: []string{"birth_date"}, DataType: "full-date", Presence: registryclient.PresenceOptional},
+					{DataIdentifier: "given_name", Path: []string{"given_name"}, DataType: "string", ValueType: registryclient.ValueString, Presence: registryclient.PresenceMandatory},
+					{DataIdentifier: "birth_date", Path: []string{"birth_date"}, DataType: "full-date", ValueType: registryclient.ValueDate, Presence: registryclient.PresenceOptional},
+					{DataIdentifier: "birth_place", Path: []string{"place_of_birth"}, ValueType: registryclient.ValuePlace, Presence: registryclient.PresenceOptional},
+					{DataIdentifier: "issuing_authority", Path: []string{"issuing_authority"}, ValueType: registryclient.ValueString, Presence: registryclient.PresenceMandatory, Source: registryclient.SourceIssuer},
 				},
 			}},
 		},
@@ -358,13 +360,17 @@ func TestIdentification(t *testing.T) {
 		if r.status != 200 || !strings.HasPrefix(r.header.Get("Content-Type"), "text/html") {
 			t.Fatalf("= %d %s", r.status, r.body)
 		}
-		for _, want := range []string{`name="given_name"`, `type="date"`, `name="birth_date"`, "(optional)", `value="` + session + `"`} {
+		for _, want := range []string{`name="given_name"`, `type="date"`, `name="birth_date"`, "(optional)", `value="` + session + `"`,
+			`name="birth_place.country"`, `name="birth_place.locality"`} {
 			if !strings.Contains(r.body, want) {
 				t.Errorf("page has no %s", want)
 			}
 		}
 		if strings.Contains(r.body, "<script") {
 			t.Error("the identification page must not carry JavaScript")
+		}
+		if strings.Contains(r.body, `name="issuing_authority"`) {
+			t.Error("the page must not ask for a claim the issuer supplies")
 		}
 	})
 
@@ -611,4 +617,21 @@ func TestErrorWritersFallBackToServerError(t *testing.T) {
 	if rec.Code != 500 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
 		t.Errorf("writeAuthorizeError = %d %s", rec.Code, rec.Header().Get("Content-Type"))
 	}
+}
+
+func TestIssuanceFields(t *testing.T) {
+	e := newEnv(t, pidRegistry{}, offerRecords{})
+	r := e.get(t, "/oid4vci/v1/issuance/fields?credential_type=urn:eudi:pid:1", "")
+	if r.status != 200 {
+		t.Fatalf("= %d %s", r.status, r.body)
+	}
+	for _, want := range []string{`"id":"given_name"`, `"type":"date"`, `"type":"place"`, `"required":true`} {
+		if !strings.Contains(r.body, want) {
+			t.Errorf("fields lack %s: %s", want, r.body)
+		}
+	}
+	if strings.Contains(r.body, "issuing_authority") {
+		t.Error("an issuer claim is not a field")
+	}
+	assertOAuth(t, e.get(t, "/oid4vci/v1/issuance/fields?credential_type=urn:nope", ""), 400, "invalid_request")
 }
