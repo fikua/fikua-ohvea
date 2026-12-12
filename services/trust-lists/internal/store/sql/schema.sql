@@ -1,8 +1,9 @@
--- Schema of trust-lists. Idempotent: it is applied at every start.
-CREATE SCHEMA IF NOT EXISTS trust_lists;
+-- Tables of trust-lists. Idempotent: applied at every start. Unqualified:
+-- they go to the role's own schema (search_path), which the platform creates
+-- (ohvea_trust_lists); the role cannot create schemas.
 
 -- One row per issued version of a list. Versions are never updated nor deleted.
-CREATE TABLE IF NOT EXISTS trust_lists.versions (
+CREATE TABLE IF NOT EXISTS versions (
     list_name        text        NOT NULL,
     sequence_number  integer     NOT NULL CHECK (sequence_number >= 1),
     issued_at        timestamptz NOT NULL,
