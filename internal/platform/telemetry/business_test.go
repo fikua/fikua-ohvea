@@ -30,17 +30,28 @@ func collect(t *testing.T, reader *sdkmetric.ManualReader) (map[string]int64, in
 	timers := 0
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
-			if sum, ok := m.Data.(metricdata.Sum[int64]); ok && m.Name == "ohvea.business.operations" {
-				for _, dp := range sum.DataPoints {
-					counts[label(dp.Attributes, "operation")+"/"+label(dp.Attributes, "outcome")+"/"+label(dp.Attributes, "error.type")] = dp.Value
-				}
-			}
-			if h, ok := m.Data.(metricdata.Histogram[float64]); ok && m.Name == "ohvea.business.duration" {
-				timers += len(h.DataPoints)
-			}
+			addCounts(counts, m)
+			timers += timerPoints(m)
 		}
 	}
 	return counts, timers
+}
+
+func addCounts(counts map[string]int64, m metricdata.Metrics) {
+	sum, ok := m.Data.(metricdata.Sum[int64])
+	if !ok || m.Name != "ohvea.business.operations" {
+		return
+	}
+	for _, dp := range sum.DataPoints {
+		counts[label(dp.Attributes, "operation")+"/"+label(dp.Attributes, "outcome")+"/"+label(dp.Attributes, "error.type")] = dp.Value
+	}
+}
+
+func timerPoints(m metricdata.Metrics) int {
+	if h, ok := m.Data.(metricdata.Histogram[float64]); ok && m.Name == "ohvea.business.duration" {
+		return len(h.DataPoints)
+	}
+	return 0
 }
 
 func label(set attribute.Set, key string) string {
