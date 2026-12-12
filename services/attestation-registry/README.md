@@ -91,3 +91,17 @@ Attestation Rulebook template, TS11, ETSI TS 119 472-1, and CIR
 vs. lookup-id distinction). Read it before assuming any definition here
 is production-ready or before adding a new one — the same requirements
 apply.
+
+## Claim fields for programs
+
+Besides the Rulebook fields (`dataType` in prose, `presence`,
+`disclosability`, `enum`), every claim has fields that issuers and forms read:
+
+| Field | Meaning |
+| --- | --- |
+| `valueType` | `string`, `date`, `integer`, `country`, `countries`, `place` or `image`. The same in every format of a scheme. |
+| `source` | Absent: the subject supplies the value. `issuer`: the issuer sets it (metadata such as `issuing_authority` or `issuance_date`) and never asks for it. |
+| `value` | Fixed value of an issuer claim (for example `attestation_legal_category`). |
+| `optOut` | A mandatory claim the subject may decline; the issuer then sets it empty (CIR 2024/2977, portrait). |
+
+`TestAllBundledDefinitionsAreConformant` checks them.

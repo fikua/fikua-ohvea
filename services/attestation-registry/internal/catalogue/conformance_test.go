@@ -126,3 +126,34 @@ func TestIDCountsTalliesDuplicates(t *testing.T) {
 		t.Fatalf("unexpected counts: %+v", counts)
 	}
 }
+
+func withClaims(claims ...model.ClaimDefinition) model.Definition {
+	def := conformantDefinition()
+	def.Scheme.Schemas = []model.FormatSchema{{Format: model.FormatSDJWTVC, TypeIdentifier: "urn:fikua:test:1", Claims: claims}}
+	return def
+}
+
+func TestValidateConformanceChecksClaimFields(t *testing.T) {
+	cases := map[string]model.ClaimDefinition{
+		"valueType":       {DataIdentifier: "a", ValueType: "blob"},
+		"source":          {DataIdentifier: "a", ValueType: model.ValueString, Source: "someone"},
+		"needs source":    {DataIdentifier: "a", ValueType: model.ValueString, Value: "x"},
+		"not in its enum": {DataIdentifier: "a", ValueType: model.ValueString, Source: model.SourceIssuer, Value: "x", Enum: []string{"y"}},
+		"optOut":          {DataIdentifier: "a", ValueType: model.ValueImage, Presence: model.PresenceOptional, OptOut: true},
+	}
+	for want, claim := range cases {
+		def := withClaims(claim)
+		if v := catalogue.ValidateConformance(def, map[string]int{def.Scheme.ID: 1}); !containsSubstring(v, want) {
+			t.Errorf("%s: expected a violation, got: %v", want, v)
+		}
+	}
+}
+
+func TestValidateConformanceRejectsAClaimThatDiffersBetweenFormats(t *testing.T) {
+	def := withClaims(model.ClaimDefinition{DataIdentifier: "a", ValueType: model.ValueDate})
+	def.Scheme.Schemas = append(def.Scheme.Schemas, model.FormatSchema{Format: model.FormatMDoc, TypeIdentifier: "t",
+		Claims: []model.ClaimDefinition{{DataIdentifier: "a", ValueType: model.ValueString}}})
+	if v := catalogue.ValidateConformance(def, map[string]int{def.Scheme.ID: 1}); !containsSubstring(v, "differs") {
+		t.Errorf("expected a violation, got: %v", v)
+	}
+}

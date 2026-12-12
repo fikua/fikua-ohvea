@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 )
@@ -59,11 +60,7 @@ func (h *Handler) triggerIssuance(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, err)
 		return
 	}
-	scheme := req.CredentialType
-	if scheme == "" {
-		scheme = issuance.PIDConfigID
-	}
-	audit.IssuanceCreated(r.Context(), result.IssuanceID, scheme)
+	audit.IssuanceCreated(r.Context(), result.IssuanceID, req.CredentialType)
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -193,4 +190,17 @@ func writeOAuthError(w http.ResponseWriter, err error) {
 		return
 	}
 	writeJSON(w, exc.HTTPStatus, exc.Err)
+}
+
+// issuanceFields implements GET /oid4vci/v1/issuance/fields?credential_type=:
+// the fields a person fills in to issue that credential (the issuer adds
+// its own claims). The issuer portal draws its form from it.
+func (h *Handler) issuanceFields(w http.ResponseWriter, r *http.Request) {
+	credentialType := r.URL.Query().Get("credential_type")
+	def, _, ok := h.catalogue.Resolve(credentialType)
+	if !ok {
+		writeOAuthError(w, oauth2.BadRequest(oauth2.InvalidRequest, "This issuer does not issue credential_type "+strconv.Quote(credentialType)))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"credential_type": credentialType, "fields": claimset.SubjectFields(def)})
 }

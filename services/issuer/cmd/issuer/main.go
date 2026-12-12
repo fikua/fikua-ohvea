@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"log"
 	"net/http"
@@ -18,7 +19,9 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/db"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/accesstoken"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/config"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/credentialconfig"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/health"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/httpapi"
@@ -101,7 +104,8 @@ func main() {
 	tokens := accesstoken.New(cfg.BaseURL, cfg.BaseURL, asKeys, authServer)
 
 	sessions := session.NewStore()
-	issuanceService := issuance.NewService(cfg.BaseURL, issuerKey, sessions, issuances, issuances.(issuance.StatusListStore), tokens)
+	catalogue := credentialconfig.NewCatalogue(cache, cfg.IssuableSchemes)
+	issuanceService := issuance.NewService(cfg.BaseURL, issuerKey, sessions, issuances, issuances.(issuance.StatusListStore), tokens, catalogue, issuerIdentity(issuerKey))
 
 	mux := http.NewServeMux()
 	httpapi.NewHandler(cfg.BaseURL, cache, cfg.IssuableSchemes, issuerKey, issuanceService, authServer, asKey, web.OpenAPISpec).Routes(mux)
@@ -165,4 +169,24 @@ func loadIssuanceStore(cfg config.Config) (issuance.RecordStore, error) {
 	}
 	log.Printf("issuance records persisted to Postgres")
 	return issuance.NewPostgresStore(sqlDB), nil
+}
+
+// issuerIdentity reads issuing_authority and issuing_country from the
+// subject of the issuer's signing certificate (O and C): the credential
+// names the organization that signs it.
+func issuerIdentity(key *fikuacrypto.SigningKey) claimset.Issuer {
+	chain := key.X5CChain()
+	if len(chain) == 0 {
+		log.Fatal("issuer signing key has no certificate: issuing_authority and issuing_country come from it")
+	}
+	leaf, err := x509.ParseCertificate(chain[0])
+	if err != nil {
+		log.Fatalf("parsing the issuer certificate: %v", err)
+	}
+	if len(leaf.Subject.Organization) == 0 || len(leaf.Subject.Country) == 0 {
+		log.Fatal("the issuer certificate has no O or C in its subject")
+	}
+	iss := claimset.Issuer{Authority: leaf.Subject.Organization[0], Country: leaf.Subject.Country[0]}
+	log.Printf("issuing_authority=%q issuing_country=%q", iss.Authority, iss.Country)
+	return iss
 }

@@ -62,6 +62,41 @@ paths:
                     type: array
                     items:
                       type: object
+  /oid4vci/v1/issuance/fields:
+    get:
+      summary: Fields a person fills in to issue a credential
+      description: >
+        The subject fields of the credential's scheme, from the attestation
+        registry. Claims the issuer supplies are not fields; the portrait is
+        not collected (the person opts out, CIR 2024/2977).
+      operationId: issuanceFields
+      parameters:
+        - name: credential_type
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The fields, in the scheme's order.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  credential_type: { type: string }
+                  fields:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        label: { type: string }
+                        type: { type: string, enum: [string, date, integer, country, countries, place] }
+                        required: { type: boolean }
+                        enum: { type: array, items: { type: string } }
+        "400":
+          $ref: "#/components/responses/OAuthError"
+
   /oid4vci/v1/issuance:
     get:
       summary: List issuance records
@@ -629,17 +664,28 @@ components:
                 type: string
     TriggerIssuanceRequest:
       type: object
+      required: [credential_type, credential_data]
       properties:
         credential_type:
           type: string
-          description: A credential_configuration_id, e.g. urn:eudi:pid:1 or urn:eudi:pid:1.mdoc. Defaults to urn:eudi:pid:1.
+          description: A credential_configuration_id this issuer offers, e.g. urn:eudi:pid:1 or urn:eudi:pid:1.mdoc.
         credential_data:
           type: object
-          additionalProperties: true
+          description: >
+            The subject's data as text, by field id (GET
+            /oid4vci/v1/issuance/fields). A place field takes <id>.country,
+            <id>.region and <id>.locality; a countries field a comma-separated
+            list. The issuer adds its own claims (issuing_authority,
+            issuing_country, dates...) and ignores any other key.
+          additionalProperties:
+            type: string
           example:
-            given_name: Max
+            given_name: Erika
             family_name: Mustermann
-            birthdate: "1990-06-15"
+            birth_date: "1984-01-26"
+            birth_place.country: DE
+            birth_place.locality: Berlin
+            nationality: DE
         source_type:
           type: string
         source_ref:

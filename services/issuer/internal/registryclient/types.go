@@ -46,7 +46,36 @@ type ClaimDefinition struct {
 	Namespace      string         `json:"namespace,omitempty"`
 	Disclosability Disclosability `json:"disclosability,omitempty"`
 	Enum           []string       `json:"enum,omitempty"`
+	ValueType      ValueType      `json:"valueType"`
+	Source         ClaimSource    `json:"source,omitempty"`
+	Value          string         `json:"value,omitempty"`
+	OptOut         bool           `json:"optOut,omitempty"`
 }
+
+// FromIssuer reports whether the issuer supplies the claim's value.
+func (c ClaimDefinition) FromIssuer() bool { return c.Source == SourceIssuer }
+
+// ValueType is the shape of a claim's value (the registry's valueType).
+type ValueType string
+
+const (
+	ValueString    ValueType = "string"
+	ValueDate      ValueType = "date"
+	ValueInteger   ValueType = "integer"
+	ValueCountry   ValueType = "country"
+	ValueCountries ValueType = "countries"
+	ValuePlace     ValueType = "place"
+	ValueImage     ValueType = "image"
+)
+
+// ClaimSource says who supplies a claim's value: the subject (empty) or the
+// issuer.
+type ClaimSource string
+
+const (
+	SourceSubject ClaimSource = ""
+	SourceIssuer  ClaimSource = "issuer"
+)
 
 // FormatSchema is the claim set for one issuance format of an attestation
 // type. TypeIdentifier is the `vct` for FormatSDJWTVC or the mdoc doctype
@@ -82,6 +111,9 @@ type AttestationScheme struct {
 // Only the fields this client actually uses are declared.
 type AttestationRulebook struct {
 	AttestationType string `json:"attestationType"`
+	// MaxValiditySeconds caps the validity of an issued attestation; 0
+	// when the rulebook sets no limit.
+	MaxValiditySeconds int64 `json:"maxValiditySeconds,omitempty"`
 }
 
 // Definition is one catalogue entry, as served by GET /api/v1/schemes and

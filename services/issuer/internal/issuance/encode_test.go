@@ -1,0 +1,211 @@
+package issuance
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fxamacker/cbor/v2"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
+	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
+)
+
+const ns = "eu.europa.ec.eudi.pid.1"
+
+// pidScheme is a small PID: subject claims of every value type, an address
+// object, and issuer claims.
+func pidScheme() registryclient.Definition {
+	m, o := registryclient.PresenceMandatory, registryclient.PresenceOptional
+	must, mustNot := registryclient.DisclosabilityMust, registryclient.DisclosabilityMustNot
+	iss := registryclient.SourceIssuer
+	return registryclient.Definition{
+		Scheme: registryclient.AttestationScheme{ID: "urn:eudi:pid:1", SupportedFormats: []registryclient.CredentialFormat{registryclient.FormatSDJWTVC, registryclient.FormatMDoc},
+			Schemas: []registryclient.FormatSchema{{
+				Format: registryclient.FormatSDJWTVC, TypeIdentifier: "urn:eudi:pid:1",
+				Claims: []registryclient.ClaimDefinition{
+					{DataIdentifier: "given_name", Path: []string{"given_name"}, ValueType: registryclient.ValueString, Presence: m, Disclosability: must},
+					{DataIdentifier: "birth_date", Path: []string{"birthdate"}, ValueType: registryclient.ValueDate, Presence: m, Disclosability: must},
+					{DataIdentifier: "birth_place", Path: []string{"place_of_birth"}, ValueType: registryclient.ValuePlace, Presence: m, Disclosability: must},
+					{DataIdentifier: "nationality", Path: []string{"nationalities"}, ValueType: registryclient.ValueCountries, Presence: m, Disclosability: must},
+					{DataIdentifier: "portrait", Path: []string{"picture"}, ValueType: registryclient.ValueImage, Presence: m, Disclosability: must, OptOut: true},
+					{DataIdentifier: "resident_city", Path: []string{"address", "locality"}, ValueType: registryclient.ValueString, Presence: o, Disclosability: must},
+					{DataIdentifier: "resident_country", Path: []string{"address", "country"}, ValueType: registryclient.ValueCountry, Presence: o, Disclosability: mustNot},
+					{DataIdentifier: "sex", Path: []string{"sex"}, ValueType: registryclient.ValueInteger, Presence: o, Disclosability: must},
+					{DataIdentifier: "issuing_authority", Path: []string{"issuing_authority"}, ValueType: registryclient.ValueString, Presence: m, Disclosability: mustNot, Source: iss},
+					{DataIdentifier: "issuing_country", Path: []string{"issuing_country"}, ValueType: registryclient.ValueCountry, Presence: m, Disclosability: mustNot, Source: iss},
+				},
+			}, {
+				Format: registryclient.FormatMDoc, TypeIdentifier: ns,
+				Claims: []registryclient.ClaimDefinition{
+					{DataIdentifier: "given_name", Path: []string{"given_name"}, ValueType: registryclient.ValueString, Presence: m, Namespace: ns},
+					{DataIdentifier: "birth_date", Path: []string{"birth_date"}, ValueType: registryclient.ValueDate, Presence: m, Namespace: ns},
+					{DataIdentifier: "birth_place", Path: []string{"place_of_birth"}, ValueType: registryclient.ValuePlace, Presence: m, Namespace: ns},
+					{DataIdentifier: "nationality", Path: []string{"nationality"}, ValueType: registryclient.ValueCountries, Presence: m, Namespace: ns},
+					{DataIdentifier: "portrait", Path: []string{"portrait"}, ValueType: registryclient.ValueImage, Presence: m, Namespace: ns, OptOut: true},
+					{DataIdentifier: "sex", Path: []string{"sex"}, ValueType: registryclient.ValueInteger, Presence: o, Namespace: ns},
+					{DataIdentifier: "issuing_authority", Path: []string{"issuing_authority"}, ValueType: registryclient.ValueString, Presence: m, Namespace: ns, Source: iss},
+					{DataIdentifier: "issuing_country", Path: []string{"issuing_country"}, ValueType: registryclient.ValueCountry, Presence: m, Namespace: ns, Source: iss},
+				},
+			}}},
+	}
+}
+
+// pidCatalogue issues pidScheme in both formats.
+type pidCatalogue struct{}
+
+func (pidCatalogue) Resolve(id string) (registryclient.Definition, *registryclient.FormatSchema, bool) {
+	def := pidScheme()
+	switch id {
+	case "urn:eudi:pid:1":
+		return def, def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), true
+	case "urn:eudi:pid:1.mdoc":
+		return def, def.Scheme.SchemaFor(registryclient.FormatMDoc), true
+	}
+	return registryclient.Definition{}, nil, false
+}
+
+func testService(t *testing.T) *Service {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := fikuacrypto.NewRemote(k, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewService("https://issuer.test", key, session.NewStore(), NewStore(), nil, nil, pidCatalogue{}, claimset.Issuer{Authority: "Test PID Provider", Country: "ES"})
+}
+
+func walletKey(t *testing.T) jwk.Key {
+	t.Helper()
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	j, err := jwk.Import(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+func subjectInput() map[string]any {
+	return map[string]any{"given_name": "Ada", "birth_date": "1990-06-15", "birth_place.country": "ES",
+		"birth_place.locality": "Barcelona", "nationality": "ES", "resident_city": "Barcelona", "resident_country": "ES", "sex": 2}
+}
+
+// record triggers an issuance and returns the completed data of its record.
+func completed(t *testing.T, s *Service) map[string]any {
+	t.Helper()
+	res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := s.issuances.FindByID(res.IssuanceID)
+	data, err := s.credentialData(pidScheme(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestTriggerIssuanceChecksTheData(t *testing.T) {
+	s := testService(t)
+	if _, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:nope"}); err == nil || !strings.Contains(err.Error(), "does not issue") {
+		t.Errorf("unknown type: %v", err)
+	}
+	_, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: map[string]any{"given_name": "Ada"}})
+	if err == nil || !strings.Contains(err.Error(), "birth_date: required") {
+		t.Errorf("missing data: %v", err)
+	}
+}
+
+func TestSDJWTFollowsTheScheme(t *testing.T) {
+	s := testService(t)
+	def := pidScheme()
+	sdjwtCred, err := s.buildSDJWTCredential(walletKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), 24*time.Hour, 0, "https://issuer.test/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(sdjwtCred, "~")
+	jwtParts := strings.Split(parts[0], ".")
+	payloadJSON, _ := base64.RawURLEncoding.DecodeString(jwtParts[1])
+	var payload map[string]any
+	_ = json.Unmarshal(payloadJSON, &payload)
+	if payload["vct"] != "urn:eudi:pid:1" || payload["issuing_authority"] != "Test PID Provider" || payload["issuing_country"] != "ES" {
+		t.Errorf("payload = %v", payload)
+	}
+	if exp, iat := payload["exp"].(float64), payload["iat"].(float64); exp-iat != 86400 {
+		t.Errorf("validity = %v", exp-iat)
+	}
+	address := payload["address"].(map[string]any)
+	if address["country"] != "ES" || address["_sd"] == nil {
+		t.Errorf("address = %v (country visible, locality disclosable)", address)
+	}
+
+	disclosed := map[string]any{}
+	for _, d := range parts[1:] {
+		if d == "" {
+			continue
+		}
+		raw, _ := base64.RawURLEncoding.DecodeString(d)
+		var arr []any
+		_ = json.Unmarshal(raw, &arr)
+		disclosed[arr[1].(string)] = arr[2]
+	}
+	place := disclosed["place_of_birth"].(map[string]any)
+	nat := disclosed["nationalities"].([]any)
+	if disclosed["birthdate"] != "1990-06-15" || place["locality"] != "Barcelona" || nat[0] != "ES" ||
+		disclosed["picture"] != "" || disclosed["sex"] != float64(2) || disclosed["locality"] != "Barcelona" {
+		t.Errorf("disclosures = %v", disclosed)
+	}
+}
+
+func TestMdocFollowsTheScheme(t *testing.T) {
+	s := testService(t)
+	def := pidScheme()
+	cred, err := s.buildMdocCredential(walletKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), 24*time.Hour, 0, "https://issuer.test/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(cred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var issuerSigned struct {
+		NameSpaces map[string][]cbor.Tag `cbor:"nameSpaces"`
+	}
+	if err := cbor.Unmarshal(raw, &issuerSigned); err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]any{}
+	for _, tag := range issuerSigned.NameSpaces[ns] {
+		var item struct {
+			ID    string `cbor:"elementIdentifier"`
+			Value any    `cbor:"elementValue"`
+		}
+		if err := cbor.Unmarshal(tag.Content.([]byte), &item); err != nil {
+			t.Fatal(err)
+		}
+		values[item.ID] = item.Value
+	}
+	if d, ok := values["birth_date"].(cbor.Tag); !ok || d.Number != 1004 {
+		t.Errorf("birth_date = %#v, want full-date", values["birth_date"])
+	}
+	if p, ok := values["portrait"].([]byte); !ok || len(p) != 0 {
+		t.Errorf("portrait = %#v, want an empty bstr", values["portrait"])
+	}
+	if n, ok := values["nationality"].([]any); !ok || n[0] != "ES" {
+		t.Errorf("nationality = %#v", values["nationality"])
+	}
+	if values["sex"] != uint64(2) || values["issuing_authority"] != "Test PID Provider" {
+		t.Errorf("values = %#v", values)
+	}
+}

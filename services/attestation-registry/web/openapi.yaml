@@ -284,6 +284,26 @@ components:
           type: string
           enum: ["MUST", "MAY", "MUST NOT"]
           description: SD-JWT VC claims only (ARB_30).
+        valueType:
+          type: string
+          enum: [string, date, integer, country, countries, place, image]
+          description: >
+            Shape of the value, for programs (dataType is prose). The same in
+            every format of a scheme.
+        source:
+          type: string
+          enum: [issuer]
+          description: >
+            Who supplies the value. Absent: the subject. "issuer": the issuer
+            sets it (metadata, or the fixed value below) and never asks for it.
+        value:
+          type: string
+          description: Fixed value of an issuer-sourced claim.
+        optOut:
+          type: boolean
+          description: >
+            A mandatory claim the subject may decline; the issuer then sets it
+            empty (CIR 2024/2977 Annex, portrait).
         enum:
           type: array
           items:

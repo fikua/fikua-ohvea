@@ -40,6 +40,8 @@ func ValidateConformance(def model.Definition, allIDs map[string]int) []string {
 		}
 	}
 
+	violations = append(violations, claimViolations(def)...)
+
 	if allIDs[def.Scheme.ID] > 1 {
 		violations = append(violations, fmt.Sprintf("%s: scheme id is registered more than once in this catalogue (ARB_05)", def.Scheme.ID))
 	}
@@ -53,6 +55,60 @@ func ValidateConformance(def model.Definition, allIDs map[string]int) []string {
 	}
 
 	return violations
+}
+
+// claimViolations checks the machine-readable fields of every claim: a
+// known valueType, a fixed value only on an issuer-sourced claim and inside
+// its enum, optOut only on a mandatory subject claim, and the same
+// valueType, source and value for one data identifier in every format.
+func claimViolations(def model.Definition) []string {
+	var violations []string
+	type shape struct {
+		valueType model.ValueType
+		source    model.ClaimSource
+		value     string
+	}
+	seen := map[string]shape{}
+	for _, schema := range def.Scheme.Schemas {
+		for _, c := range schema.Claims {
+			where := fmt.Sprintf("%s %s %s", def.Scheme.ID, schema.Format, c.DataIdentifier)
+			if !validValueType[c.ValueType] {
+				violations = append(violations, fmt.Sprintf("%s: valueType %q is not known", where, c.ValueType))
+			}
+			if c.Source != model.SourceSubject && c.Source != model.SourceIssuer {
+				violations = append(violations, fmt.Sprintf("%s: source %q is not known", where, c.Source))
+			}
+			if c.Value != "" && c.Source != model.SourceIssuer {
+				violations = append(violations, fmt.Sprintf("%s: a fixed value needs source issuer", where))
+			}
+			if c.Value != "" && len(c.Enum) > 0 && !contains(c.Enum, c.Value) {
+				violations = append(violations, fmt.Sprintf("%s: value %q is not in its enum", where, c.Value))
+			}
+			if c.OptOut && (c.Presence != model.PresenceMandatory || c.Source != model.SourceSubject) {
+				violations = append(violations, fmt.Sprintf("%s: optOut is only for a mandatory subject claim", where))
+			}
+			s := shape{c.ValueType, c.Source, c.Value}
+			if prev, ok := seen[c.DataIdentifier]; ok && prev != s {
+				violations = append(violations, fmt.Sprintf("%s: valueType, source or value differs from another format", where))
+			}
+			seen[c.DataIdentifier] = s
+		}
+	}
+	return violations
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+var validValueType = map[model.ValueType]bool{
+	model.ValueString: true, model.ValueDate: true, model.ValueInteger: true, model.ValueCountry: true,
+	model.ValueCountries: true, model.ValuePlace: true, model.ValueImage: true,
 }
 
 // maxShortLivedSeconds is the 24-hour ceiling ARF 3.0 Topic 7 VCR_01b sets

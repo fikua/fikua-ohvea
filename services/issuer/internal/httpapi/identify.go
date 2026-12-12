@@ -1,15 +1,16 @@
 package httpapi
 
 import (
+	"errors"
 	"html/template"
 	"io/fs"
 	"net/http"
-	"strings"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
-	"github.com/fikua/fikua-ohvea/services/issuer/internal/credentialconfig"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/web"
 )
 
@@ -29,10 +30,6 @@ var (
 	staticFS         = mustSub(web.Static, "static")
 )
 
-// backendClaims are claims the issuer fills in itself. The form does not
-// ask for them, and a posted value for them is ignored.
-var backendClaims = map[string]bool{"issuing_authority": true, "issuing_country": true}
-
 const (
 	sourceManualForm = "manual_form"
 	sourceRefManual  = "User manual input"
@@ -46,14 +43,25 @@ func mustSub(fsys fs.FS, dir string) fs.FS {
 	return sub
 }
 
+// identifyField is one form input group, with what the person entered.
 type identifyField struct {
-	Name     string
-	Label    string
-	Type     string
-	Required bool
-	Value    string
-	Missing  bool
+	claimset.Field
+	// Values holds the entered text by input name (the field ID, or its
+	// place parts).
+	Values  map[string]string
+	Problem string
 }
+
+// Value is the entered text of input name.
+func (f identifyField) Value(name string) string { return f.Values[name] }
+
+// IsPlace, IsDate, IsInteger, IsCountry and IsCountries tell the template
+// which inputs to draw.
+func (f identifyField) IsPlace() bool     { return f.Type == registryclient.ValuePlace }
+func (f identifyField) IsDate() bool      { return f.Type == registryclient.ValueDate }
+func (f identifyField) IsInteger() bool   { return f.Type == registryclient.ValueInteger }
+func (f identifyField) IsCountry() bool   { return f.Type == registryclient.ValueCountry }
+func (f identifyField) IsCountries() bool { return f.Type == registryclient.ValueCountries }
 
 type identifyView struct {
 	Session string
@@ -61,40 +69,41 @@ type identifyView struct {
 	Fields  []identifyField
 }
 
-// identifyFields builds the form fields from the claim metadata of the
-// credential being issued. Which fields are required and which are dates
-// comes from the credential's own scheme, not from a fixed list.
-func identifyFields(claims []credentialconfig.Claim) []identifyField {
-	fields := make([]identifyField, 0, len(claims))
-	for _, c := range claims {
-		if len(c.Path) != 1 || backendClaims[c.Path[0]] {
-			continue
-		}
-		f := identifyField{Name: c.Path[0], Label: c.Path[0], Type: "text", Required: c.Mandatory}
-		if len(c.Display) > 0 && c.Display[0].Name != "" {
-			f.Label = c.Display[0].Name
-		}
-		if c.IsDate {
-			f.Type = "date"
-		}
-		fields = append(fields, f)
-	}
-	return fields
-}
+// PlaceLabels are the labels of a place's parts, in the order of
+// claimset.Field.PlaceParts.
+func (identifyView) PlaceLabels() []string { return []string{"Country", "Region", "Municipality"} }
 
 // identifyFormFor resolves the pending session's credential and returns
-// its form fields. An unknown session, or a credential this issuer does
-// not offer, is an error to show on the authorization error page.
-func (h *Handler) identifyFormFor(session string) ([]identifyField, error) {
+// the fields the person fills in (claimset.SubjectFields). An unknown
+// session, or a credential this issuer does not offer, is an error to show
+// on the authorization error page.
+func (h *Handler) identifyFormFor(session string) ([]claimset.Field, error) {
 	credentialConfigID, err := h.authServer.ResolveIdentifyScope(session)
 	if err != nil {
 		return nil, err
 	}
-	claims, err := h.credentialClaims(credentialConfigID)
-	if err != nil {
-		return nil, oauth2.ServiceUnavailable(oauth2.InvalidRequest, "Could not load claim metadata: "+err.Error())
+	def, _, ok := h.catalogue.Resolve(credentialConfigID)
+	if !ok {
+		return nil, oauth2.ServiceUnavailable(oauth2.InvalidRequest, "This issuer does not offer "+credentialConfigID)
 	}
-	return identifyFields(claims), nil
+	return claimset.SubjectFields(def), nil
+}
+
+// formView pairs fields with the entered values and their problems.
+func formView(session string, fields []claimset.Field, input map[string]string, problems map[string]string) identifyView {
+	view := identifyView{Session: session, Fields: make([]identifyField, len(fields))}
+	for i, f := range fields {
+		names := []string{f.ID}
+		if f.Type == registryclient.ValuePlace {
+			names = f.PlaceParts()
+		}
+		values := make(map[string]string, len(names))
+		for _, n := range names {
+			values[n] = input[n]
+		}
+		view.Fields[i] = identifyField{Field: f, Values: values, Problem: problems[f.ID]}
+	}
+	return view
 }
 
 // identifyPage implements GET /identify/?session=...: the identification
@@ -106,17 +115,17 @@ func (h *Handler) identifyPage(w http.ResponseWriter, r *http.Request) {
 		writeAuthorizeError(w, err)
 		return
 	}
-	renderIdentify(w, http.StatusOK, identifyView{Session: session, Fields: fields})
+	renderIdentify(w, http.StatusOK, formView(session, fields, nil, nil))
 }
 
 // identifyComplete implements POST /identify/complete, the form submit.
-// It checks the required fields, marks the deferred authorization as
-// identified (setting a cookie that names that session) and redirects the
-// browser back to /authorize?request_uri=<original>, not to the client's
-// own redirect_uri: FAPI 2.0 Security Profile §5.3.2.2 Note 3 requires
-// that a second /authorize visit completes the OAuth2 response (see
-// authserver.CompleteIdentification). Only the claims of the form are
-// taken from the request; any other posted value is ignored.
+// It checks the entered data (claimset.Parse), marks the deferred
+// authorization as identified (setting a cookie that names that session)
+// and redirects the browser back to /authorize?request_uri=<original>,
+// not to the client's own redirect_uri: FAPI 2.0 Security Profile
+// §5.3.2.2 Note 3 requires that a second /authorize visit completes the
+// OAuth2 response (see authserver.CompleteIdentification). Only the
+// inputs of the form are read; any other posted value is ignored.
 func (h *Handler) identifyComplete(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		writeAuthorizeError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid form body: "+err.Error()))
@@ -129,20 +138,20 @@ func (h *Handler) identifyComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := make(map[string]any, len(fields))
-	missing := false
-	for i := range fields {
-		value := strings.TrimSpace(r.PostForm.Get(fields[i].Name))
-		fields[i].Value = value
-		if value == "" {
-			fields[i].Missing = fields[i].Required
-			missing = missing || fields[i].Required
-			continue
-		}
-		data[fields[i].Name] = value
+	input := make(map[string]string, len(r.PostForm))
+	for k := range r.PostForm {
+		input[k] = r.PostForm.Get(k)
 	}
-	if missing {
-		renderIdentify(w, http.StatusUnprocessableEntity, identifyView{Session: session, Fields: fields, Error: "Fill in every required field."})
+	data, err := claimset.Parse(fields, input)
+	var inputErr *claimset.InputError
+	if errors.As(err, &inputErr) {
+		view := formView(session, fields, input, inputErr.Problems)
+		view.Error = "Check the marked fields."
+		renderIdentify(w, http.StatusUnprocessableEntity, view)
+		return
+	}
+	if err != nil {
+		writeAuthorizeError(w, oauth2.BadRequest(oauth2.InvalidRequest, err.Error()))
 		return
 	}
 

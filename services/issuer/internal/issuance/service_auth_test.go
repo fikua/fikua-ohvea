@@ -9,6 +9,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/accesstoken"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2/oauth2test"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
@@ -36,7 +37,7 @@ func newASFixture(t *testing.T) *asFixture {
 	}
 	verifier := accesstoken.New(base, base, keys, noRevocations{})
 	return &asFixture{
-		svc:    NewService(base, nil, session.NewStore(), NewStore(), nil, verifier),
+		svc:    NewService(base, nil, session.NewStore(), NewStore(), nil, verifier, pidCatalogue{}, claimset.Issuer{Authority: "Test PID Provider", Country: "ES"}),
 		minter: oauth2.NewMinter(key, base, base),
 		dpop:   oauth2test.NewKey(t),
 	}

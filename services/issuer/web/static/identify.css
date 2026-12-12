@@ -280,6 +280,27 @@ h1 {
     border-color: var(--danger);
 }
 
+.form-fieldset {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.75rem;
+}
+
+.form-sublabel {
+    display: block;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    margin: 0.5rem 0 0.25rem;
+}
+
+.form-hint, .form-problem {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    margin: 0.25rem 0 0;
+}
+
+.form-problem { color: var(--danger); }
+
 .form-alert {
     color: var(--danger);
     font-size: 0.85rem;
