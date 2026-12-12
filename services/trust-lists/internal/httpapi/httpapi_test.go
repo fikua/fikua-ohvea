@@ -164,7 +164,7 @@ func TestIndex(t *testing.T) {
 		t.Fatal(resp.StatusCode)
 	}
 	for _, want := range []string{`"schemeOperator":"Sandbox EU Scheme Operator (TEST)"`, `"name":"pid-providers"`, `"sequence":1`,
-		`"loteType":"http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList"`, "rulebook-padro-barcelona"} {
+		`"loteType":"http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList"`, `"name":"pub-eaa-providers"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the index lacks %q", want)
 		}

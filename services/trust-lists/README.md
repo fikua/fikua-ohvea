@@ -15,21 +15,20 @@ All lists are signed by *Sandbox EU Scheme Operator (TEST)*, scheme territory `E
 | `wallet-providers` | Annex E | `http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList` | Sandbox Wallet Provider (TEST), wallet certificate |
 | `access-certificate-providers` | Annex F | `http://uri.etsi.org/19602/LoTEType/EUWRPACProvidersList` | Sandbox Access Certificate Authority (TEST): the issuing CA `Sandbox Access CA OHVEA (TEST)`, never the root |
 | `registration-certificate-providers` | Annex G | `http://uri.etsi.org/19602/LoTEType/EUWRPRCProvidersList` | Sandbox Registration Certificate Provider (TEST), seal certificate |
-| `rulebook-padro-barcelona` | own | `https://ohvea-trust.fikua.com/lote-type/rulebook-eaa-providers` | Sandbox EAA Provider (TEST), seal certificate |
-| `lists` | own (list of lists) | `https://ohvea-trust.fikua.com/lote-type/list-of-lotes` | none: `PointersToOtherLoTE` points to the six lists above |
+| `lists` | own (list of lists) | `https://ohvea-trust.fikua.com/lote-type/list-of-lotes` | none: `PointersToOtherLoTE` points to the five lists above |
 
 The **QEAA provider has no LoTE**: its seal chains to a CA of the Trusted List (qualified), which is the trust source for qualified attestations.
 
-### The rulebook list
+### Rulebook lists
 
-`rulebook-padro-barcelona` is a profile of our own for the non-qualified EAA of the rulebook `urn:fikua:padro:barcelona:1`. ARF 6.3.2.4 lets a rulebook define its trust anchors, and a LoTE is the recommended way. Its identifiers are under `https://ohvea-trust.fikua.com/` (they are identifiers, they do not change with `TRUST_LISTS_BASE_URL`):
+The profile `rulebook-eaa-providers` (our own) is for the providers of a non-qualified EAA that a rulebook trusts: ARF 6.3.2.4 lets a rulebook define its trust anchors, and a LoTE is the recommended way. No list uses it today: the Padró of Barcelona is a PuB-EAA, trusted through `pub-eaa-providers`. Its identifiers are under `https://ohvea-trust.fikua.com/` (they are identifiers, they do not change with `TRUST_LISTS_BASE_URL`):
 
 - LoTEType `.../lote-type/rulebook-eaa-providers`
 - StatusDeterminationApproach `.../status-determination/rulebook-eaa-providers`: the scheme operator lists the providers the rulebook owner approved.
 - SchemeTypeCommunityRules `.../scheme-rules/rulebook-eaa-providers`
 - ServiceTypeIdentifier `.../service-type/eaa-issuance`
 
-The list of lists uses `.../lote-type/list-of-lotes`, `.../status-determination/list-of-lotes` and `.../scheme-rules/list-of-lotes`. Like the rulebook list it keeps no history and no service status (as Annexes D to G).
+The list of lists uses `.../lote-type/list-of-lotes`, `.../status-determination/list-of-lotes` and `.../scheme-rules/list-of-lotes`. Like a rulebook list it keeps no history and no service status (as Annexes D to G).
 
 ## What the annexes fix, and what we chose
 

@@ -67,6 +67,23 @@ func (k *SigningKey) JWKSetJSON() ([]byte, error) {
 	return json.Marshal(set)
 }
 
+// KeySetJSON returns the public JWK Set of keys: {"keys": [...]}, one entry
+// per distinct key, in order.
+func KeySetJSON(keys ...*SigningKey) ([]byte, error) {
+	set := jwk.NewSet()
+	seen := map[string]bool{}
+	for _, k := range keys {
+		if k == nil || seen[k.kid] {
+			continue
+		}
+		seen[k.kid] = true
+		if err := set.AddKey(k.public); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(set)
+}
+
 // NewRemote builds a SigningKey backed by signer (e.g. a cscclient.Signer
 // delegating to the Fikua DSS), with certChainDER as its x5c chain
 // (leaf-first, root CA excluded).
