@@ -12,6 +12,10 @@ routes = [
   { pattern = "ohvea-wallet.fikua.com", custom_domain = true },
 ]
 
+routes = [
+  { pattern = "ohvea-wallet.fikua.com", custom_domain = true },
+]
+
 [assets]
 directory = "./dist"
 # The PWA routes on the client: unknown paths get index.html.

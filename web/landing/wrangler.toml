@@ -12,5 +12,9 @@ routes = [
   { pattern = "ohvea.fikua.com", custom_domain = true },
 ]
 
+routes = [
+  { pattern = "ohvea.fikua.com", custom_domain = true },
+]
+
 [assets]
 directory = "./public"
