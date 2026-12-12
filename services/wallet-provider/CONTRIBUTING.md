@@ -12,7 +12,7 @@
 
 Releases (`gh release create vX.Y.Z`) trigger `ci.yml`, which publishes
 `ghcr.io/fikua/fikua-lab-wallet-attestations:X.Y.Z`. Deploying it is a
-Dependabot pull request in `fikua-platform-iac` (fikua-docs ADR 0019).
+Renovate pull request in `fikua-platform-iac` (fikua-docs ADR 0019).
 
 ## Reporting issues
 

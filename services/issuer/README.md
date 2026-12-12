@@ -124,7 +124,7 @@ vet/build/test on every push and PR; on every push to `main` the image
 
 This repository does not deploy. Production is
 `fikua-platform-iac/projects/fikua-lab-issuer/compose.yaml`, which pins a release
-(`X.Y.Z`); Dependabot there opens a pull request for each new release and
+(`X.Y.Z`); Renovate there opens a pull request for each new release and
 merging it deploys (fikua-docs ADR 0019). No VPS or Cloudflare Access secret
 is needed here.
 
