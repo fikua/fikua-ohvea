@@ -5,7 +5,7 @@ name: CI
 # On every push to main, once the tests pass, each service publishes its
 # image ghcr.io/fikua/fikua-ohvea-<name> as latest and sha-<short>.
 # Deploying the services is a separate step in fikua-platform-iac. The
-# frontends (web/wallet, web/landing, web/issuer-portal) are published to Cloudflare Workers here,
+# frontends (web/wallet, web/landing, web/issuer-portal, web/explorer) are published to Cloudflare Workers here,
 # on every push to main, by the shared worker-deploy.yml (fikua-docs ADR 0019).
 on:
   push:
@@ -114,6 +114,17 @@ jobs:
     uses: fikua/fikua-ci-workflows/.github/workflows/worker-deploy.yml@07c053a221cd7fe6b9f6d21a36010d98131da80a  # v1.5.0
     with:
       working-directory: web/issuer-portal
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+  deploy-explorer:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    uses: fikua/fikua-ci-workflows/.github/workflows/worker-deploy.yml@07c053a221cd7fe6b9f6d21a36010d98131da80a  # v1.5.0
+    with:
+      working-directory: web/explorer
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

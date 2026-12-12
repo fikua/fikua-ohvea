@@ -32,11 +32,12 @@ make run          # http://localhost:8080
 | GET | `/api/v1/schemes/{id}/type-metadata` | SD-JWT VC Type Metadata Document for that scheme (404 if it has no `dc+sd-jwt` format) |
 | GET | `/health` | Health check |
 | GET | `/openapi.yaml` | OpenAPI spec |
-| GET | `/swagger` | Swagger UI |
+
+Every response allows any origin (CORS): the catalogue is public and read-only.
 
 `/api/v1/schemes/{id}` returns this registry's own internal representation
 (`AttestationRulebook` + `AttestationScheme`), useful for browsing and for
-the human-facing UI. It is **not** a standards-defined credential schema
+the Ohvea explorer. It is **not** a standards-defined credential schema
 format. `/api/v1/schemes/{id}/type-metadata` is: it's a real [SD-JWT VC
 Type Metadata Document](https://www.ietf.org/archive/id/draft-ietf-oauth-sd-jwt-vc-latest.html#name-sd-jwt-vc-type-metadata),
 suitable for a Wallet or Verifier to fetch via the spec's "Registry"
@@ -46,7 +47,9 @@ DocType) — see `CLAUDE.md`.
 
 ## UI
 
-`/` lists all registered rulebooks; `/rulebooks/{id}` shows one in full detail.
+The service has no pages. The Ohvea explorer (`web/explorer`,
+`ohvea-explorer.fikua.com`) lists the rulebooks and shows each one in full,
+from `/api/v1/schemes`. It also shows this API's OpenAPI spec.
 
 ## Build
 

@@ -60,12 +60,14 @@ At start and then every 24 h (`TRUST_LISTS_INTERVAL`; after a failed pass, every
 
 | Route | |
 | --- | --- |
-| `GET /` | index page (Catalan) |
+| `GET /lote` | the scheme operator and every list with its latest version (JSON); the Ohvea explorer shows it |
 | `GET /lote/{name}` | current signed LoTE, compact JWS, `application/jose` |
 | `GET /lote/{name}.json` | current unsigned JSON, indented, for humans |
 | `GET /lote/{name}/history` | versions of the list (JSON) |
 | `GET /lote/{name}/{sequence}` | a past signed version |
 | `GET /health` | `application/health+json` |
+
+Every response allows any origin (CORS): the lists are public and read-only. The service has no pages.
 
 ## Configuration
 

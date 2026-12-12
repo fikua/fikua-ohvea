@@ -15,8 +15,8 @@ import (
 // op.Authorize creates one of these and immediately redirects to
 // LoginURL without waiting for anything, because op has no notion of an
 // asynchronous, out-of-band login step — a classic username/password
-// form fills these in as part of one HTTP handler. Here, login.go's poll
-// loop fills them in once the OID4VP Verifier reports a verified
+// form fills these in as part of one HTTP handler. Here, the login page
+// (login.go), reloaded every few seconds, fills them in once the OID4VP Verifier reports a verified
 // presentation, arbitrarily later, and Done() is what tells op's
 // AuthorizeCallback the wait is over.
 type authRequest struct {

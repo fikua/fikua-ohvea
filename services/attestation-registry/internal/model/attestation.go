@@ -41,7 +41,7 @@ type ClaimDefinition struct {
 // ISO 23220-2 generator) renders into that document. internal/httpapi
 // projects AttestationScheme.Schemas into the spec-shaped {formatIdentifier,
 // uri} pairs at the HTTP boundary, where the uri can be computed from the
-// request's host/basePath — see httpapi.schemaURIs.
+// request's host — see httpapi.schemaURIs.
 //
 // TypeIdentifier is the `vct` for FormatSDJWTVC or the mdoc doctype for
 // FormatMDoc (TS11 §4.3.4).

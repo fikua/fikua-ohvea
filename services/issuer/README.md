@@ -77,7 +77,6 @@ make run          # http://localhost:8080
 - `GET /identify/?session=…` — the identification page; its form posts to `POST /identify/complete` or `POST /identify/reject`, which answer with a `303` redirect (browser-facing, not wallet-facing).
 - `GET /health` — health check (reports `degraded` if the attestation-registry catalogue refresh is stale).
 - `GET /openapi.yaml` — OpenAPI spec.
-- `GET /swagger` — Swagger UI for the JSON API.
 
 ## UI
 

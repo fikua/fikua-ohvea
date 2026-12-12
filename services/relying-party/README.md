@@ -47,7 +47,7 @@ At start-up the service fails if the key does not match the leaf, the leaf is no
 
 OpenAPI 3.0 spec (Verifier endpoints) at
 [`docs/openapi.yaml`](docs/openapi.yaml), served live at `/openapi.yaml`
-and browsable at `/swagger`.
+and browsable in the Ohvea explorer (`ohvea-explorer.fikua.com`).
 
 - `GET /health` — health check.
 - `POST /oid4vp/v1/session` — create a verification session (Verifier; only when `access-key.pem` is present).
@@ -71,12 +71,14 @@ and the client model.
   /oidc/v1/userinfo` — standard OpenID Connect Core / discovery
   endpoints, served by `zitadel/oidc` (endpoint paths are `zitadel/oidc`'s
   own defaults, not renamed).
-- `GET /oidc/v1/login`, `GET /oidc/v1/login/poll` — this bridge's own
-  login step: resolves the AuthRequest's own `scope` against the
-  registered credential-scope catalogue (see below), starts an OID4VP
-  verification session for that credential's type/claims, renders the
-  QR, and completes the OpenID Connect authorization once the Verifier
-  confirms a presentation.
+- `GET /oidc/v1/login` — this bridge's own login page: resolves the
+  AuthRequest's own `scope` against the registered credential-scope
+  catalogue (see below), starts an OID4VP verification session for that
+  credential's type/claims and shows the QR code of its Authorization
+  Request (`openid4vp://?client_id=…&request_uri=…`, drawn on the server
+  as SVG). The page has no JavaScript: it reloads itself every 2 s, and
+  once the Verifier confirms a presentation it redirects (`303`) to the
+  OpenID Connect callback. Template: `web/templates/login.html`.
 
 Every registered client is a **public client** (`token_endpoint_auth_method:
 none`) authenticated by mandatory PKCE (S256) — no client secrets are

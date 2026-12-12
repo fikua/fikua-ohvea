@@ -139,22 +139,39 @@ func TestListNotIssuedYetIs404AndIndexSaysSo(t *testing.T) {
 			t.Errorf("%s: %d", p, resp.StatusCode)
 		}
 	}
-	if _, body := get(t, srv.URL+"/"); !strings.Contains(body, "encara no emesa") {
-		t.Error("the index does not say the list is pending")
+	_, body := get(t, srv.URL+"/lote")
+	var index struct {
+		Lists []map[string]any `json:"lists"`
 	}
+	if err := json.Unmarshal([]byte(body), &index); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range index.Lists {
+		if l["name"] == "pid-providers" {
+			if _, issued := l["sequence"]; issued {
+				t.Errorf("a list not issued yet has a sequence: %v", l)
+			}
+			return
+		}
+	}
+	t.Error("the index lacks pid-providers")
 }
 
-func TestIndexIsCatalan(t *testing.T) {
+func TestIndex(t *testing.T) {
 	srv, _, _ := server(t, true)
-	resp, body := get(t, srv.URL+"/")
-	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+	resp, body := get(t, srv.URL+"/lote")
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
 		t.Fatal(resp.StatusCode)
 	}
-	for _, want := range []string{`lang="ca"`, "Simulació", "pid-providers", "/lote/pid-providers.json",
-		"http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList", "Sandbox EU Scheme Operator (TEST)", "rulebook-padro-barcelona"} {
+	for _, want := range []string{`"schemeOperator":"Sandbox EU Scheme Operator (TEST)"`, `"name":"pid-providers"`, `"sequence":1`,
+		`"loteType":"http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList"`, "rulebook-padro-barcelona"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the index lacks %q", want)
 		}
+	}
+	// The service has no pages.
+	if resp, _ := get(t, srv.URL+"/"); resp.StatusCode != 404 {
+		t.Errorf("/ = %d, want 404", resp.StatusCode)
 	}
 }
 
@@ -163,5 +180,14 @@ func TestHealth(t *testing.T) {
 	resp, body := get(t, srv.URL+"/health")
 	if resp.StatusCode != 200 || !strings.Contains(body, `"pass"`) {
 		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+}
+
+func TestWithCORSLetsAnyOriginRead(t *testing.T) {
+	h := httpapi.WithCORS(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/lote", nil))
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want *", got)
 	}
 }

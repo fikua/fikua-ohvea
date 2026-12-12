@@ -5,22 +5,26 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
+
+	"rsc.io/qr"
 
 	"github.com/zitadel/oidc/v3/pkg/op"
 
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oidcclients"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
+	"github.com/fikua/fikua-ohvea/services/relying-party/web"
 )
 
 // LoginHandler is this bridge's replacement for a classic username/
 // password login page: op.Client.LoginURL (see client.go) points every
 // Relying Party's browser here instead. It starts an OID4VP verification
 // session scoped to that Relying Party's own configuration (which
-// credential, which claims — see oidcclients.Client), renders the QR the
-// Verifier's Request Object encodes to, and polls the verification
-// session until it resolves — completing the AuthRequest and handing
+// credential, which claims — see oidcclients.Client), shows the QR code of
+// its Authorization Request, and reads the verification session on each
+// page load until it resolves — completing the AuthRequest and handing
 // the browser back to op.AuthorizeCallback only once a real presentation
 // has been verified. There is no other way to reach a "done" AuthRequest
 // through this bridge: unlike a password form, a person cannot simply
@@ -34,8 +38,8 @@ type LoginHandler struct {
 	// authCallback (op.AuthCallbackURL) builds an absolute URL from
 	// whatever issuer op.IssuerFromContext finds on the context it is
 	// called with — which is normally set by op's own request
-	// interceptor (see op.CreateRouter), but /oidc/v1/login and
-	// /oidc/v1/login/poll are this bridge's OWN handlers, mounted
+	// interceptor (see op.CreateRouter), but /oidc/v1/login is this
+	// bridge's OWN handler, mounted
 	// alongside the op.Provider rather than behind it, so a request's
 	// context here never carries that value. Every call site below
 	// injects it explicitly via op.ContextWithIssuer instead of passing
@@ -64,10 +68,11 @@ func (h *LoginHandler) callbackURL(ctx context.Context, requestID string) string
 	return h.authCallback(op.ContextWithIssuer(ctx, h.issuer), requestID)
 }
 
-// ServeHTTP handles GET /oidc/v1/login?id={authRequestID}. Renders the QR
-// page on first load; the page's own JS polls
-// GET /oidc/v1/login/poll?id=... (pollStatus below) and, once verified,
-// navigates the browser to this same handler's completion redirect.
+// ServeHTTP handles GET /oidc/v1/login?id={authRequestID}. The first load
+// starts the OID4VP verification session and shows its QR code. The page
+// has no JavaScript: it reloads itself every loginRefreshSeconds. Each
+// load reads the session; once the presentation is verified, it redirects
+// the browser to op's callback, which mints the authorization code.
 func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	authRequestID := r.URL.Query().Get("id")
 	if authRequestID == "" {
@@ -123,7 +128,29 @@ func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		verificationSessionID = result.SessionID
 	}
 
-	renderLoginPage(w, authRequestID, verificationSessionID)
+	switch state, errMsg := h.resolve(ar, verificationSessionID); state {
+	case loginDone:
+		http.Redirect(w, r, h.callbackURL(r.Context(), ar.id), http.StatusSeeOther)
+		return
+	case loginFailed:
+		renderLoginPage(w, http.StatusOK, loginView{Error: errMsg})
+		return
+	}
+
+	authorizeURL, ok := h.authorizationRequestURL(verificationSessionID)
+	if !ok {
+		http.Error(w, "verification session expired", http.StatusGone)
+		return
+	}
+	svg, err := qrSVG(authorizeURL)
+	if err != nil {
+		http.Error(w, "failed to draw the QR code", http.StatusInternalServerError)
+		return
+	}
+	// template.URL: html/template would otherwise replace the openid4vp:
+	// scheme, which it does not know, with "#ZgotmplZ". The URL is built
+	// here from the verifier's own values, with an escaped query.
+	renderLoginPage(w, http.StatusOK, loginView{Refresh: loginRefreshSeconds, QR: svg, AuthorizeURL: template.URL(authorizeURL)}) //nolint:gosec // built above, query escaped
 }
 
 // verificationSessionFor returns the OID4VP session already started for
@@ -133,114 +160,98 @@ func (h *LoginHandler) verificationSessionFor(ar *authRequest) (string, bool) {
 	return h.storage.internalStore().getVerificationSession(ar.id)
 }
 
-// PollHandler serves GET /oidc/v1/login/poll?id={authRequestID}, the
-// login page's own JS poll target. Returns {"status": "pending"} until
-// the Verifier resolves the presentation, at which point it completes
-// the AuthRequest (sets its subject from the verified SubjectID) and
-// returns {"status": "done", "redirect": "..."} for the page to navigate
-// to — op.AuthorizeCallback, which mints the authorization code and
-// redirects on to the Relying Party.
-func (h *LoginHandler) PollHandler(w http.ResponseWriter, r *http.Request) {
-	authRequestID := r.URL.Query().Get("id")
-	ar, ok := h.storage.internalStore().getAuthRequest(authRequestID)
-	if !ok {
-		writeJSONStatus(w, http.StatusNotFound, map[string]string{"status": "not_found"})
-		return
-	}
-	if ar.Done() {
-		writeJSONStatus(w, http.StatusOK, map[string]string{
-			"status":   "done",
-			"redirect": h.callbackURL(r.Context(), ar.id),
-		})
-		return
-	}
+// loginState is what the login page shows for an AuthRequest.
+type loginState int
 
-	verificationSessionID, ok := h.verificationSessionFor(ar)
-	if !ok {
-		writeJSONStatus(w, http.StatusOK, map[string]string{"status": "pending"})
-		return
+const (
+	loginPending loginState = iota
+	loginDone
+	loginFailed
+)
+
+// resolve reads the verification session of ar. When the wallet's
+// presentation is verified, it completes the AuthRequest: it sets the
+// subject from the verified SubjectID. errMsg is set for loginFailed.
+func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string) (state loginState, errMsg string) {
+	if ar.Done() {
+		return loginDone, ""
 	}
-	v, found := h.verifierSessionResult(verificationSessionID)
+	v, found := h.verifier.Session(verificationSessionID)
 	if !found {
-		writeJSONStatus(w, http.StatusOK, map[string]string{"status": "pending"})
-		return
+		return loginPending, ""
 	}
 	switch v.Status {
 	case "verified":
 		if v.SubjectID == "" {
 			// Should not happen for a "verified" status (see
 			// internal/verifier.subjectIDFromHolderKeys, called on every
-			// successful verification) — fail the login rather than
+			// successful verification). Fail the login rather than
 			// complete an AuthRequest with an empty subject, which
-			// op.CreateIDToken would happily mint an ID Token for.
-			writeJSONStatus(w, http.StatusOK, map[string]string{"status": "error", "error": "verification succeeded but produced no subject identifier"})
-			return
+			// op.CreateIDToken would mint an ID Token for.
+			return loginFailed, "verification succeeded but produced no subject identifier"
 		}
 		ar.subject = v.SubjectID
 		ar.doneAt = time.Now()
-		writeJSONStatus(w, http.StatusOK, map[string]string{
-			"status":   "done",
-			"redirect": h.callbackURL(r.Context(), ar.id),
-		})
+		return loginDone, ""
 	case "failed":
-		writeJSONStatus(w, http.StatusOK, map[string]string{"status": "error", "error": v.Error})
+		return loginFailed, v.Error
 	default:
-		writeJSONStatus(w, http.StatusOK, map[string]string{"status": "pending"})
+		return loginPending, ""
 	}
 }
 
-// verifierSessionResult reads the verification session's raw state
-// directly off session.Store rather than through verifier.Service.
-// GetResult: GetResult's JSON Result deliberately never carries
-// SubjectID (see verifier.Result's doc comment — it is not meant for any
-// external, wallet- or frontend-facing poll), so this in-process reader
-// is this bridge's only path to it.
-func (h *LoginHandler) verifierSessionResult(sessionID string) (session.VerificationSession, bool) {
-	return h.verifier.Session(sessionID)
+// loginRefreshSeconds is how often the login page reloads itself while
+// the presentation is pending. The page has no JavaScript: a meta refresh
+// asks this handler again, and it redirects once the login is done.
+const loginRefreshSeconds = 2
+
+var loginPageTemplate = template.Must(template.ParseFS(web.Templates, "templates/login.html"))
+
+type loginView struct {
+	Refresh      int
+	QR           template.HTML
+	AuthorizeURL template.URL
+	Error        string
 }
 
-func writeJSONStatus(w http.ResponseWriter, status int, body map[string]string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	fmt.Fprintf(w, `{`)
-	first := true
-	for k, v := range body {
-		if !first {
-			fmt.Fprint(w, `,`)
-		}
-		first = false
-		fmt.Fprintf(w, `%q:%q`, k, v)
-	}
-	fmt.Fprint(w, `}`)
-}
-
-var loginPageTemplate = template.Must(template.New("login").Parse(`<!DOCTYPE html>
-<html><head><title>Fikua Verifier Login</title></head>
-<body>
-<h1>Scan to sign in</h1>
-<p>Present your credential to continue.</p>
-<div id="qr" data-request-uri="{{.RequestURI}}"></div>
-<script>
-(function poll() {
-  fetch("/oidc/v1/login/poll?id={{.AuthRequestID}}")
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      if (data.status === "done") {
-        window.location = data.redirect;
-      } else if (data.status === "error") {
-        document.body.innerHTML = "<p>Verification failed: " + data.error + "</p>";
-      } else {
-        setTimeout(poll, 2000);
-      }
-    });
-})();
-</script>
-</body></html>`))
-
-func renderLoginPage(w http.ResponseWriter, authRequestID, verificationSessionID string) {
+func renderLoginPage(w http.ResponseWriter, status int, view loginView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = loginPageTemplate.Execute(w, struct {
-		AuthRequestID string
-		RequestURI    string
-	}{AuthRequestID: authRequestID, RequestURI: verificationSessionID})
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = loginPageTemplate.Execute(w, view)
+}
+
+// authorizationRequestURL is the OID4VP Authorization Request the wallet
+// scans: the client_id and the request_uri of the signed Request Object
+// (OID4VP 1.0 §5.10, request by reference).
+func (h *LoginHandler) authorizationRequestURL(verificationSessionID string) (string, bool) {
+	v, ok := h.verifier.Session(verificationSessionID)
+	if !ok {
+		return "", false
+	}
+	q := url.Values{"client_id": {v.ClientID}, "request_uri": {h.verifier.RequestURI(verificationSessionID)}}
+	return "openid4vp://?" + q.Encode(), true
+}
+
+// qrSVG draws text as a QR code in SVG, one rect per dark module, with a
+// quiet zone of four modules (ISO/IEC 18004).
+func qrSVG(text string) (template.HTML, error) {
+	code, err := qr.Encode(text, qr.M)
+	if err != nil {
+		return "", err
+	}
+	const quiet = 4
+	size := code.Size + 2*quiet
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="280" height="280" shape-rendering="crispEdges" role="img" aria-label="QR code of the presentation request"><rect width="%d" height="%d" fill="#fff"/><path fill="#000" d="`, size, size, size, size)
+	for y := 0; y < code.Size; y++ {
+		for x := 0; x < code.Size; x++ {
+			if code.Black(x, y) {
+				fmt.Fprintf(&b, "M%d %dh1v1h-1z", x+quiet, y+quiet)
+			}
+		}
+	}
+	b.WriteString(`"/></svg>`)
+	// Only numbers and fixed markup: safe to mark as HTML.
+	return template.HTML(b.String()), nil //nolint:gosec // generated from integers only
 }

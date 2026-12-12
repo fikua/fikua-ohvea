@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Trust lists — Fikua Ohvea explorer</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <nav class="nav">
+        <div class="nav-inner">
+            <a href="/" class="nav-brand">
+                <span class="nav-logo">F</span>
+                <span class="nav-name">Fikua Ohvea</span>
+                <span class="nav-label">Explorer</span>
+            </a>
+            <div class="nav-links"><a href="/catalogue.html">Attestations</a><a href="/trust-lists.html" aria-current="page">Trust lists</a><a href="/api.html">APIs</a></div>
+        </div>
+    </nav>
+    <main>
+        <h1>Trust lists</h1>
+        <p class="notice"><strong>Test environment.</strong> Fikua Ohvea is a lab of the European digital identity ecosystem. Its entities, lists and credentials are simulated and have no legal value.</p>
+        <p id="operator" class="muted"></p>
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>List</th><th>Type</th><th>Sequence</th><th>Issued</th><th>Next update</th><th>Links</th></tr></thead>
+                <tbody id="lists"><tr><td colspan="6" class="muted">Loading the lists…</td></tr></tbody>
+            </table>
+        </div>
+        <p class="muted">Each issued version is at <code>/lote/{list}/{sequence}</code> of the trust-lists service.</p>
+    </main>
+    <script src="/common.js"></script>
+    <script src="/trust-lists.js"></script>
+</body>
+</html>

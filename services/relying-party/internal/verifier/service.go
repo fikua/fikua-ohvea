@@ -202,7 +202,7 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 
 	return CreateSessionResult{
 		SessionID:  sessionID,
-		RequestURI: s.baseURL + APIPrefix + "/request/" + sessionID,
+		RequestURI: s.RequestURI(sessionID),
 		ClientID:   clientID,
 		State:      state,
 	}, nil
@@ -626,6 +626,12 @@ func (s *Service) GetResult(sessionID string) (Result, error) {
 // SubjectID's doc comment on what it is for).
 func (s *Service) Session(sessionID string) (session.VerificationSession, bool) {
 	return s.sessions.FindVerification(sessionID)
+}
+
+// RequestURI is where the wallet fetches the signed Request Object of
+// sessionID (OID4VP request_uri).
+func (s *Service) RequestURI(sessionID string) string {
+	return s.baseURL + APIPrefix + "/request/" + sessionID
 }
 
 // ResultURI is where a same-device wallet is sent after a successful

@@ -1,24 +1,19 @@
 package httpapi
 
 import (
-	_ "embed"
 	"html/template"
 	"net/http"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/web"
 )
 
-//go:embed authorize_error.html
-var authorizeErrorHTML string
-
-// authorizeErrorTemplate renders authorize_error.html — a human-readable
-// error page for GET /oid4vci/v1/authorize failures, since a browser (not
-// a wallet backend) is the one rendering this response, unlike every
-// other OAuth2 endpoint here which is called machine-to-machine and can
-// stay plain JSON.
-var authorizeErrorTemplate = template.Must(template.New("authorize_error").Parse(authorizeErrorHTML))
+// authorizeErrorTemplate renders the HTML error page of the browser-facing
+// steps (/authorize and the identification page). The other OAuth2
+// endpoints are called machine-to-machine and answer JSON.
+var authorizeErrorTemplate = template.Must(template.ParseFS(web.Templates, "templates/authorize_error.html"))
 
 func (h *Handler) authServerMetadata(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, buildHAIPAuthServerMetadata(h.baseURL))

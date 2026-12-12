@@ -39,7 +39,7 @@ internal/mdocverify/   mdoc (ISO 18013-5) presentation verification
 internal/statuslistcheck/  token status list check
 internal/oidcserver/   OpenID Provider (zitadel/oidc) bridge to the Verifier
 internal/oidcclients/  registry of OpenID Connect Relying Parties
-internal/httpapi/      JSON API — /oid4vp/v1/*, /health, /openapi.yaml, /swagger
+internal/httpapi/      JSON API — /oid4vp/v1/*, /health, /openapi.yaml
 ```
 
 The OpenID Provider routes are mounted directly by `cmd/idp`
