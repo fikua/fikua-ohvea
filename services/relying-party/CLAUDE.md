@@ -23,7 +23,7 @@ requires the Verifier.
 `docs/issuer-trust-validation.md`.
 
 **Deployment.** Lives only in `fikua-platform-iac/projects/fikua-lab-idp/`
-(compose file, pinned release, Dependabot); this repo keeps no copy.
+(compose file, pinned release, Renovate); this repo keeps no copy.
 
 ## Architecture
 
