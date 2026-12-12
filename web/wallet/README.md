@@ -59,9 +59,9 @@ VITE_ISSUER_BASE=https://issuer.example.org npm run build
 ## Hosting
 
 - **Production:** Cloudflare Workers, project `fikua-ohvea-wallet`, deployed by
-  Cloudflare's GitHub integration on every push to `main` that changes
-  `web/wallet/` (root directory `web/wallet`, build `npm ci && npm run build`,
-  deploy `npx wrangler deploy`). `dist/` is served from Cloudflare's edge as a
+  the job `deploy-wallet` of the monorepo's CI on every push to `main`, after
+  the wallet's tests (shared workflow `worker-deploy.yml`: `npm ci && npm run
+  build`, then `wrangler deploy`). `dist/` is served from Cloudflare's edge as a
   single-page application. Every frontend is served from Cloudflare and every
   backend from the VPS (fikua-docs ADR 0008 and ADR 0019, frontend exception).
 - **No backend proxy:** the wallet calls the issuer and the wallet provider

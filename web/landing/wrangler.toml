@@ -2,9 +2,8 @@
 # exception of ADR 0019): every frontend is served from Cloudflare, every
 # backend from the VPS. No Worker code: Cloudflare serves public/ from its edge.
 #
-# Deployed by Cloudflare's GitHub integration (Workers Builds) from this
-# monorepo: root directory web/landing, no build command, deploy command
-# `npx wrangler deploy`, build watch path web/landing/*.
+# Deployed by the CI of this monorepo (.github/workflows/ci.yml) with the
+# shared workflow worker-deploy.yml, which runs `wrangler deploy` here.
 name = "fikua-ohvea-landing"
 compatibility_date = "2026-12-12"
 
