@@ -2,7 +2,8 @@ package registryclient
 
 import (
 	"context"
-	"log"
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -55,7 +56,7 @@ func (c *Cache) Start(ctx context.Context, interval time.Duration) error {
 					c.mu.Lock()
 					c.stale = true
 					c.mu.Unlock()
-					log.Printf("registryclient: background refresh failed, serving last-known-good catalogue: %v", err)
+					slog.WarnContext(ctx, "attestation registry refresh failed: serving the last catalogue", telemetry.ErrorAttrs("registry.refresh", err)...)
 				}
 			}
 		}

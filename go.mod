@@ -3,6 +3,7 @@ module github.com/fikua/fikua-ohvea
 go 1.26.5
 
 require (
+	github.com/exaring/otelpgx v0.13.0
 	github.com/fxamacker/cbor/v2 v2.9.3
 	github.com/go-jose/go-jose/v4 v4.1.4
 	github.com/jackc/pgx/v5 v5.10.0

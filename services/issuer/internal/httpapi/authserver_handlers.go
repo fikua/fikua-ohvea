@@ -109,6 +109,7 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 	wiaHeader, popHeader := clientAttestationHeaders(r)
 
 	resp, err := h.authServer.HandleAuthCodeToken(req, dpopHeader, wiaHeader, popHeader)
+	count(r.Context(), opTokenIssue, err)
 	if err != nil {
 		audit.TokenRejected(r.Context(), oauthErrorCode(err))
 		writeOAuthError(w, err)

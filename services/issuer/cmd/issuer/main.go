@@ -7,14 +7,18 @@ package main
 import (
 	"context"
 	"crypto/x509"
-	"database/sql"
-	"log"
+	"fmt"
+	"github.com/exaring/otelpgx"
+	"github.com/jackc/pgx/v5"
+	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/db"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/accesstoken"
@@ -29,7 +33,6 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
-	"github.com/fikua/fikua-ohvea/services/issuer/internal/telemetry"
 	"github.com/fikua/fikua-ohvea/services/issuer/web"
 )
 
@@ -37,9 +40,9 @@ func main() {
 	if health.IsHealthcheck() {
 		os.Exit(health.Probe(config.ListenAddr()))
 	}
-	shutdownTelemetry, telErr := telemetry.Setup(context.Background(), "fikua-lab-issuer")
+	shutdownTelemetry, telErr := telemetry.Setup(context.Background(), "fikua-ohvea-issuer")
 	if telErr != nil {
-		log.Fatalf("telemetry: %v", telErr)
+		telemetry.Fatal("telemetry setup failed", "startup.telemetry", telErr)
 	}
 	defer func() { _ = shutdownTelemetry(context.Background()) }()
 
@@ -52,7 +55,7 @@ func main() {
 	// fail loudly rather than come up empty. Once running, background
 	// refreshes are best-effort (see Cache.Start).
 	if err := cache.Start(context.Background(), cfg.RegistryRefreshInterval); err != nil {
-		log.Fatalf("loading attestation catalogue from %s: %v", cfg.AttestationRegistryURL, err)
+		telemetry.Fatal("attestation catalogue not loaded", "startup.registry", err)
 	}
 
 	foundSchemes := 0
@@ -60,19 +63,19 @@ func main() {
 		if _, ok := cache.Get(schemeID); ok {
 			foundSchemes++
 		} else {
-			log.Printf("warning: configured issuable scheme %q not found in attestation-registry catalogue", schemeID)
+			slog.Warn("issuable scheme not in the attestation registry", "scheme", schemeID)
 		}
 	}
 
 	issuerKey, err := loadSigningKey(cfg)
 	if err != nil {
-		log.Fatalf("loading signing key: %v", err)
+		telemetry.Fatal("signing key not loaded", "startup.signing_key", err)
 	}
-	log.Printf("issuer signing key loaded (kid=%s)", issuerKey.KID())
+	slog.Info("signing key loaded", "kid", issuerKey.KID())
 
 	issuances, err := loadIssuanceStore(cfg)
 	if err != nil {
-		log.Fatalf("setting up issuance store: %v", err)
+		telemetry.Fatal("issuance store not ready", "startup.database", err)
 	}
 
 	// The OAuth 2.0 Authorization Server runs in this process, so access
@@ -80,16 +83,16 @@ func main() {
 	// directly — see internal/accesstoken.
 	asKey, err := fikuacrypto.LoadAuthServerKey(cfg.CertsDir)
 	if err != nil {
-		log.Fatalf("loading authorization-server signing key: %v", err)
+		telemetry.Fatal("authorization server key not loaded", "startup.as_key", err)
 	}
-	log.Printf("authorization-server access-token key loaded (kid=%s)", asKey.KID())
+	slog.Info("authorization server key loaded", "kid", asKey.KID())
 
 	walletProviderAnchor, err := fikuacrypto.LoadWalletProviderAnchor(cfg.CertsDir)
 	if err != nil {
-		log.Fatalf("loading wallet provider trust anchor: %v", err)
+		telemetry.Fatal("wallet provider trust anchor not loaded", "startup.trust_anchor", err)
 	}
 	if walletProviderAnchor == nil {
-		log.Printf("warning: no root-ca.crt found in %s — accepting any self-consistent client attestation (no Wallet Provider trust pinning)", cfg.CertsDir)
+		slog.Warn("no wallet provider trust anchor: any self-consistent client attestation is accepted", "file", "root-ca.crt")
 	}
 
 	// The issuer is its own authorization server: `iss` and `aud` of the
@@ -99,7 +102,7 @@ func main() {
 
 	asKeys := jwk.NewSet()
 	if err := asKeys.AddKey(asKey.PublicJWK()); err != nil {
-		log.Fatalf("authorization-server key set: %v", err)
+		telemetry.Fatal("authorization server key set not built", "startup.as_key", err)
 	}
 	tokens := accesstoken.New(cfg.BaseURL, cfg.BaseURL, asKeys, authServer)
 
@@ -111,9 +114,9 @@ func main() {
 	mux := http.NewServeMux()
 	httpapi.NewHandler(cfg.BaseURL, cache, cfg.IssuableSchemes, issuerKey, issuanceService, authServer, asKey, web.OpenAPISpec).Routes(mux)
 
-	log.Printf("fikua-lab-issuer listening on %s (issuing %d/%d configured schemes; %d total in catalogue from %s)", cfg.Addr, foundSchemes, len(cfg.IssuableSchemes), len(cache.All()), cfg.AttestationRegistryURL)
+	slog.Info("listening", "addr", cfg.Addr, "schemes.issuable", len(cfg.IssuableSchemes), "schemes.found", foundSchemes, "schemes.catalogue", len(cache.All()))
 	if err := http.ListenAndServe(cfg.Addr, telemetry.HTTPHandler(httpapi.WithCORS(mux))); err != nil {
-		log.Fatal(err)
+		telemetry.Fatal("server stopped", "server.stopped", err)
 	}
 }
 
@@ -128,6 +131,7 @@ func loadSigningKey(cfg config.Config) (*fikuacrypto.SigningKey, error) {
 	}
 
 	return remoteKey(cscclient.Config{
+		HTTPClient:         telemetry.HTTPClient(15 * time.Second),
 		BaseURL:            cfg.DSSURL,
 		ClientID:           cfg.DSSClientID,
 		ClientSecret:       cfg.DSSClientSecret,
@@ -138,7 +142,7 @@ func loadSigningKey(cfg config.Config) (*fikuacrypto.SigningKey, error) {
 
 // remoteKey builds a signing key held by Fikua Sign (CSC v2.1 signHash).
 func remoteKey(csc cscclient.Config) (*fikuacrypto.SigningKey, error) {
-	log.Printf("signing via Fikua Sign at %s (credential=%s)", csc.BaseURL, csc.CredentialID)
+	slog.Info("signing through Fikua Sign", "credential.id", csc.CredentialID)
 	client := cscclient.New(csc)
 	signer, err := cscclient.NewSigner(context.Background(), client)
 	if err != nil {
@@ -159,21 +163,25 @@ func remoteKey(csc cscclient.Config) (*fikuacrypto.SigningKey, error) {
 // local development, but data is lost on every restart.
 func loadIssuanceStore(cfg config.Config) (issuance.RecordStore, error) {
 	if cfg.DBURL == "" {
-		log.Printf("warning: no FIKUA_DB_URL configured — using in-memory issuance store (data lost on restart)")
+		slog.Warn("no FIKUA_DB_URL: issuance records are kept in memory and lost on restart")
 		return issuance.NewStore(), nil
 	}
 
-	sqlDB, err := sql.Open("pgx", cfg.DBURL)
+	connCfg, err := pgx.ParseConfig(cfg.DBURL)
 	if err != nil {
 		return nil, err
 	}
+	// Every query is a span with its statement and placeholders, never the
+	// parameter values (OBS-11).
+	connCfg.Tracer = otelpgx.NewTracer()
+	sqlDB := stdlib.OpenDB(*connCfg)
 	if err := sqlDB.PingContext(context.Background()); err != nil {
 		return nil, err
 	}
 	if _, err := sqlDB.ExecContext(context.Background(), db.Schema); err != nil {
 		return nil, err
 	}
-	log.Printf("issuance records persisted to Postgres")
+	slog.Info("issuance records kept in PostgreSQL")
 	return issuance.NewPostgresStore(sqlDB), nil
 }
 
@@ -183,17 +191,17 @@ func loadIssuanceStore(cfg config.Config) (issuance.RecordStore, error) {
 func issuerIdentity(key *fikuacrypto.SigningKey) claimset.Issuer {
 	chain := key.X5CChain()
 	if len(chain) == 0 {
-		log.Fatal("issuer signing key has no certificate: issuing_authority and issuing_country come from it")
+		telemetry.Fatal("signing key has no certificate: issuing_authority and issuing_country come from it", "startup.signing_key", nil)
 	}
 	leaf, err := x509.ParseCertificate(chain[0])
 	if err != nil {
-		log.Fatalf("parsing the issuer certificate: %v", err)
+		telemetry.Fatal("signing certificate not parsed", "startup.signing_key", err)
 	}
 	if len(leaf.Subject.Organization) == 0 || len(leaf.Subject.Country) == 0 {
-		log.Fatal("the issuer certificate has no O or C in its subject")
+		telemetry.Fatal("signing certificate has no O or C in its subject", "startup.signing_key", nil)
 	}
 	iss := claimset.Issuer{Authority: leaf.Subject.Organization[0], Country: leaf.Subject.Country[0]}
-	log.Printf("issuing_authority=%q issuing_country=%q", iss.Authority, iss.Country)
+	slog.Info("issuer identity from the signing certificate", "issuing_authority", iss.Authority, "issuing_country", iss.Country)
 	return iss
 }
 
@@ -202,11 +210,12 @@ func issuerIdentity(key *fikuacrypto.SigningKey) claimset.Issuer {
 // issuer: signing a scheme with the wrong seal is worse than not starting.
 func loadSchemeSigners(cfg config.Config) map[string]issuance.Signer {
 	if err := cfg.ValidateSigners(); err != nil {
-		log.Fatal(err)
+		telemetry.Fatal("server stopped", "server.stopped", err)
 	}
 	out := make(map[string]issuance.Signer, len(cfg.SchemeSigners))
 	for _, s := range cfg.SchemeSigners {
 		key, err := remoteKey(cscclient.Config{
+			HTTPClient:         telemetry.HTTPClient(15 * time.Second),
 			BaseURL:            cfg.DSSURL,
 			ClientID:           s.ClientID,
 			ClientSecret:       s.ClientSecret,
@@ -214,10 +223,10 @@ func loadSchemeSigners(cfg config.Config) map[string]issuance.Signer {
 			CredentialPassword: s.CredentialPassword,
 		})
 		if err != nil {
-			log.Fatalf("loading the signer %s of %s: %v", s.Name, s.SchemeID, err)
+			telemetry.Fatal("scheme signer not loaded", "startup.signing_key", fmt.Errorf("%s (%s): %w", s.Name, s.SchemeID, err))
 		}
 		out[s.SchemeID] = issuance.Signer{Key: key, Issuer: issuerIdentity(key)}
-		log.Printf("scheme %s signs with %s (kid=%s)", s.SchemeID, s.Name, key.KID())
+		slog.Info("scheme signer loaded", "scheme", s.SchemeID, "signer", s.Name, "kid", key.KID())
 	}
 	return out
 }

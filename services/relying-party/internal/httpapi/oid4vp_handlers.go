@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
@@ -87,8 +88,11 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 	result, err := h.verifier.CreateSession(verifier.CreateSessionRequest{
 		Credentials: verifierCredentials,
 	})
+	// The request was checked above: a failure here is the verifier's own
+	// (building or signing the request object), so it answers 500.
+	countErr(r.Context(), opSessionCreate, err)
 	if err != nil {
-		writeOAuthError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to create verification session: "+err.Error()))
+		writeOAuthError(w, fmt.Errorf("failed to create verification session: %w", err))
 		return
 	}
 
@@ -150,9 +154,11 @@ func (h *Handler) oid4vpResponse(w http.ResponseWriter, r *http.Request) {
 		Response: form["response"],
 	})
 	if err != nil {
+		countErr(r.Context(), opPresentationVerify, err)
 		writeOAuthError(w, err)
 		return
 	}
+	countResult(r.Context(), result)
 	if result.Status != verifier.StatusSuccess {
 		writeJSON(w, http.StatusBadRequest, result)
 		return

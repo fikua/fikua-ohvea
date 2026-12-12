@@ -1,5 +1,6 @@
-// Package telemetry (copied from qr-dinamics; same in every Fikua Go service) sets up traces, metrics and logs for one binary, following
-// the Fikua observability convention (fikua-docs, conv-observability.md):
+// Package telemetry sets up traces, metrics and logs for every Ohvea
+// service, following the Fikua observability convention (fikua-docs,
+// conv-observability.md):
 // OTLP/HTTP to the platform Collector, configured by the standard OTEL_*
 // environment variables. Without OTEL_EXPORTER_OTLP_ENDPOINT nothing is
 // exported and logs only go to stdout.
@@ -11,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -151,4 +153,23 @@ func HTTPHandler(next http.Handler) http.Handler {
 			return r.URL.Path != "/health"
 		}),
 	)
+}
+
+// Transport traces and measures outgoing HTTP calls (OBS-11): each call is
+// a child span of the request that makes it, carries the W3C traceparent,
+// and counts in http.client.request.duration. The span name is the method,
+// never the URL, which may carry identifiers. base nil means
+// http.DefaultTransport.
+func Transport(base http.RoundTripper) http.RoundTripper {
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return otelhttp.NewTransport(base,
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return "HTTP " + r.Method }),
+	)
+}
+
+// HTTPClient is an http.Client with Transport and the given timeout.
+func HTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: Transport(nil)}
 }

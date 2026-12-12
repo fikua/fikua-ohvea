@@ -5,17 +5,17 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/config"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/health"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oidcserver"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/telemetry"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 )
 
@@ -23,9 +23,9 @@ func main() {
 	if health.IsHealthcheck() {
 		os.Exit(health.Probe(config.ListenAddr()))
 	}
-	shutdownTelemetry, telErr := telemetry.Setup(context.Background(), "fikua-lab-idp")
+	shutdownTelemetry, telErr := telemetry.Setup(context.Background(), "fikua-ohvea-relying-party")
 	if telErr != nil {
-		log.Fatalf("telemetry: %v", telErr)
+		telemetry.Fatal("telemetry setup failed", "startup.telemetry", telErr)
 	}
 	defer func() { _ = shutdownTelemetry(context.Background()) }()
 
@@ -33,33 +33,33 @@ func main() {
 
 	signingKey, err := fikuacrypto.LoadFromPEM(cfg.CertsDir)
 	if err != nil {
-		log.Fatalf("loading OpenID Provider signing key: %v", err)
+		telemetry.Fatal("OpenID Provider signing key not loaded", "startup.signing_key", err)
 	}
-	log.Printf("OpenID Provider signing key loaded (kid=%s)", signingKey.KID())
+	slog.Info("OpenID Provider signing key loaded", "kid", signingKey.KID())
 
 	sessions := session.NewStore()
 
 	verifierService, err := loadVerifier(cfg, sessions)
 	if err != nil {
-		log.Fatalf("loading OID4VP Verifier: %v", err)
+		telemetry.Fatal("verifier not loaded", "startup.verifier", err)
 	}
 
 	oidcBridge, err := oidcserver.New(cfg.OIDCClientsPath, signingKey, verifierService, cfg.BaseURL)
 	if err != nil {
-		log.Fatalf("loading OpenID Connect bridge: %v", err)
+		telemetry.Fatal("OpenID Connect bridge not loaded", "startup.oidc", err)
 	}
 
 	mux := http.NewServeMux()
 	httpapi.NewHandler(verifierService).Routes(mux)
 	if oidcBridge != nil {
-		log.Printf("OpenID Connect bridge ready at %s (clients: %s)", oidcserver.BasePath, cfg.OIDCClientsPath)
+		slog.Info("OpenID Connect bridge ready", "path", oidcserver.BasePath)
 		mux.HandleFunc("GET "+oidcserver.LoginPath, oidcBridge.Login.ServeHTTP)
 		mux.Handle(oidcserver.BasePath+"/", http.StripPrefix(oidcserver.BasePath, oidcBridge.Provider))
 	}
 
-	log.Printf("fikua-lab-idp listening on %s", cfg.Addr)
+	slog.Info("listening", "addr", cfg.Addr)
 	if err := http.ListenAndServe(cfg.Addr, telemetry.HTTPHandler(httpapi.WithCORS(mux))); err != nil {
-		log.Fatal(err)
+		telemetry.Fatal("server stopped", "server.stopped", err)
 	}
 }
 
@@ -78,7 +78,7 @@ func main() {
 // will not fix itself later.
 func loadVerifier(cfg config.Config, sessions *session.Store) (*verifier.Service, error) {
 	if !fikuacrypto.AccessKeyExists(cfg.CertsDir) {
-		log.Printf("no %s in %s — OID4VP Verifier endpoints (%s/*) are disabled", fikuacrypto.AccessKeyFile, cfg.CertsDir, verifier.APIPrefix)
+		slog.Warn("no access key: the verifier endpoints are disabled", "file", fikuacrypto.AccessKeyFile, "path", verifier.APIPrefix)
 		return nil, nil
 	}
 
@@ -86,7 +86,7 @@ func loadVerifier(cfg config.Config, sessions *session.Store) (*verifier.Service
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("OID4VP Verifier ready (access certificate loaded, request signing kid=%s)", signingKey.KID())
+	slog.Info("verifier ready", "kid", signingKey.KID())
 
 	return verifier.NewService(cfg.VerifierBaseURL, signingKey, sessions, ""), nil
 }

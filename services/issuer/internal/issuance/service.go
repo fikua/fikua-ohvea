@@ -288,7 +288,9 @@ func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader s
 		credential, err = s.buildSDJWTCredential(signer.Key, walletKey, schema, data, validity, statusRef{statusIdx, statusURI})
 	}
 	if err != nil {
-		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid credential request: "+err.Error())
+		// The data was checked when the record was made: a failure here is
+		// the issuer's own (signing, encoding), not the wallet's request.
+		return oid4vci.CredentialResponse{}, oauth2.ServiceUnavailable(oauth2.ServerError, "The credential could not be built: "+err.Error())
 	}
 
 	s.issuances.UpdateStatus(issuanceRecordID, "credential_issued")

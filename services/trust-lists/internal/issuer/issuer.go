@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -57,15 +60,25 @@ func (i *Issuer) Once(ctx context.Context) ([]Result, error) {
 	var results []Result
 	var errs []error
 	for _, def := range i.Builder.Lists() {
+		start := time.Now()
 		r, err := i.Check(ctx, def.Name)
 		if err != nil {
+			operations.Time(ctx, opListCheck, telemetry.OutcomeError, "list_not_issued", time.Since(start))
 			errs = append(errs, fmt.Errorf("list %q: %w", def.Name, err))
 			continue
 		}
+		operations.Time(ctx, opListCheck, telemetry.OutcomeSuccess, "", time.Since(start))
 		results = append(results, r)
 	}
 	return results, errors.Join(errs...)
 }
+
+// opListCheck is the business operation of the trust-lists service
+// (OBS-09): check one list and issue a new version when it needs one.
+const opListCheck = "list.check"
+
+// operations is ohvea.business.operations for the trust-lists service.
+var operations = telemetry.NewOperations()
 
 // RetryAfterFailure is how long Run waits after a failed pass.
 const RetryAfterFailure = 5 * time.Minute
@@ -88,8 +101,11 @@ func (i *Issuer) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// LogOnce is Once, logging what it did.
+// LogOnce is Once as one trace (a scheduled job, OBS-11), logging what it
+// did.
 func (i *Issuer) LogOnce(ctx context.Context) error {
+	ctx, span := otel.Tracer("github.com/fikua/fikua-ohvea/services/trust-lists").Start(ctx, "trust-lists pass")
+	defer span.End()
 	results, err := i.Once(ctx)
 	for _, r := range results {
 		if r.Issued {
@@ -97,7 +113,8 @@ func (i *Issuer) LogOnce(ctx context.Context) error {
 		}
 	}
 	if err != nil {
-		slog.ErrorContext(ctx, "issuing lists", "error", oneLine(err))
+		span.SetStatus(codes.Error, "lists not issued")
+		slog.ErrorContext(ctx, "lists not issued", telemetry.ErrorAttrs("list_not_issued", errors.New(oneLine(err)))...)
 	}
 	return err
 }

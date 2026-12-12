@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/data"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/build"
@@ -21,7 +22,6 @@ import (
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/issuer"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/sign"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/store"
-	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/telemetry"
 )
 
 func main() {
@@ -33,7 +33,7 @@ func main() {
 		os.Exit(health.Probe(addr))
 	}
 	if err := run(); err != nil {
-		slog.Error("trust-lists stopped", "error", err)
+		slog.Error("trust-lists stopped", telemetry.ErrorAttrs("server.stopped", err)...)
 		os.Exit(1)
 	}
 }
@@ -68,6 +68,7 @@ func run() error {
 		catalog.Operator.Signer = dev.Certificate
 	} else {
 		signer = sign.CSC{Client: cscclient.New(cscclient.Config{
+			HTTPClient:         telemetry.HTTPClient(15 * time.Second),
 			BaseURL:            cfg.SignURL,
 			ClientID:           cfg.SignClientID,
 			ClientSecret:       cfg.SignClientSecret,

@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/telemetry"
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 )
 
 func TestSetupWithoutCollectorOnlyLogsToStdout(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -74,7 +75,7 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	// The route pattern, not the request path: the path is the caller's input.
-	slog.ErrorContext(r.Context(), "serving a list", "route", r.Pattern, "error", err)
+	slog.ErrorContext(r.Context(), "list not served", append(telemetry.ErrorAttrs("list.read", err), "route", r.Pattern)...)
 	http.Error(w, "internal error", http.StatusInternalServerError)
 }
 

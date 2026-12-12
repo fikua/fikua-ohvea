@@ -9,7 +9,7 @@ This monorepo replaces the separate `fikua-lab-*` repositories. Each one was imp
 ```text
 pkg/                      reusable libraries (public API)
   cscclient/              CSC v2 client for Fikua Sign (signHash, signDoc)
-internal/platform/        telemetry, health, config shared by services   — planned
+internal/platform/        shared by the services: telemetry (OTLP, traced HTTP clients, business counter)
 services/
   issuer/                 Credential Issuer (OID4VCI 1.0, SD-JWT VC, mdoc)
   relying-party/          Wallet-Relying Party: OID4VP verifier + OpenID Provider
@@ -66,6 +66,25 @@ Every component has a prefixed sub-domain of `fikua.com` and its own image. The 
 | explorer (`web/explorer`) | `ohvea-explorer.fikua.com` | `fikua-ohvea-explorer` |
 
 The signing services are the platform's: Fikua Sign (`dss.fikua.com`) and the PKI (`pki.fikua.com`). The wallet reads its hosts at build time (`VITE_ISSUER_BASE`, `VITE_WALLET_PROVIDER_BASE`, see `web/wallet/README.md`). `web/cert` (`cert.fikua.com`) is deployed on its own until it moves into Fikua Sign.
+
+## Observability
+
+Every service follows the Fikua observability convention (fikua-docs `conv-observability.md`) through `internal/platform/telemetry`:
+
+- **Export.** Traces, metrics and logs over OTLP/HTTP to the platform Collector, which sends them to OpenObserve. `service.name` is `fikua-ohvea-<service>`, `service.namespace` is `fikua-ohvea` (compose `OTEL_*`).
+- **Traces.** Every request is a trace (not `GET /health`). Outgoing calls (Fikua Sign, the registry, status lists) and PostgreSQL queries (otelpgx: statements with placeholders, never values) are its child spans. Each trust-lists pass is a trace too.
+- **Logs.** JSON lines with `trace_id` and `span_id`. Errors carry a stable `error.type` and `error.message` cut at 280 characters; a refused request is `INFO` without its message, which could echo the request.
+- **Business counter** `ohvea.business.operations` (`operation`, `outcome` = `success` / `rejected` / `error`, `error.type`), and `ohvea.business.duration` for the trust-lists job:
+
+| Service | Operations |
+| --- | --- |
+| issuer | `offer.create`, `identification.complete`, `identification.reject`, `token.issue`, `credential.issue`, `credential.revoke` |
+| relying-party | `presentation.request`, `presentation.verify` |
+| wallet-provider | `wallet_attestation.issue` |
+| trust-lists | `list.check` (timed) |
+| attestation-registry | none: it only serves its catalogue (exception to OBS-09) |
+
+Known gaps: a signature made through Fikua Sign is a trace of its own, not a child of the request (the `crypto.Signer` interface carries no context); the issuer's record store queries have no request context either.
 
 ## Images
 

@@ -15,9 +15,11 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/lestrrat-go/jwx/v3/jwt"
 )
@@ -50,7 +52,7 @@ func Fetch(ctx context.Context, uri string, idx int64) (uint8, error) {
 	}
 	req.Header.Set("Accept", "application/statuslist+jwt")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("statuslistcheck: fetching %s: %w", uri, err)
 	}
@@ -183,3 +185,7 @@ func CheckValid(ctx context.Context, ref StatusListRef) error {
 	}
 	return nil
 }
+
+// httpClient fetches status lists; its calls are child spans of the
+// verification that needs them.
+var httpClient = telemetry.HTTPClient(10 * time.Second)
