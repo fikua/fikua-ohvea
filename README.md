@@ -17,14 +17,15 @@ services/
   attestation-registry/   Catalogue of Attestations (rulebooks, schemes, type metadata)
   trust-lists/            Scheme operator: builds, signs and publishes the Lists of Trusted Entities
 web/
-  wallet/                 Wallet Instance (web, Vite + PWA, served by nginx)
+  wallet/                 Wallet Instance (web, Vite + PWA, on Cloudflare Workers)
   cert/                   certificate enrolment page (mTLS)
-  landing/                landing page (static, served by nginx)
+  landing/                landing page (static, on Cloudflare Workers)
 e2e/                      OpenID conformance suite runs                  — planned
 ```
 
 ## Rules
 
+- **Frontends on Cloudflare, services on the VPS.** `web/*` is served from Cloudflare Workers (static assets); every Go service runs on the VPS (fikua-platform-iac).
 - **One Go module** (`go.mod` at the root) for every service. Every service has its own `cmd/`, `internal/`, `Dockerfile` and image.
 - **No coupling between services.** A service imports only its own packages, `pkg/...` and `internal/...`; `pkg/...` never imports a service. `scripts/check-imports.sh` checks it in CI.
 - **One web app, one Node project.** Each `web/*` folder has its own `package.json`.
