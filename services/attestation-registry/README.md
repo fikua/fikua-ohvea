@@ -61,7 +61,7 @@ Docker image is built `FROM scratch` — no runtime dependencies, single static 
 
 ## Deployment
 
-CI (`.github/workflows/ci.yml`, shared workflows from `fikua/fikua-ci-workflows`):
+CI (`.github/workflows/ci.yml`, shared workflows from `fikua/fikua-platform-ci-workflows`):
 vet/build/test on every push and PR; on every push to `main` the image
 `ghcr.io/fikua/fikua-lab-attestation-registry` is published as `latest` and `sha-<short>`, and
 `gh release create vX.Y.Z` publishes it as `X.Y.Z`.

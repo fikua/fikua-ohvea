@@ -1,6 +1,6 @@
 name: CI
 
-# Shared workflows: fikua/fikua-ci-workflows (ADR 0018). One Go module for
+# Shared workflows: fikua/fikua-platform-ci-workflows (ADR 0018). One Go module for
 # every service (go.mod at the root) and one Node project per web app.
 # On every push to main, once the tests pass, each service publishes its
 # image ghcr.io/fikua/fikua-ohvea-<name> as latest and sha-<short>.
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   go:
-    uses: fikua/fikua-ci-workflows/.github/workflows/go-ci.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/go-ci.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
     with:
       # postgres: starts PostgreSQL and exports TEST_DATABASE_URL, which the
       # store test of services/trust-lists uses.
@@ -33,7 +33,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: fikua/fikua-ci-workflows/.github/workflows/node-ci.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/node-ci.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
     with:
       working-directory: web/wallet
       # npm run build runs tsc first, so it is also the typecheck.
@@ -45,14 +45,14 @@ jobs:
 
   gitleaks:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
-    uses: fikua/fikua-ci-workflows/.github/workflows/gitleaks.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/gitleaks.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
 
   sonar:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     permissions:
       contents: read
       pull-requests: read
-    uses: fikua/fikua-ci-workflows/.github/workflows/sonar.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/sonar.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
@@ -74,7 +74,7 @@ jobs:
           - { image: fikua-ohvea-trust-lists, context: ., dockerfile: services/trust-lists/Dockerfile }
           # Web apps build from their own folder.
           - { image: fikua-ohvea-cert, context: web/cert, dockerfile: web/cert/Dockerfile }
-    uses: fikua/fikua-ci-workflows/.github/workflows/image-release.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/image-release.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
     with:
       image: ${{ matrix.image }}
       context: ${{ matrix.context }}
@@ -88,7 +88,7 @@ jobs:
     needs: wallet
     permissions:
       contents: read
-    uses: fikua/fikua-ci-workflows/.github/workflows/worker-deploy.yml@6229e9436071aa7ed6c94c042d8052c628c3b7d0  # v2.0.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/worker-deploy.yml@6229e9436071aa7ed6c94c042d8052c628c3b7d0  # v2.0.0
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
