@@ -40,7 +40,6 @@ wallet's first proof-JWT nonce) and `client_id`.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `ADDR` | `:8080` | listen address |
-| `BASE_PATH` | *(empty)* | prefix the static UI is mounted under |
 | `FIKUA_BASE_URL` | `https://ohvea-issuer.fikua.com` | Credential Issuer identifier **and** authorization server identifier (`iss`/`aud` of access tokens) |
 | `FIKUA_CERTS_DIR` | `./certs` | `as-key.pem` (required: access-token key, EC P-256), `root-ca.crt` (optional: Wallet Provider trust anchor for client attestation; absent = any self-consistent attestation accepted), `issuer-cert.pem` + `issuer-key.pem` (credential signing key when `FIKUA_DSS_URL` is unset) |
 | `FIKUA_ATTESTATION_REGISTRY_URL` | `https://ohvea-attestation-registry.fikua.com` | scheme catalogue source |
@@ -75,23 +74,26 @@ make run          # http://localhost:8080
 - `POST /oid4vci/v1/par` — Pushed Authorization Request.
 - `GET /oid4vci/v1/authorize` — resolves a PAR `request_uri` into an authorization code, or redirects to identification.
 - `POST /oid4vci/v1/token` — authorization_code grant, DPoP-bound RFC 9068 JWT.
-- `GET /identify/claims`, `POST /identify/complete`, `POST /identify/reject` — backend of the identification page (same-origin, not wallet-facing).
+- `GET /identify/?session=…` — the identification page; its form posts to `POST /identify/complete` or `POST /identify/reject`, which answer with a `303` redirect (browser-facing, not wallet-facing).
 - `GET /health` — health check (reports `degraded` if the attestation-registry catalogue refresh is stale).
 - `GET /openapi.yaml` — OpenAPI spec.
 - `GET /swagger` — Swagger UI for the JSON API.
 
 ## UI
 
-`/` serves the issuance UI (credential picker, issuance form, records
-browser) — plain HTML/CSS/JS, no build step, ported as-is from the
-previous Cloudflare Worker frontend.
+The issuer serves one page: the identification page of its authorization
+flow. `/authorize` redirects a browser there when the authorization request
+has no issuance record yet. The server renders it with `html/template`
+(`web/templates/identify.html`) and it has no JavaScript: the form posts
+back and every answer is a redirect. The manual form works.
+Identification by X.509 client certificate is **not ported**: it needs an
+mTLS route in Traefik first (see the `TODO(x509)` in
+`internal/httpapi/identify.go`).
 
-`/identify/` serves the end-user identification page that `/authorize`
-redirects a browser to when the authorization request has no issuance
-record yet (`web/static/identify/`). The manual-form path is complete;
-identification by X.509 client certificate is **not ported** (it needs an
-mTLS-terminating Traefik route first — see the `TODO(x509)` in
-`web/static/identify/app.js`).
+The issuance portal (credential picker, issuance form, records browser) is
+not part of this service. It is the frontend `web/issuer-portal`, served
+from Cloudflare (`ohvea-issuer-portal.fikua.com`), and it calls this API
+cross-origin.
 
 ## Persistence
 

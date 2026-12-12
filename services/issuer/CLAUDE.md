@@ -38,7 +38,7 @@ oversight.
 **The issuer is its own authorization server.** RFC 8414 metadata, PAR,
 `/authorize`, `/token` and the end-user identification flow behind
 `/authorize` run in-process (`internal/authserver`, handlers in
-`internal/httpapi/authserver_handlers.go`, UI in `web/static/identify/`).
+`internal/httpapi/authserver_handlers.go`, identification page rendered on the server from `web/templates/identify.html`, in `internal/httpapi/identify.go`).
 `authorization_servers` is therefore omitted from the Credential Issuer
 Metadata (OID4VCI 1.0 §12.2.4). The relying party (`services/relying-party`)
 keeps only the OID4VP Verifier and the OpenID Provider; do not move AS
@@ -83,8 +83,8 @@ internal/mdoc/             mdoc builder (ISO 18013-5, CBOR)
 internal/issuance/         OID4VCI issuance: nonce, credential, issuance listing/revocation; Postgres or in-memory record store
 internal/session/          in-memory nonce + credential-offer store
 internal/httpapi/          JSON API — /oid4vci/v1/* (issuer and AS), /identify/*, well-known endpoints
-internal/webui/            serves the embedded static UI (issuer UI at /, identification page at /identify/)
-web/static/                UI assets (HTML/CSS/JS), embedded into the binary; identify/ is the identification page
+web/templates/             html/template of the identification page (no JavaScript), embedded into the binary
+web/static/                its CSS and favicon, served at /static/
 db/                        embedded Postgres schema (schema.sql), applied idempotently at boot — no external migration tool
 ```
 

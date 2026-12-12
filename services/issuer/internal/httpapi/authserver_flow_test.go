@@ -264,16 +264,17 @@ func TestPAR(t *testing.T) {
 	})
 }
 
+// html asserts an HTML page with the given status.
+func html(t *testing.T, r reply, status int) {
+	t.Helper()
+	if r.status != status || !strings.HasPrefix(r.header.Get("Content-Type"), "text/html") {
+		t.Fatalf("= %d %s %q, want an HTML %d page", r.status, r.header.Get("Content-Type"), r.body, status)
+	}
+}
+
 func TestAuthorize(t *testing.T) {
 	e := newEnv(t, pidRegistry{}, offerRecords{byState: map[string]string{"offer-1": "rec-1"}})
 	w := newWallet(t, "wallet-1")
-
-	html := func(t *testing.T, r reply, status int) {
-		t.Helper()
-		if r.status != status || !strings.HasPrefix(r.header.Get("Content-Type"), "text/html") {
-			t.Fatalf("= %d %s %q, want an HTML %d page", r.status, r.header.Get("Content-Type"), r.body, status)
-		}
-	}
 
 	t.Run("missing and unknown request_uri render the error page", func(t *testing.T) {
 		html(t, e.get(t, "/oid4vci/v1/authorize", ""), 400)
@@ -327,44 +328,83 @@ func (e *env) identify(t *testing.T, w *wallet) (requestURI, session string) {
 	return requestURI, u.Query().Get("session")
 }
 
+// capturingRecords records the credential data of the last identification.
+type capturingRecords struct {
+	offerRecords
+	data map[string]any
+}
+
+func (c *capturingRecords) CreateRecord(_ context.Context, _ string, data map[string]any, _, _ string) (string, error) {
+	c.data = data
+	return "rec-created", nil
+}
+
+func identifyForm(session string, values map[string]string) url.Values {
+	form := url.Values{"session": {session}}
+	for k, v := range values {
+		form.Set(k, v)
+	}
+	return form
+}
+
 func TestIdentification(t *testing.T) {
-	e := newEnv(t, pidRegistry{}, offerRecords{})
+	records := &capturingRecords{}
+	e := newEnv(t, pidRegistry{}, records)
 	w := newWallet(t, "wallet-1")
 
-	t.Run("claims of the credential being identified", func(t *testing.T) {
+	t.Run("the page renders the form of the credential being identified", func(t *testing.T) {
 		_, session := e.identify(t, w)
-		r := e.get(t, "/identify/claims?session="+session, "")
-		if r.status != 200 {
+		r := e.get(t, "/identify/?session="+url.QueryEscape(session), "")
+		if r.status != 200 || !strings.HasPrefix(r.header.Get("Content-Type"), "text/html") {
 			t.Fatalf("= %d %s", r.status, r.body)
 		}
-		body := r.json(t)
-		claims, _ := body["claims"].([]any)
-		if body["credential_configuration_id"] != "urn:eudi:pid:1" || len(claims) != 2 {
-			t.Errorf("body = %v", body)
+		for _, want := range []string{`name="given_name"`, `type="date"`, `name="birth_date"`, "(optional)", `value="` + session + `"`} {
+			if !strings.Contains(r.body, want) {
+				t.Errorf("page has no %s", want)
+			}
+		}
+		if strings.Contains(r.body, "<script") {
+			t.Error("the identification page must not carry JavaScript")
 		}
 	})
 
-	t.Run("claims of an unknown session", func(t *testing.T) {
-		assertOAuth(t, e.get(t, "/identify/claims?session=nope", ""), 400, "invalid_request")
+	t.Run("an unknown session renders the error page", func(t *testing.T) {
+		html(t, e.get(t, "/identify/?session=nope", ""), 400)
 	})
 
-	t.Run("claims of a credential the issuer does not offer", func(t *testing.T) {
+	t.Run("a credential the issuer does not offer renders the error page", func(t *testing.T) {
 		uri := e.par(t, w, map[string]string{"scope": "urn:unknown:1"})
-		loc := e.get(t, authorizePath(uri), "").header.Get("Location")
-		u, _ := url.Parse(loc)
-		assertOAuth(t, e.get(t, "/identify/claims?session="+u.Query().Get("session"), ""), 503, "invalid_request")
+		u, _ := url.Parse(e.get(t, authorizePath(uri), "").header.Get("Location"))
+		html(t, e.get(t, "/identify/?session="+url.QueryEscape(u.Query().Get("session")), ""), 503)
+	})
+
+	t.Run("a missing required field renders the form again", func(t *testing.T) {
+		_, session := e.identify(t, w)
+		r := e.postForm(t, "/identify/complete", identifyForm(session, map[string]string{"birth_date": "1990-01-02"}), nil)
+		if r.status != http.StatusUnprocessableEntity || !strings.Contains(r.body, "form-input--error") || !strings.Contains(r.body, `value="1990-01-02"`) {
+			t.Fatalf("= %d %s", r.status, r.body)
+		}
+		// The session is not consumed: a corrected submit still works.
+		if ok := e.postForm(t, "/identify/complete", identifyForm(session, map[string]string{"given_name": "Ada"}), nil); ok.status != http.StatusSeeOther {
+			t.Errorf("corrected submit = %d %s", ok.status, ok.body)
+		}
 	})
 
 	t.Run("complete sets the identified cookie and the second visit mints the code", func(t *testing.T) {
 		uri, session := e.identify(t, w)
-		body := `{"session":"` + session + `","credential_data":{"given_name":"Ada"},"source_type":"manual","source_ref":"r"}`
-		r := e.postJSON(t, "/identify/complete", body)
-		if r.status != 200 {
+		form := identifyForm(session, map[string]string{"given_name": " Ada ", "issuing_authority": "forged", "extra": "x"})
+		r := e.postForm(t, "/identify/complete", form, nil)
+		if r.status != http.StatusSeeOther {
 			t.Fatalf("complete = %d %s", r.status, r.body)
 		}
-		redirect := r.json(t)["redirect"].(string)
+		redirect := r.header.Get("Location")
 		if !strings.HasPrefix(redirect, testBaseURL+"/oid4vci/v1/authorize?request_uri=") {
 			t.Fatalf("redirect = %q", redirect)
+		}
+		// Only the claims of the form are kept, trimmed; empty optional
+		// claims are left out.
+		if len(records.data) != 1 || records.data["given_name"] != "Ada" {
+			t.Errorf("credential data = %v", records.data)
 		}
 		cookie := setCookie(t, r)
 		if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/oid4vci/v1/authorize" || cookie.MaxAge != 60 {
@@ -379,37 +419,29 @@ func TestIdentification(t *testing.T) {
 		if code := codeFrom(t, withCookie); code == "" {
 			t.Error("the identified visit must carry a code")
 		}
-
-		// A retried POST gets the same redirect and no second cookie.
-		replay := e.postJSON(t, "/identify/complete", body)
-		if replay.status != 200 || replay.json(t)["redirect"] != redirect || replay.header.Get("Set-Cookie") != "" {
-			t.Errorf("replay = %d %s cookie=%q", replay.status, replay.body, replay.header.Get("Set-Cookie"))
-		}
 	})
 
-	t.Run("complete errors", func(t *testing.T) {
-		assertOAuth(t, e.postJSON(t, "/identify/complete", "{"), 400, "invalid_request")
-		assertOAuth(t, e.postJSON(t, "/identify/complete", `{"session":"nope"}`), 400, "invalid_request")
+	t.Run("complete with an unknown session renders the error page", func(t *testing.T) {
+		html(t, e.postForm(t, "/identify/complete", identifyForm("nope", map[string]string{"given_name": "Ada"}), nil), 400)
 	})
 
 	t.Run("reject redirects with access_denied and replays", func(t *testing.T) {
 		_, session := e.identify(t, w)
-		r := e.postJSON(t, "/identify/reject", `{"session":"`+session+`"}`)
-		if r.status != 200 {
+		r := e.postForm(t, "/identify/reject", identifyForm(session, nil), nil)
+		if r.status != http.StatusSeeOther {
 			t.Fatalf("reject = %d %s", r.status, r.body)
 		}
-		u, _ := url.Parse(r.json(t)["redirect"].(string))
+		u, _ := url.Parse(r.header.Get("Location"))
 		if u.Host != "wallet.test" || u.Query().Get("error") != "access_denied" || u.Query().Get("state") != "s1" {
 			t.Errorf("redirect = %s", u)
 		}
-		if replay := e.postJSON(t, "/identify/reject", `{"session":"`+session+`"}`); replay.json(t)["redirect"] != u.String() {
-			t.Errorf("replay = %s", replay.body)
+		if replay := e.postForm(t, "/identify/reject", identifyForm(session, nil), nil); replay.header.Get("Location") != u.String() {
+			t.Errorf("replay = %d %s", replay.status, replay.header.Get("Location"))
 		}
 	})
 
-	t.Run("reject errors", func(t *testing.T) {
-		assertOAuth(t, e.postJSON(t, "/identify/reject", "{"), 400, "invalid_request")
-		assertOAuth(t, e.postJSON(t, "/identify/reject", `{"session":"nope"}`), 400, "invalid_request")
+	t.Run("reject with an unknown session renders the error page", func(t *testing.T) {
+		html(t, e.postForm(t, "/identify/reject", identifyForm("nope", nil), nil), 400)
 	})
 }
 

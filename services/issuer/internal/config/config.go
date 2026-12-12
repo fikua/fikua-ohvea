@@ -11,7 +11,6 @@ import (
 // Config holds the issuer's runtime configuration.
 type Config struct {
 	Addr                    string
-	BasePath                string
 	BaseURL                 string
 	AttestationRegistryURL  string
 	RegistryRefreshInterval time.Duration
@@ -59,7 +58,6 @@ type Config struct {
 func Load() Config {
 	return Config{
 		Addr:                    ListenAddr(),
-		BasePath:                getenv("BASE_PATH", ""),
 		BaseURL:                 getenv("FIKUA_BASE_URL", "https://ohvea-issuer.fikua.com"),
 		AttestationRegistryURL:  getenv("FIKUA_ATTESTATION_REGISTRY_URL", "https://ohvea-attestation-registry.fikua.com"),
 		RegistryRefreshInterval: 5 * time.Minute,

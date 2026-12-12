@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	_ "embed"
-	"encoding/json"
 	"html/template"
 	"net/http"
 
@@ -122,127 +121,6 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 	}
 	audit.TokenIssued(r.Context(), req.ClientID)
 	writeJSON(w, http.StatusOK, resp)
-}
-
-// identifyClaims implements GET /identify/claims: resolves which
-// credential_configuration_id a pending identification session is for,
-// then returns that configuration's claim metadata from the same
-// credential_configurations_supported the issuer publishes — no claim
-// metadata is hardcoded here.
-func (h *Handler) identifyClaims(w http.ResponseWriter, r *http.Request) {
-	sessionToken := r.URL.Query().Get("session")
-	credentialConfigID, err := h.authServer.ResolveIdentifyScope(sessionToken)
-	if err != nil {
-		writeOAuthError(w, err)
-		return
-	}
-
-	claims, err := h.credentialClaims(credentialConfigID)
-	if err != nil {
-		writeOAuthError(w, oauth2.ServiceUnavailable(oauth2.InvalidRequest, "Could not load claim metadata: "+err.Error()))
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"credential_configuration_id": credentialConfigID,
-		"claims":                      claims,
-	})
-}
-
-// identifyCompleteRequest is POST /identify/complete's body — matches the
-// identification UI's own submitIdentification() in web/static/app.js.
-type identifyCompleteRequest struct {
-	Session        string         `json:"session"`
-	CredentialData map[string]any `json:"credential_data"`
-	SourceType     string         `json:"source_type"`
-	SourceRef      string         `json:"source_ref"`
-}
-
-// identifyComplete implements POST /identify/complete: marks the
-// deferred authorization's request_uri as identified (setting a cookie
-// naming that session) and hands the frontend a redirect URL to follow —
-// back to /authorize?request_uri=<original>, not the client's own
-// redirect_uri (see authserver.CompleteIdentification's doc comment for why:
-// FAPI 2.0 Security Profile §5.3.2.2 Note 3 requires a *second*
-// /authorize visit be the one that completes the OAuth2 response). It
-// does not itself redirect — the frontend's own JS drives
-// window.location.href, per app.js — but the Set-Cookie on this response
-// rides along with the browser to that follow-up GET regardless.
-func (h *Handler) identifyComplete(w http.ResponseWriter, r *http.Request) {
-	var req identifyCompleteRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeOAuthError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid request body: "+err.Error()))
-		return
-	}
-	redirect, cookieValue, err := h.authServer.CompleteIdentification(r.Context(), req.Session, req.CredentialData, req.SourceType, req.SourceRef)
-	if err != nil {
-		writeOAuthError(w, err)
-		return
-	}
-	if cookieValue != "" {
-		h.setIdentifiedCookie(w, cookieValue)
-	}
-	audit.IdentityVerified(r.Context())
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": redirect})
-}
-
-// setIdentifiedCookie sets the opaque session cookie CompleteIdentification
-// mints, read back by HandleAuthorize's second /authorize visit.
-//
-//   - HttpOnly: this cookie is never read by the identification page's own
-//     JS (app.js drives navigation via the JSON "redirect" field, never
-//     document.cookie) — no reason to expose it to script, every reason
-//     not to (XSS exfiltration).
-//   - Secure always: browsers store a Secure cookie on https:// and on
-//     http://localhost (a secure context), which covers production behind
-//     Traefik and local `make run`.
-//   - SameSite=Lax: the browser navigation this cookie must survive is the
-//     frontend's own window.location.href to /authorize — a same-site,
-//     top-level GET, which Lax always sends; Strict would too, but Lax is
-//     the least restrictive setting that still blocks the cookie from
-//     being attached to a cross-site request, which is all this needs.
-//   - Path=/oid4vci/v1/authorize: scoped to the one endpoint that ever
-//     reads it, so it never rides along on unrelated same-origin requests.
-//   - MaxAge matches session.identifiedSessionTTL (60s) so the cookie
-//     itself expires no later than the server-side session it names —
-//     letting it outlive the session would just mean CheckIdentified
-//     rejects it anyway, but there is no reason to ask the browser to hold
-//     a cookie the server already considers dead.
-func (h *Handler) setIdentifiedCookie(w http.ResponseWriter, value string) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     authserver.IdentifiedCookieName,
-		Value:    value,
-		Path:     "/oid4vci/v1/authorize",
-		MaxAge:   60,
-		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteLaxMode,
-	})
-}
-
-// identifyRejectRequest is POST /identify/reject's body.
-type identifyRejectRequest struct {
-	Session string `json:"session"`
-}
-
-// identifyReject implements the user-cancels-authentication path: the
-// frontend's "Deny access" action calls this instead of
-// /identify/complete, and gets back a redirect URL carrying
-// error=access_denied (RFC 6749 §4.1.2.1) instead of an authorization
-// code.
-func (h *Handler) identifyReject(w http.ResponseWriter, r *http.Request) {
-	var req identifyRejectRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeOAuthError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid request body: "+err.Error()))
-		return
-	}
-	redirect, err := h.authServer.RejectIdentification(req.Session)
-	if err != nil {
-		writeOAuthError(w, err)
-		return
-	}
-	audit.IdentityRejected(r.Context())
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": redirect})
 }
 
 // parseForm parses a form-urlencoded request body into a plain map,

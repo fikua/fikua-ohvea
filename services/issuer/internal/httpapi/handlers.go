@@ -73,14 +73,14 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /oid4vci/v1/par", h.par)
 	mux.HandleFunc("GET /oid4vci/v1/authorize", h.authorize)
 	mux.HandleFunc("POST /oid4vci/v1/token", h.token)
-	// The identification endpoints are same-origin with the UI that
-	// calls them (served from web/static/identify/ at /identify/), so
-	// they sit at /identify/* rather than under the /oid4vci/v1 prefix
-	// the wallet-facing OAuth2 endpoints use. Nothing but that page
-	// calls them.
-	mux.HandleFunc("GET /identify/claims", h.identifyClaims)
+	// The identification page of the authorization flow: a browser page,
+	// rendered on the server, so it sits at /identify/ rather than under
+	// the /oid4vci/v1 prefix the wallet-facing OAuth2 endpoints use. Its
+	// form posts back to the same origin.
+	mux.HandleFunc("GET /identify/", h.identifyPage)
 	mux.HandleFunc("POST /identify/complete", h.identifyComplete)
 	mux.HandleFunc("POST /identify/reject", h.identifyReject)
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(staticFS)))
 }
 
 func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
@@ -111,27 +111,12 @@ func (h *Handler) credentialConfigurations() map[string]any {
 // credentialClaims returns the claim metadata of one credential
 // configuration (its credential_metadata.claims, as published in the
 // Credential Issuer metadata), for the identification form to render.
-func (h *Handler) credentialClaims(credentialConfigID string) (json.RawMessage, error) {
-	cfg, ok := h.credentialConfigurations()[credentialConfigID]
+func (h *Handler) credentialClaims(credentialConfigID string) ([]credentialconfig.Claim, error) {
+	cfg, ok := h.credentialConfigurations()[credentialConfigID].(credentialconfig.Config)
 	if !ok {
 		return nil, fmt.Errorf("credential issuer does not offer %q", credentialConfigID)
 	}
-	raw, err := json.Marshal(cfg)
-	if err != nil {
-		return nil, err
-	}
-	var parsed struct {
-		CredentialMetadata struct {
-			Claims json.RawMessage `json:"claims"`
-		} `json:"credential_metadata"`
-	}
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil, err
-	}
-	if parsed.CredentialMetadata.Claims == nil {
-		return json.RawMessage("[]"), nil
-	}
-	return parsed.CredentialMetadata.Claims, nil
+	return cfg.CredentialMetadata.Claims, nil
 }
 
 func (h *Handler) credentialIssuerMetadata(w http.ResponseWriter, r *http.Request) {

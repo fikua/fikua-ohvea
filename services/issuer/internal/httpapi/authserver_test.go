@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,7 +22,6 @@ import (
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
-	"github.com/fikua/fikua-ohvea/services/issuer/internal/webui"
 	"github.com/fikua/fikua-ohvea/services/issuer/web"
 )
 
@@ -90,13 +88,8 @@ func newEnv(t *testing.T, registry registryclient.Lister, records authserver.Iss
 	asKey := asKeyFromTempDir(t)
 	minter := oauth2.NewMinter(asKey, testBaseURL, testBaseURL)
 	as := authserver.NewService(testBaseURL, authserver.NewStore(), records, minter, nil)
-	staticFS, err := fs.Sub(web.StaticFS, "static")
-	if err != nil {
-		t.Fatal(err)
-	}
 	mux := http.NewServeMux()
 	NewHandler(testBaseURL, cache, []string{"urn:eudi:pid:1"}, nil, nil, as, asKey, web.OpenAPISpec).Routes(mux)
-	webui.NewHandler(staticFS, "").Routes(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &env{srv: srv, asKey: asKey, as: as}
@@ -152,7 +145,7 @@ func TestAuthServerJWKSIsServedSeparatelyFromTheCredentialKey(t *testing.T) {
 	}
 }
 
-func TestIdentificationUIAndEndpointsDoNotClashWithTheIssuerUI(t *testing.T) {
+func TestIdentificationPageAndAssets(t *testing.T) {
 	srv, _ := newServer(t)
 
 	get := func(path string) (int, string) {
@@ -165,16 +158,16 @@ func TestIdentificationUIAndEndpointsDoNotClashWithTheIssuerUI(t *testing.T) {
 		return resp.StatusCode, string(body)
 	}
 
-	if code, body := get("/identify/"); code != 200 || !strings.Contains(body, "app.js") {
-		t.Errorf("/identify/ = %d, want the identification page", code)
+	// An unknown session renders the HTML error page, not a form.
+	if code, body := get("/identify/?session=nope"); code != 400 || !strings.Contains(body, "invalid_request") {
+		t.Errorf("/identify/ = %d %s", code, body)
 	}
-	if code, body := get("/"); code != 200 || strings.Contains(body, "identification") {
-		t.Errorf("/ = %d, want the issuer UI", code)
+	if code, body := get("/static/identify.css"); code != 200 || !strings.Contains(body, ".form-input") {
+		t.Errorf("/static/identify.css = %d", code)
 	}
-	// An unknown session is an OAuth2 error, not a static-file 404.
-	code, body := get("/identify/claims?session=nope")
-	if code != 400 || !strings.Contains(body, "invalid_request") {
-		t.Errorf("/identify/claims = %d %s", code, body)
+	// The issuer serves no portal: that is web/issuer-portal on Cloudflare.
+	if code, _ := get("/"); code != http.StatusNotFound {
+		t.Errorf("/ = %d, want 404", code)
 	}
 	// The AS endpoints are POST/GET-only as registered.
 	resp, err := http.Get(srv.URL + "/oid4vci/v1/token")

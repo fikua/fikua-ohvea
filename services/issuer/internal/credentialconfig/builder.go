@@ -9,8 +9,8 @@ import (
 )
 
 // Config is one entry of the OID4VCI
-// credential_configurations_supported map, in the shape the issuance UI
-// (web/static/app.js) already renders: credential_metadata.display[] and
+// credential_configurations_supported map, in the shape the issuer portal
+// (web/issuer-portal in the monorepo) renders: credential_metadata.display[] and
 // credential_metadata.claims[], each claim keyed by a single-segment path
 // with its own display[].
 type Config struct {
@@ -48,11 +48,11 @@ type Claim struct {
 	Display []ClaimDisplay `json:"display,omitempty"`
 	// Mandatory mirrors the attestation-registry scheme's own presence
 	// declaration (registryclient.PresenceMandatory) — the identification
-	// UI (web/static/app.js) uses this to decide which fields to require,
+	// form (internal/httpapi/identify.go) uses this to decide which fields to require,
 	// instead of a hardcoded field list only valid for one scheme.
 	Mandatory bool `json:"mandatory"`
 	// IsDate mirrors whether the scheme's own DataType describes a
-	// calendar date (see isDateType) — the identification UI uses this
+	// calendar date (see isDateType) — the identification form uses this
 	// to render a date input, instead of a hardcoded field-name list
 	// only valid for one scheme.
 	IsDate bool `json:"is_date,omitempty"`
