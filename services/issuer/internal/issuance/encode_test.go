@@ -83,7 +83,7 @@ func testService(t *testing.T) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewService("https://issuer.test", key, session.NewStore(), NewStore(), nil, nil, pidCatalogue{}, claimset.Issuer{Authority: "Test PID Provider", Country: "ES"})
+	return NewService("https://issuer.test", key, session.NewStore(), NewStore(), nil, nil, Credentials{Catalogue: pidCatalogue{}, Issuer: claimset.Issuer{Authority: "Test PID Provider", Country: "ES"}})
 }
 
 func walletKey(t *testing.T) jwk.Key {

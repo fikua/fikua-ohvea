@@ -91,45 +91,11 @@ func addMdocElements(b *mdoc.Builder, schema *registryclient.FormatSchema, data 
 func jsonValue(t registryclient.ValueType, v any) (any, error) {
 	switch t {
 	case registryclient.ValueInteger:
-		switch n := v.(type) {
-		case int:
-			return n, nil
-		case float64:
-			return int(n), nil
-		}
-		return nil, fmt.Errorf("not a number")
+		return toInt(v)
 	case registryclient.ValueCountries:
-		switch l := v.(type) {
-		case []string:
-			return l, nil
-		case []any:
-			out := make([]string, len(l))
-			for i, x := range l {
-				s, ok := x.(string)
-				if !ok {
-					return nil, fmt.Errorf("not a list of strings")
-				}
-				out[i] = s
-			}
-			return out, nil
-		}
-		return nil, fmt.Errorf("not a list")
+		return toStrings(v)
 	case registryclient.ValuePlace:
-		switch m := v.(type) {
-		case map[string]string:
-			return m, nil
-		case map[string]any:
-			out := make(map[string]string, len(m))
-			for k, x := range m {
-				s, ok := x.(string)
-				if !ok {
-					return nil, fmt.Errorf("not a place")
-				}
-				out[k] = s
-			}
-			return out, nil
-		}
-		return nil, fmt.Errorf("not a place")
+		return toPlace(v)
 	default:
 		s, ok := v.(string)
 		if !ok {
@@ -137,4 +103,50 @@ func jsonValue(t registryclient.ValueType, v any) (any, error) {
 		}
 		return s, nil
 	}
+}
+
+func toInt(v any) (any, error) {
+	switch n := v.(type) {
+	case int:
+		return n, nil
+	case float64:
+		return int(n), nil
+	}
+	return nil, fmt.Errorf("not a number")
+}
+
+func toStrings(v any) (any, error) {
+	switch l := v.(type) {
+	case []string:
+		return l, nil
+	case []any:
+		out := make([]string, len(l))
+		for i, x := range l {
+			s, ok := x.(string)
+			if !ok {
+				return nil, fmt.Errorf("not a list of strings")
+			}
+			out[i] = s
+		}
+		return out, nil
+	}
+	return nil, fmt.Errorf("not a list")
+}
+
+func toPlace(v any) (any, error) {
+	switch m := v.(type) {
+	case map[string]string:
+		return m, nil
+	case map[string]any:
+		out := make(map[string]string, len(m))
+		for k, x := range m {
+			s, ok := x.(string)
+			if !ok {
+				return nil, fmt.Errorf("not a place")
+			}
+			out[k] = s
+		}
+		return out, nil
+	}
+	return nil, fmt.Errorf("not a place")
 }

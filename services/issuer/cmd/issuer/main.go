@@ -105,7 +105,7 @@ func main() {
 
 	sessions := session.NewStore()
 	catalogue := credentialconfig.NewCatalogue(cache, cfg.IssuableSchemes)
-	issuanceService := issuance.NewService(cfg.BaseURL, issuerKey, sessions, issuances, issuances.(issuance.StatusListStore), tokens, catalogue, issuerIdentity(issuerKey))
+	issuanceService := issuance.NewService(cfg.BaseURL, issuerKey, sessions, issuances, issuances.(issuance.StatusListStore), tokens, issuance.Credentials{Catalogue: catalogue, Issuer: issuerIdentity(issuerKey)})
 
 	mux := http.NewServeMux()
 	httpapi.NewHandler(cfg.BaseURL, cache, cfg.IssuableSchemes, issuerKey, issuanceService, authServer, asKey, web.OpenAPISpec).Routes(mux)

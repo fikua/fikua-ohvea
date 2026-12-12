@@ -47,6 +47,13 @@ type Catalogue interface {
 	Resolve(configID string) (registryclient.Definition, *registryclient.FormatSchema, bool)
 }
 
+// Credentials says what this issuer issues and what it puts in every
+// credential (issuing_authority, issuing_country).
+type Credentials struct {
+	Catalogue Catalogue
+	Issuer    claimset.Issuer
+}
+
 // Service implements this issuer's OID4VCI credential issuance: the
 // nonce, credential and notification endpoints, plus issuance-record
 // management and the status list.
@@ -79,10 +86,9 @@ type Service struct {
 // protected endpoints, against the in-process authorization server's key.
 // issuances is either the in-memory Store (dev/no-Postgres fallback)
 // or a PostgresStore. statusList is the same underlying store, typed as
-// StatusListStore — see cmd/issuer/main.go's wiring. catalogue says what
-// this issuer issues; issuer holds the values it puts in every credential
-// (issuing_authority, issuing_country).
-func NewService(baseURL string, issuerKey *fikuacrypto.SigningKey, sessions *session.Store, issuances RecordStore, statusList StatusListStore, tokens *accesstoken.Verifier, catalogue Catalogue, issuer claimset.Issuer) *Service {
+// StatusListStore — see cmd/issuer/main.go's wiring. credentials says
+// what this issuer issues.
+func NewService(baseURL string, issuerKey *fikuacrypto.SigningKey, sessions *session.Store, issuances RecordStore, statusList StatusListStore, tokens *accesstoken.Verifier, credentials Credentials) *Service {
 	return &Service{
 		baseURL:    baseURL,
 		issuerKey:  issuerKey,
@@ -91,8 +97,8 @@ func NewService(baseURL string, issuerKey *fikuacrypto.SigningKey, sessions *ses
 		statusList: statusList,
 		jtis:       oauth2.NewJTIStore(),
 		tokens:     tokens,
-		catalogue:  catalogue,
-		issuer:     issuer,
+		catalogue:  credentials.Catalogue,
+		issuer:     credentials.Issuer,
 	}
 }
 

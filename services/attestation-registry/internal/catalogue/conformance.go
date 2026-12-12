@@ -72,27 +72,37 @@ func claimViolations(def model.Definition) []string {
 	for _, schema := range def.Scheme.Schemas {
 		for _, c := range schema.Claims {
 			where := fmt.Sprintf("%s %s %s", def.Scheme.ID, schema.Format, c.DataIdentifier)
-			if !validValueType[c.ValueType] {
-				violations = append(violations, fmt.Sprintf("%s: valueType %q is not known", where, c.ValueType))
-			}
-			if c.Source != model.SourceSubject && c.Source != model.SourceIssuer {
-				violations = append(violations, fmt.Sprintf("%s: source %q is not known", where, c.Source))
-			}
-			if c.Value != "" && c.Source != model.SourceIssuer {
-				violations = append(violations, fmt.Sprintf("%s: a fixed value needs source issuer", where))
-			}
-			if c.Value != "" && len(c.Enum) > 0 && !contains(c.Enum, c.Value) {
-				violations = append(violations, fmt.Sprintf("%s: value %q is not in its enum", where, c.Value))
-			}
-			if c.OptOut && (c.Presence != model.PresenceMandatory || c.Source != model.SourceSubject) {
-				violations = append(violations, fmt.Sprintf("%s: optOut is only for a mandatory subject claim", where))
-			}
+			violations = append(violations, claimFieldViolations(where, c)...)
 			s := shape{c.ValueType, c.Source, c.Value}
 			if prev, ok := seen[c.DataIdentifier]; ok && prev != s {
 				violations = append(violations, fmt.Sprintf("%s: valueType, source or value differs from another format", where))
 			}
 			seen[c.DataIdentifier] = s
 		}
+	}
+	return violations
+}
+
+// claimFieldViolations checks the fields of one claim.
+func claimFieldViolations(where string, c model.ClaimDefinition) []string {
+	var violations []string
+	add := func(format string, args ...any) {
+		violations = append(violations, where+": "+fmt.Sprintf(format, args...))
+	}
+	if !validValueType[c.ValueType] {
+		add("valueType %q is not known", c.ValueType)
+	}
+	if c.Source != model.SourceSubject && c.Source != model.SourceIssuer {
+		add("source %q is not known", c.Source)
+	}
+	if c.Value != "" && c.Source != model.SourceIssuer {
+		add("a fixed value needs source issuer")
+	}
+	if c.Value != "" && len(c.Enum) > 0 && !contains(c.Enum, c.Value) {
+		add("value %q is not in its enum", c.Value)
+	}
+	if c.OptOut && (c.Presence != model.PresenceMandatory || c.Source != model.SourceSubject) {
+		add("optOut is only for a mandatory subject claim")
 	}
 	return violations
 }

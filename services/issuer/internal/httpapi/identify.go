@@ -90,7 +90,7 @@ func (h *Handler) identifyFormFor(session string) ([]claimset.Field, error) {
 }
 
 // formView pairs fields with the entered values and their problems.
-func formView(session string, fields []claimset.Field, input map[string]string, problems map[string]string) identifyView {
+func formView(session string, fields []claimset.Field, input, problems map[string]string) identifyView {
 	view := identifyView{Session: session, Fields: make([]identifyField, len(fields))}
 	for i, f := range fields {
 		names := []string{f.ID}

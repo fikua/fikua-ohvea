@@ -141,25 +141,8 @@ func Parse(fields []Field, input map[string]string) (map[string]any, error) {
 // or a problem.
 func parseField(f Field, input map[string]string) (any, string) {
 	if f.Type == registryclient.ValuePlace {
-		place := map[string]string{}
-		for i, name := range f.PlaceParts() {
-			if v := strings.TrimSpace(input[name]); v != "" {
-				place[placeParts[i]] = v
-			}
-		}
-		if c, ok := place["country"]; ok {
-			c = strings.ToUpper(c)
-			if !countryRE.MatchString(c) {
-				return nil, "country must be an ISO 3166-1 alpha-2 code"
-			}
-			place["country"] = c
-		}
-		if len(place) == 0 {
-			return nil, ""
-		}
-		return place, ""
+		return parsePlace(f, input)
 	}
-
 	raw := strings.TrimSpace(input[f.ID])
 	if raw == "" {
 		return nil, ""
@@ -167,7 +150,34 @@ func parseField(f Field, input map[string]string) (any, string) {
 	if len(f.Enum) > 0 && !contains(f.Enum, raw) {
 		return nil, "not an allowed value"
 	}
-	switch f.Type {
+	return parseScalar(f.Type, raw)
+}
+
+// parsePlace reads the parts of a place: at least one, the country as an
+// ISO 3166-1 alpha-2 code.
+func parsePlace(f Field, input map[string]string) (any, string) {
+	place := map[string]string{}
+	for i, name := range f.PlaceParts() {
+		if v := strings.TrimSpace(input[name]); v != "" {
+			place[placeParts[i]] = v
+		}
+	}
+	if len(place) == 0 {
+		return nil, ""
+	}
+	if c, ok := place["country"]; ok {
+		c = strings.ToUpper(c)
+		if !countryRE.MatchString(c) {
+			return nil, "country must be an ISO 3166-1 alpha-2 code"
+		}
+		place["country"] = c
+	}
+	return place, ""
+}
+
+// parseScalar reads one non-empty text value of type t.
+func parseScalar(t registryclient.ValueType, raw string) (any, string) {
+	switch t {
 	case registryclient.ValueDate:
 		if _, err := time.Parse(time.DateOnly, raw); err != nil || !dateRE.MatchString(raw) {
 			return nil, "must be a date YYYY-MM-DD"
@@ -186,18 +196,24 @@ func parseField(f Field, input map[string]string) (any, string) {
 		}
 		return c, ""
 	case registryclient.ValueCountries:
-		var list []string
-		for _, c := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
-			c = strings.ToUpper(c)
-			if !countryRE.MatchString(c) {
-				return nil, "each entry must be an ISO 3166-1 alpha-2 code"
-			}
-			list = append(list, c)
-		}
-		return list, ""
+		return parseCountries(raw)
 	default:
 		return raw, ""
 	}
+}
+
+// parseCountries reads a list of country codes separated by commas,
+// semicolons or spaces.
+func parseCountries(raw string) (any, string) {
+	var list []string
+	for _, c := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
+		c = strings.ToUpper(c)
+		if !countryRE.MatchString(c) {
+			return nil, "each entry must be an ISO 3166-1 alpha-2 code"
+		}
+		list = append(list, c)
+	}
+	return list, ""
 }
 
 func contains(list []string, v string) bool {

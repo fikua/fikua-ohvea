@@ -37,7 +37,7 @@ func newASFixture(t *testing.T) *asFixture {
 	}
 	verifier := accesstoken.New(base, base, keys, noRevocations{})
 	return &asFixture{
-		svc:    NewService(base, nil, session.NewStore(), NewStore(), nil, verifier, pidCatalogue{}, claimset.Issuer{Authority: "Test PID Provider", Country: "ES"}),
+		svc:    NewService(base, nil, session.NewStore(), NewStore(), nil, verifier, Credentials{Catalogue: pidCatalogue{}, Issuer: claimset.Issuer{Authority: "Test PID Provider", Country: "ES"}}),
 		minter: oauth2.NewMinter(key, base, base),
 		dpop:   oauth2test.NewKey(t),
 	}

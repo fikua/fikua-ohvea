@@ -57,14 +57,15 @@
                         {{end}}
                     </fieldset>
                     {{else}}
-                    <label class="form-label" for="field-{{.ID}}">{{.Label}}{{if not .Required}} (optional){{end}}</label>
+                    {{$id := printf "field-%s" .ID}}
+                    <label class="form-label" for="{{$id}}">{{.Label}}{{if not .Required}} (optional){{end}}</label>
                     {{if .Enum}}
-                    <select class="form-input{{if .Problem}} form-input--error{{end}}" id="field-{{.ID}}" name="{{.ID}}"{{if .Required}} required{{end}}>
+                    <select class="form-input{{if .Problem}} form-input--error{{end}}" id="{{$id}}" name="{{.ID}}"{{if .Required}} required{{end}}>
                         <option value="">—</option>
                         {{range .Enum}}<option value="{{.}}"{{if eq . ($f.Value $f.ID)}} selected{{end}}>{{.}}</option>{{end}}
                     </select>
                     {{else}}
-                    <input class="form-input{{if .Problem}} form-input--error{{end}}" id="field-{{.ID}}" name="{{.ID}}" value="{{.Value .ID}}"
+                    <input class="form-input{{if .Problem}} form-input--error{{end}}" id="{{$id}}" name="{{.ID}}" value="{{.Value .ID}}"
                         {{if .IsDate}}type="date"{{else if .IsInteger}}type="number" step="1"{{else}}type="text"{{end}}
                         {{if .IsCountry}}maxlength="2" placeholder="ES"{{end}}{{if .IsCountries}}placeholder="ES, FR"{{end}}{{if .Required}} required{{end}}>
                     {{if .IsCountries}}<p class="form-hint">One or more 2-letter country codes (ISO 3166-1), separated by commas.</p>{{end}}
