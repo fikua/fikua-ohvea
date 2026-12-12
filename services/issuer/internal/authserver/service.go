@@ -348,8 +348,8 @@ func authCodeMetadata(recordID string, params map[string]string) map[string]any 
 	return metadata
 }
 
-// ResolveIdentifyScope is a non-destructive lookup for GET
-// /identify/claims: given a pending-authorization session token (minted
+// ResolveIdentifyScope is a non-destructive lookup for the identification
+// page: given a pending-authorization session token (minted
 // by HandleAuthorize's identify-redirect branch), returns the
 // credential_configuration_id the identification form should collect
 // claims for.

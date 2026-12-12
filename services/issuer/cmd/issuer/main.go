@@ -1,13 +1,12 @@
-// Command issuer runs the Fikua Lab Issuer: an OID4VCI credential issuer
-// with its own OAuth 2.0 Authorization Server in-process, serving its JSON
-// API, the end-user identification UI and its issuance UI from a single Go
-// binary.
+// Command issuer runs the Fikua Ohvea Issuer: an OID4VCI credential issuer
+// with its own OAuth 2.0 Authorization Server in-process. It serves its JSON
+// API and the identification page of its authorization flow. The issuer
+// portal is a separate frontend (web/issuer-portal).
 package main
 
 import (
 	"context"
 	"database/sql"
-	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -28,7 +27,6 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/telemetry"
-	"github.com/fikua/fikua-ohvea/services/issuer/internal/webui"
 	"github.com/fikua/fikua-ohvea/services/issuer/web"
 )
 
@@ -105,14 +103,8 @@ func main() {
 	sessions := session.NewStore()
 	issuanceService := issuance.NewService(cfg.BaseURL, issuerKey, sessions, issuances, issuances.(issuance.StatusListStore), tokens)
 
-	staticFS, err := fs.Sub(web.StaticFS, "static")
-	if err != nil {
-		log.Fatalf("static assets: %v", err)
-	}
-
 	mux := http.NewServeMux()
 	httpapi.NewHandler(cfg.BaseURL, cache, cfg.IssuableSchemes, issuerKey, issuanceService, authServer, asKey, web.OpenAPISpec).Routes(mux)
-	webui.NewHandler(staticFS, cfg.BasePath).Routes(mux)
 
 	log.Printf("fikua-lab-issuer listening on %s (issuing %d/%d configured schemes; %d total in catalogue from %s)", cfg.Addr, foundSchemes, len(cfg.IssuableSchemes), len(cache.All()), cfg.AttestationRegistryURL)
 	if err := http.ListenAndServe(cfg.Addr, telemetry.HTTPHandler(httpapi.WithCORS(mux))); err != nil {

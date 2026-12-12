@@ -15,6 +15,10 @@
 // S1-S8: Main application
 (() => {
     const WALLET_URL = 'https://ohvea-wallet.fikua.com';
+    // The issuer API. This portal is served from Cloudflare
+    // (ohvea-issuer-portal.fikua.com) and calls the issuer cross-origin;
+    // the issuer answers with CORS headers.
+    const ISSUER_URL = 'https://ohvea-issuer.fikua.com';
 
     // S1: Helpers
     function esc(str) {
@@ -24,16 +28,13 @@
         return div.innerHTML;
     }
 
-    // This UI is served by the same Go binary that serves the API, at the
-    // root of its own hostname (ohvea-issuer.fikua.com) — no Worker, no path
-    // prefix, same pattern as fikua-lab-attestation-registry.
     async function api(method, path, body) {
         const opts = { method, headers: {} };
         if (body) {
             opts.headers['Content-Type'] = 'application/json';
             opts.body = JSON.stringify(body);
         }
-        const res = await fetch(path, opts);
+        const res = await fetch(ISSUER_URL + path, opts);
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));
             throw new Error(err.error_description || err.error || `HTTP ${res.status}`);

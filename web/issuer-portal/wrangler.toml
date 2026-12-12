@@ -1,0 +1,15 @@
+# Cloudflare Workers, static assets only (fikua-docs ADR 0008 and the frontend
+# exception of ADR 0019): every frontend is served from Cloudflare, every
+# backend from the VPS. No Worker code: Cloudflare serves public/ from its edge.
+#
+# Deployed by the CI of this monorepo (.github/workflows/ci.yml) with the
+# shared workflow worker-deploy.yml, which runs `wrangler deploy` here.
+name = "fikua-ohvea-issuer-portal"
+compatibility_date = "2026-12-12"
+
+routes = [
+  { pattern = "ohvea-issuer-portal.fikua.com", custom_domain = true },
+]
+
+[assets]
+directory = "./public"

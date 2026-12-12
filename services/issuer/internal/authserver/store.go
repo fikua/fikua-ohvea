@@ -272,8 +272,8 @@ func (s *Store) StorePendingAuth(params map[string]string) string {
 }
 
 // GetPendingAuth is a non-destructive lookup of a pending authorization's
-// params — used by GET /identify/claims, which a page may legitimately
-// reload before ever submitting.
+// params — used to render the identification page, which a browser may
+// reload, and to check its form before the session is consumed.
 func (s *Store) GetPendingAuth(token string) (params map[string]string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

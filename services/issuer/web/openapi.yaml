@@ -385,10 +385,14 @@ paths:
         "400":
           $ref: "#/components/responses/OAuthError"
 
-  /identify/claims:
+  /identify/:
     get:
-      summary: Claim metadata for a pending identification session
-      operationId: identifyClaims
+      summary: Identification page of a pending authorization
+      description: >-
+        Browser-facing HTML page, rendered on the server without
+        JavaScript. Its form posts to `/identify/complete` or
+        `/identify/reject`. Errors render an HTML page, not JSON.
+      operationId: identifyPage
       parameters:
         - name: session
           in: query
@@ -396,74 +400,78 @@ paths:
           schema: { type: string }
       responses:
         "200":
-          description: The target credential configuration and its claim metadata.
+          description: The identification form.
           content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  credential_configuration_id: { type: string }
-                  claims: { type: array, items: { type: object } }
+            text/html:
+              schema: { type: string }
+        "400":
+          description: An HTML error page (unknown or expired session).
+          content:
+            text/html:
+              schema: { type: string }
 
   /identify/complete:
     post:
-      summary: Complete an identification session
+      summary: Complete an identification session (form submit)
       description: >-
-        Sets the `fikua_as_identified` cookie
-        (`Path=/oid4vci/v1/authorize`, `HttpOnly`, `SameSite=Lax`,
-        `MaxAge=60`) and returns a redirect back to `/authorize` — not
-        the client's own redirect_uri (FAPI 2.0 §5.3.2.2 Note 3).
+        Takes only the claims of the form; other fields are ignored. Sets
+        the `fikua_as_identified` cookie (`Path=/oid4vci/v1/authorize`,
+        `HttpOnly`, `SameSite=Lax`, `MaxAge=60`) and redirects back to
+        `/authorize`, not to the client's own redirect_uri (FAPI 2.0
+        §5.3.2.2 Note 3). A missing required claim renders the form again
+        with status 422.
       operationId: identifyComplete
       requestBody:
         required: true
         content:
-          application/json:
+          application/x-www-form-urlencoded:
             schema:
               type: object
               required: [session]
               properties:
                 session: { type: string }
-                credential_data: { type: object }
-                source_type: { type: string }
-                source_ref: { type: string }
+              additionalProperties: { type: string }
       responses:
-        "200":
-          description: Redirect target for the frontend to navigate to.
+        "303":
+          description: Redirect back to `/oid4vci/v1/authorize`.
           headers:
             Set-Cookie:
               schema: { type: string }
+        "422":
+          description: The form again, with the missing fields marked.
           content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  redirect: { type: string }
+            text/html:
+              schema: { type: string }
+        "400":
+          description: An HTML error page.
+          content:
+            text/html:
+              schema: { type: string }
 
   /identify/reject:
     post:
       summary: Deny access for a pending identification session
       description: >-
-        Returns a redirect carrying `error=access_denied`
+        Redirects to the client's redirect_uri with `error=access_denied`
         (RFC 6749 §4.1.2.1) instead of an authorization code.
       operationId: identifyReject
       requestBody:
         required: true
         content:
-          application/json:
+          application/x-www-form-urlencoded:
             schema:
               type: object
               required: [session]
               properties:
                 session: { type: string }
       responses:
-        "200":
-          description: Redirect target for the frontend to navigate to.
+        "303":
+          description: Redirect to the client's redirect_uri.
+        "400":
+          description: An HTML error page.
           content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  redirect: { type: string }
+            text/html:
+              schema: { type: string }
 
 components:
   parameters:
