@@ -41,7 +41,7 @@ type authorizationRequest struct {
 // check this Verifier's identity against the leaf certificate's SAN, so a
 // request signed without one is a request no wallet can trust. HAIP §6.1.1
 // forbids the trust anchor's own certificate from appearing in x5c, which
-// cscclient.Signer.LeafDER already handles upstream.
+// crypto.LoadAccessCertificate already handles upstream.
 func (s *Service) signRequestObject(req authorizationRequest) (string, error) {
 	now := time.Now()
 

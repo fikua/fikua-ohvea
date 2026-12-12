@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 
-	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/config"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/health"
@@ -65,45 +64,30 @@ func main() {
 	}
 }
 
-// loadVerifier builds the OID4VP Verifier, or returns nil when no Fikua DSS
-// is configured — in which case the /oid4vp/v1/* endpoints are simply not
-// registered (see httpapi.Handler.Routes).
+// loadVerifier builds the OID4VP Verifier, or returns nil when no access key
+// (access-key.pem in the certificates directory) is present — in which case
+// the /oid4vp/v1/* endpoints are simply not registered (see
+// httpapi.Handler.Routes).
 //
 // Nil rather than a local-key fallback because there is no useful degraded
-// mode here: a Request Object signed by a self-signed local key is one no
-// wallet will act on, so the endpoints would exist only to fail at the last
-// step of a flow a human already started. Not registering them at all makes
-// the misconfiguration a 404 at the first call instead. Once the DSS *is*
-// configured, every failure below is fatal — a Verifier that cannot reach
-// its signing credential at boot will not acquire one later.
+// mode here: a Request Object signed by a key without an access certificate
+// is one no wallet will act on, so the endpoints would exist only to fail at
+// the last step of a flow a human already started. Not registering them at
+// all makes the misconfiguration a 404 at the first call instead. Once the
+// key is present, every failure below is fatal — a key that does not match
+// its certificate, or a certificate that does not cover the Verifier's host,
+// will not fix itself later.
 func loadVerifier(cfg config.Config, sessions *session.Store) (*verifier.Service, error) {
-	if cfg.DSSURL == "" {
-		log.Printf("no FIKUA_DSS_URL configured — OID4VP Verifier endpoints (%s/*) are disabled", verifier.APIPrefix)
+	if !fikuacrypto.AccessKeyExists(cfg.CertsDir) {
+		log.Printf("no %s in %s — OID4VP Verifier endpoints (%s/*) are disabled", fikuacrypto.AccessKeyFile, cfg.CertsDir, verifier.APIPrefix)
 		return nil, nil
 	}
 
-	log.Printf("OID4VP Request Objects signed via Fikua DSS at %s (credential=%s)", cfg.DSSURL, cfg.DSSVerifierCredentialID)
-	client := cscclient.New(cscclient.Config{
-		BaseURL:            cfg.DSSURL,
-		ClientID:           cfg.DSSClientID,
-		ClientSecret:       cfg.DSSClientSecret,
-		CredentialID:       cfg.DSSVerifierCredentialID,
-		CredentialPassword: cfg.DSSCredentialPassword,
-	})
-	signer, err := cscclient.NewSigner(context.Background(), client)
+	signingKey, err := fikuacrypto.LoadAccessCertificate(cfg.CertsDir, cfg.VerifierBaseURL)
 	if err != nil {
 		return nil, err
 	}
-	leafDER, err := signer.LeafDER(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	// Only the leaf goes into x5c — see cscclient.Signer.LeafDER.
-	signingKey, err := fikuacrypto.NewRequestSigningKey(signer, [][]byte{leafDER})
-	if err != nil {
-		return nil, err
-	}
-	log.Printf("OID4VP Verifier ready (request signing kid=%s)", signingKey.KID())
+	log.Printf("OID4VP Verifier ready (access certificate loaded, request signing kid=%s)", signingKey.KID())
 
 	return verifier.NewService(cfg.VerifierBaseURL, signingKey, sessions, ""), nil
 }

@@ -171,10 +171,6 @@
 
                     <!-- Issuer -> DSS -->
                     <path d="M460 100 Q 560 190 578 268" class="arch-edge arch-edge--sign" marker-end="url(#arrow)"/>
-
-                    <!-- Verifier -> DSS -->
-                    <path d="M475 296 L578 296" class="arch-edge arch-edge--sign" marker-end="url(#arrow)"/>
-                    <text x="500" y="288" class="arch-edge-label">sign</text>
                 </svg>
             </div>
             <p class="arch-note">The OAuth2 Authorization Server lives inside the Issuer (<code>ohvea-issuer.fikua.com</code>): the wallet discovers it from the Issuer metadata, and in the authorization-code flow it authenticates the citizen by asking the Relying Party (<code>ohvea-relying-party.fikua.com</code>) to verify a wallet presentation.</p>

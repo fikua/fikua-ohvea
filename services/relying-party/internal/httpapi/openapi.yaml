@@ -5,7 +5,7 @@ info:
   description: |
     OID4VP Verifier and OpenID Provider (OpenID Connect bridge) for the
     Fikua Lab EUDI Wallet ecosystem. The Verifier endpoints below are only
-    served when a Fikua DSS signing credential is configured; the OpenID
+    served when the Verifier's access certificate is configured; the OpenID
     Provider's /oidc/v1/* routes are served by the OIDC library and are
     not described here.
 
@@ -27,7 +27,7 @@ tags:
   - name: oid4vp-verifier
     description: >-
       OID4VP Verifier endpoints. Only served when this deployment has a
-      Fikua DSS signing credential configured (`FIKUA_DSS_URL`) — absent
+      access certificate configured (`access-key.pem` in `FIKUA_CERTS_DIR`) — absent
       that, these paths 404.
 
 paths:

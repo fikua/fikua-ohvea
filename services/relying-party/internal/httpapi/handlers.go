@@ -14,8 +14,8 @@ import (
 
 // Handler serves the Verifier's JSON API.
 type Handler struct {
-	// verifier is nil when no OID4VP Verifier signing credential is
-	// configured (no FIKUA_DSS_URL) — in that case Routes registers no
+	// verifier is nil when no OID4VP Verifier access certificate is
+	// configured (no access-key.pem) — in that case Routes registers no
 	// /oid4vp/v1/* endpoints at all, rather than serving ones that would
 	// fail on their first signature. See cmd/idp/main.go.
 	verifier *verifier.Service
