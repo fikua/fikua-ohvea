@@ -45,10 +45,6 @@ LoTL of ~400 CAs; see ADR 0008r1).
 │   ├── style.css
 │   ├── favicon.svg
 │   └── shared/                 Vendored shared assets (error pages)
-├── src/index.ts                Legacy Cloudflare Worker (kept for reference)
-├── wrangler.toml               Legacy Worker config (kept for reference)
-├── tsconfig.json
-└── package.json
 ```
 
 ## Local development
