@@ -1,10 +1,9 @@
 // Package crypto provides this service's EC P-256/ES256 signing keys: the
 // OpenID Provider's local ID Token key (loaded from PEM files), the
-// OID4VP Verifier's remote Request Object key, and the per-session
-// response-encryption keys.
+// OID4VP Verifier's Request Object key (its access certificate, see
+// LoadAccessCertificate), and the per-session response-encryption keys.
 //
-// The ID Token key is a plain local key with a thumbprint kid: no remote
-// (Fikua DSS / CSC) backend and no x5c chain, since nothing outside this
+// The ID Token key is a plain local key with a thumbprint kid: no x5c chain, since nothing outside this
 // ecosystem validates it against an eIDAS trust anchor.
 package crypto
 

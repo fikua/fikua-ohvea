@@ -76,11 +76,10 @@ func NewTestSigningKey(t tHelper) *SigningKey {
 // NewTestRequestSigningKey builds a *RequestSigningKey backed by a fresh
 // in-memory ECDSA P-256 key and a self-signed leaf certificate — the
 // Verifier's Algorithm() is fixed at ES256 (ECDSA/P-256/SHA-256), so this
-// is the only key shape it accepts. Stands in for the DSS-issued key
-// every real deployment uses (see RequestSigningKey's own doc comment on
-// why there is no local-PEM alternative in production). Shared by
-// internal/httpapi and internal/oidcserver's test suites, both of which
-// need a Verifier request-signing key with no real DSS involved.
+// is the only key shape it accepts. Stands in for the access
+// certificate key every real deployment uses (see LoadAccessCertificate).
+// Shared by internal/httpapi and internal/oidcserver's test suites, both of
+// which need a Verifier request-signing key.
 func NewTestRequestSigningKey(t tHelper) *RequestSigningKey {
 	t.Helper()
 	priv := generateTestECKey(t)

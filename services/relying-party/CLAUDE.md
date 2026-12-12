@@ -15,8 +15,8 @@ end-user identification UI) runs in-process inside the Credential Issuer,
 ## Status
 
 Verifier and OpenID Provider are implemented. The Verifier is only wired
-when `FIKUA_DSS_URL` is set (its Request Objects are signed by a Fikua DSS
-credential); the OpenID Provider only when `OIDC_CLIENTS_PATH` is set and
+when `access-key.pem` is in `FIKUA_CERTS_DIR` (its Request Objects are signed
+with the key of its own access certificate, `access-cert.pem`); the OpenID Provider only when `OIDC_CLIENTS_PATH` is set and
 requires the Verifier.
 
 **Not done:** issuer trust validation against LOTL/LoTE — see
@@ -50,9 +50,10 @@ The OpenID Provider routes are mounted directly by `cmd/idp`
 - `gofmt` and `go vet` clean before every commit.
 - No framework beyond what the OIDC library needs — standard library
   (`net/http`) otherwise.
-- ID Token key: one local EC PEM, no ephemeral fallback, and explicitly
-  **not** via the Fikua DSS. The Verifier's Request Object key is the
-  DSS-held one (eIDAS-relevant); don't merge the two.
+- ID Token key (`idp-key.pem`): one local EC PEM, no ephemeral fallback. The
+  Verifier's Request Object key is the key of its access certificate
+  (`access-key.pem` + `access-cert.pem`, held by this service, never by a
+  signing service); don't merge the two.
 - Services in this monorepo do not import each other (`scripts/check-imports.sh`);
   small shared pieces are duplicated until extracted to `pkg/`.
 

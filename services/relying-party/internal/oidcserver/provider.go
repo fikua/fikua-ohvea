@@ -39,13 +39,13 @@ type Server struct {
 // Relying Parties are configured, so nothing under BasePath is
 // registered at all (see cmd/idp/main.go), the same "absent config means
 // absent feature, not a degraded one" stance internal/verifier's own
-// loadVerifier already takes for FIKUA_DSS_URL.
+// loadVerifier already takes for the Verifier's access key.
 func New(clientsPath string, signingKey *fikuacrypto.SigningKey, verifierService *verifier.Service, baseURL string) (*Server, error) {
 	if clientsPath == "" {
 		return nil, nil
 	}
 	if verifierService == nil {
-		return nil, fmt.Errorf("oidcserver: OIDC_CLIENTS_PATH is set but no OID4VP Verifier is configured (FIKUA_DSS_URL) — this bridge has no login method without one")
+		return nil, fmt.Errorf("oidcserver: OIDC_CLIENTS_PATH is set but no OID4VP Verifier is configured (access-key.pem) — this bridge has no login method without one")
 	}
 
 	registry, err := oidcclients.Load(clientsPath)

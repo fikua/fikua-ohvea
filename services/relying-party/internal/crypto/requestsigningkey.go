@@ -10,25 +10,22 @@ import (
 )
 
 // RequestSigningKey is the OID4VP Verifier's Request Object (JAR, RFC 9101)
-// signing key: a crypto.Signer — in every real deployment a
-// cscclient.Signer delegating to the Fikua DSS — plus the leaf certificate
-// that goes into the JWS x5c header.
+// signing key: a crypto.Signer plus the certificate chain that goes into the
+// JWS x5c header. In a deployment it is the private key of the relying
+// party's own wallet-relying-party access certificate, loaded by
+// LoadAccessCertificate.
 //
 // The Go counterpart of the Java verifier's crypto.SigningKey interface
 // (kid()/x5cChain()/signJwt()), narrowed to what the OID4VP Verifier
 // actually needs.
 //
-// Deliberately a separate type from SigningKey above, and the one place in
-// this service where a remote (DSS) key is the *only* supported option.
-// The distinction is who checks the signature: SigningKey signs access
-// tokens the Credential Issuer verifies against a JWK Set we publish
-// ourselves, so a plain local key is enough trust. This key signs
-// Authorization Requests a *wallet* checks before releasing a holder's
-// attributes, against the certificate's SAN and its chain — trust that
-// only exists if the private key lives in the DSS's HSM behind a real
-// certificate, not in a PEM file next to the binary. Hence no
-// LoadFromPEM sibling here: there is nothing a self-signed local key
-// could prove to a wallet.
+// Deliberately a separate type from SigningKey above. The distinction is who
+// checks the signature: SigningKey signs ID Tokens that a Relying Party
+// verifies against a JWK Set we publish ourselves, so a plain local key is
+// enough trust. This key signs Authorization Requests a *wallet* checks
+// before releasing a holder's attributes, against the access certificate's
+// SAN and its chain to a trust anchor listed in the LoTE of access
+// certificate providers.
 type RequestSigningKey struct {
 	kid      string
 	signer   crypto.Signer
@@ -37,7 +34,7 @@ type RequestSigningKey struct {
 
 // NewRequestSigningKey builds a RequestSigningKey from signer and its
 // leaf-first DER certificate chain (which must exclude the trust anchor,
-// per HAIP §6.1.1 — see cscclient.Signer.LeafDER). The kid is the RFC 7638
+// per HAIP §6.1.1). The kid is the RFC 7638
 // SHA-256 thumbprint of the public key, never a random value, so the same
 // credential always presents the same kid across restarts.
 func NewRequestSigningKey(signer crypto.Signer, certChainDER [][]byte) (*RequestSigningKey, error) {

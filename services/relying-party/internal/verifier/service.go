@@ -84,7 +84,7 @@ type Service struct {
 // visible origin — its host becomes the client_id wallets check the
 // Request Object's certificate against, and it prefixes the request_uri and
 // response_uri wallets call back on. signingKey signs the Request Object
-// (see crypto.RequestSigningKey on why it must be a DSS-held key). A
+// (the key of the Verifier's access certificate, see crypto.LoadAccessCertificate). A
 // response-encryption key is no longer a Service-level dependency: OID4VP
 // §8.3 / HAIP §5.5 require a fresh one per Authorization Request, so
 // CreateSession generates one per session instead (see
@@ -649,8 +649,8 @@ func (s *Service) clientID() (string, error) {
 
 // certHash is `x509_hash:` plus base64url(SHA-256(leaf DER)) — this
 // Verifier's Client Identifier per HAIP §5 / OID4VP §5.9.3. Derived from
-// the signing key alone, which is why that key has to be a real
-// DSS-issued certificate: a self-signed one would make every session's
+// the signing key alone, which is why that key has to come with a real
+// access certificate: a self-signed one would make every session's
 // client_id valid only to a wallet that already trusts this exact
 // throwaway cert.
 func (s *Service) certHash() (string, error) {

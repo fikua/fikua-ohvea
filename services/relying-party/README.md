@@ -31,11 +31,17 @@ openssl ecparam -genkey -name prime256v1 -noout -out certs/idp-key.pem
 | `ADDR` | `:8080` | listen address |
 | `FIKUA_BASE_URL` | `https://ohvea-relying-party.fikua.com` | this service's own URL: base of the OpenID Provider issuer (`/oidc/v1`) and default of `FIKUA_VERIFIER_BASE_URL` |
 | `FIKUA_VERIFIER_BASE_URL` | `FIKUA_BASE_URL` | the Verifier's identifier (host becomes the `client_id`; prefixes `request_uri`/`response_uri`) |
-| `FIKUA_CERTS_DIR` | `./certs` | holds `idp-key.pem` (ID Token signing key) |
-| `FIKUA_DSS_URL` | *(unset)* | Fikua DSS that signs OID4VP Request Objects; unset disables the whole `/oid4vp/v1/*` Verifier |
-| `FIKUA_DSS_CLIENT_ID`, `FIKUA_DSS_CLIENT_SECRET`, `FIKUA_DSS_CREDENTIAL_PASSWORD` | *(unset)* | DSS tenant credentials |
-| `FIKUA_DSS_VERIFIER_CREDENTIAL_ID` | `fikua-verifier-001` | DSS credential used by the Verifier |
-| `OIDC_CLIENTS_PATH` | *(unset)* | path to the OpenID Connect Relying Party registry YAML (see `oidcclients.yaml.example`) — unset disables the whole `/oidc/v1/*` bridge; requires `FIKUA_DSS_URL` also be set |
+| `FIKUA_CERTS_DIR` | `./certs` | key material: `idp-key.pem` (OpenID Provider ID Token key, required); `access-key.pem` + `access-cert.pem` (Verifier, see below) |
+| `OIDC_CLIENTS_PATH` | *(unset)* | path to the OpenID Connect Relying Party registry YAML (see `oidcclients.yaml.example`) — unset disables the whole `/oidc/v1/*` bridge; requires the Verifier (`access-key.pem`) |
+
+### Verifier access certificate
+
+The Verifier signs its Request Objects (JAR) with the private key of its own wallet-relying-party access certificate (ETSI TS 119 411-8), which the service holds itself:
+
+- `access-key.pem`: EC P-256 private key (PKCS#8 or SEC 1). If absent, the `/oid4vp/v1/*` routes are not registered.
+- `access-cert.pem`: PEM chain, leaf first, then any intermediates. The trust anchor (the access-certificate provider's CA, listed in the LoTE) must not be in it (HAIP 6.1.1). It becomes the `x5c` header, and the `client_id` is `x509_hash:` of the leaf.
+
+At start-up the service fails if the key does not match the leaf, the leaf is not valid now, it lacks `digitalSignature`, or its DNS SANs do not include the host of `FIKUA_VERIFIER_BASE_URL`.
 
 ## API
 
@@ -44,7 +50,7 @@ OpenAPI 3.0 spec (Verifier endpoints) at
 and browsable at `/swagger`.
 
 - `GET /health` — health check.
-- `POST /oid4vp/v1/session` — create a verification session (Verifier; only when `FIKUA_DSS_URL` is set).
+- `POST /oid4vp/v1/session` — create a verification session (Verifier; only when `access-key.pem` is present).
 - `GET|POST /oid4vp/v1/request/{id}` — the signed Request Object a wallet fetches.
 - `POST /oid4vp/v1/response` — the wallet's `direct_post` / `direct_post.jwt` response.
 - `GET /oid4vp/v1/result/{id}` — verification result, polled by the verification frontend.

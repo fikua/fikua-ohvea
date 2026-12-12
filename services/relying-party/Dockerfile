@@ -10,8 +10,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/idp ./services/rel
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/healthcheck ./services/relying-party/cmd/healthcheck
 
 FROM scratch
-# Needed for outbound HTTPS to the Fikua DSS (Request Object signing) —
-# this service makes outbound TLS calls, so it can't skip CA certs.
+# Outbound HTTPS (status list fetches) needs CA certs.
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/idp /idp
 COPY --from=build /out/healthcheck /healthcheck
