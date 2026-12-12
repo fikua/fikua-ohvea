@@ -104,22 +104,6 @@ lists:
           name: Sandbox registration certificate issuance (TEST)
           certificate: certs/registration-certificate-provider-seal.pem
 
-  - name: rulebook-padro-barcelona
-    profile: rulebook-eaa-providers
-    title: Sandbox EAA Providers of the rulebook urn:fikua:padro:barcelona:1 (TEST)
-    entities:
-      - name: Sandbox EAA Provider (TEST)
-        organization_identifier: NTRES-SANDBOXEAA
-        country: ES
-        address: *address
-        email: hola@fikua.com
-        phone: "tel:+34000000000"
-        information_urls:
-          - https://fikua.com/
-        service:
-          name: Sandbox EAA issuance (TEST)
-          certificate: certs/eaa-provider-seal.pem
-
   - name: lists
     profile: list-of-lists
     title: Sandbox List of Lists of Trusted Entities (TEST)

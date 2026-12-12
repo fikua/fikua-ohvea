@@ -37,7 +37,7 @@ func builder(t *testing.T) *build.Builder {
 func TestEveryListIsDefinedAndBuilds(t *testing.T) {
 	b := builder(t)
 	want := []string{"pid-providers", "pub-eaa-providers", "wallet-providers", "access-certificate-providers",
-		"registration-certificate-providers", "rulebook-padro-barcelona", "lists"}
+		"registration-certificate-providers", "lists"}
 	var got []string
 	for _, d := range b.Lists() {
 		got = append(got, d.Name)
@@ -68,9 +68,6 @@ func TestAnnexFixedValues(t *testing.T) {
 			etsi + "/WRPACProvidersList/schemerules/EU", etsi + "/SvcType/WRPAC/Issuance", etsi + "/ListOfTrustedEntities/WRPACProvider/ES", true},
 		{"registration-certificate-providers", etsi + "/LoTEType/EUWRPRCProvidersList", etsi + "/WRPRCrovidersList/StatusDetn/EU",
 			etsi + "/WRPRCProvidersList/schemerules/EU", etsi + "/SvcType/WRPRC/Issuance", etsi + "/ListOfTrustedEntities/WRPRCProvider/ES", true},
-		{"rulebook-padro-barcelona", "https://ohvea-trust.fikua.com/lote-type/rulebook-eaa-providers",
-			"https://ohvea-trust.fikua.com/status-determination/rulebook-eaa-providers",
-			"https://ohvea-trust.fikua.com/scheme-rules/rulebook-eaa-providers", "https://ohvea-trust.fikua.com/service-type/eaa-issuance", "", true},
 	}
 	b := builder(t)
 	for _, tc := range tests {

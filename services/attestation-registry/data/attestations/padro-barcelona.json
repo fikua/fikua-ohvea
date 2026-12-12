@@ -9,19 +9,25 @@
       "Reglamento de Población y Demarcación Territorial de las Entidades Locales (RD 1690/1986), art. 53-77",
       "Resolución de 17 de febrero de 2020 (INE/DGCG) sobre gestión del Padrón municipal"
     ],
-    "category": "eaa:eu:non-qualified",
+    "category": "urn:etsi:esi:eaa:eu:pub",
     "revocation": "not_applicable_short_lived",
     "maxValiditySeconds": 86400,
-    "trustAnchorDescription": "Prototype/lab attestation: no production trust anchor infrastructure exists yet. A production issuer of this attestation type would need to publish its trust anchor per ARB_21 (Rulebook template §5) — e.g. via a List of Trusted Entities per ETSI TS 119 602, since this is a non-qualified EAA and therefore not eligible for the LoTL/Trusted List mechanism used by PIDs, QEAAs, and Pub-EAAs.",
+    "trustAnchorDescription": "Electronic attestation of attributes issued by or on behalf of a public sector body responsible for an authentic source (PuB-EAA, Regulation (EU) 2024/1183 Art. 45f): the Ajuntament de Barcelona as the Padró authority. Relying Parties validate the issuer's seal against the List of Trusted Entities of PuB-EAA Providers (ETSI TS 119 602 Annex H; see trustedAuthorities). In this lab the provider is the simulated Sandbox PuB-EAA Provider (TEST) and the list is the Ohvea sandbox list.",
     "proximityUseCaseAnalysis": "This attestation type is only expected to be presented online, via OpenID4VP, to Relying Parties that need to verify municipal residency remotely (e.g. an online administrative procedure, a benefits application, an enrollment form). No production use case identified today requires presenting this attestation to a Relying Party in physical proximity without internet connectivity (e.g. an in-person counter, a police check). Per ARB_02, if such a proximity use case is identified in the future, this Rulebook would need to add mso_mdoc as a supported format, since OpenID4VP — the only presentation protocol available for dc+sd-jwt — requires connectivity.",
-    "dataSeparationStatement": "Per eIDAS 2.0 Art. 45h (applicable to non-qualified EAA providers, not only qualified ones): personal data processed to issue this attestation is not combined with personal data from any other service offered by the issuer (Ajuntament de Barcelona, as the Padró authority) or by Fikua (as the technical issuance/registry provider) or their commercial partners. The attestation issuance pipeline reads only the Padró record needed for the requested attestation and does not persist or cross-reference it against other municipal or third-party datasets."
+    "dataSeparationStatement": "Per eIDAS 2.0 Art. 45h: personal data processed to issue this attestation is not combined with personal data from any other service offered by the issuer (Ajuntament de Barcelona, as the Padró authority) or by Fikua (as the technical issuance/registry provider) or their commercial partners. The attestation issuance pipeline reads only the Padró record needed for the requested attestation and does not persist or cross-reference it against other municipal or third-party datasets."
   },
   "scheme": {
     "id": "urn:fikua:padro:barcelona:1",
     "catalogueId": "f91b64f9-67ce-4c25-85e2-c8acb71c4f0a",
     "version": "0.1",
-    "rulebookUri": "https://ohvea-attestation-registry.fikua.com/rulebooks/urn:fikua:padro:barcelona:1",
-    "trustedAuthorities": [],
+    "rulebookUri": "https://ohvea-explorer.fikua.com/catalogue.html?id=urn:fikua:padro:barcelona:1",
+    "trustedAuthorities": [
+      {
+        "frameworkType": "etsi_tl",
+        "value": "https://ohvea-trust.fikua.com/lote/pub-eaa-providers",
+        "isLoTE": true
+      }
+    ],
     "attestationLoS": "iso_18045_moderate",
     "bindingType": "key",
     "supportedFormats": [
@@ -40,7 +46,7 @@
             "dataType": "string",
             "valueType": "string",
             "source": "issuer",
-            "value": "eaa:eu:non-qualified",
+            "value": "urn:etsi:esi:eaa:eu:pub",
             "presence": "mandatory",
             "disclosability": "MUST NOT",
             "enum": [

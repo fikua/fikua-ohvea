@@ -2,12 +2,13 @@ package config
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestLoadDefaults(t *testing.T) {
-	for _, k := range []string{"ADDR", "FIKUA_BASE_URL", "FIKUA_ATTESTATION_REGISTRY_URL", "FIKUA_ISSUABLE_SCHEMES",
+	for _, k := range []string{"ADDR", "FIKUA_SIGNERS", "FIKUA_BASE_URL", "FIKUA_ATTESTATION_REGISTRY_URL", "FIKUA_ISSUABLE_SCHEMES",
 		"FIKUA_CERTS_DIR", "FIKUA_DSS_URL", "FIKUA_DSS_CLIENT_ID", "FIKUA_DSS_CLIENT_SECRET", "FIKUA_DSS_CREDENTIAL_ID",
 		"FIKUA_DSS_CREDENTIAL_PASSWORD", "FIKUA_DB_URL"} {
 		t.Setenv(k, "")
@@ -35,5 +36,35 @@ func TestLoadReadsTheEnvironment(t *testing.T) {
 	}
 	if want := []string{"a", "b"}; !reflect.DeepEqual(cfg.IssuableSchemes, want) {
 		t.Errorf("IssuableSchemes = %v, want %v (blank entries dropped)", cfg.IssuableSchemes, want)
+	}
+}
+
+func TestSchemeSignersReadTheirCredentials(t *testing.T) {
+	t.Setenv("FIKUA_ISSUABLE_SCHEMES", "urn:eudi:pid:1,urn:fikua:padro:barcelona:1")
+	t.Setenv("FIKUA_DSS_URL", "https://dss.test")
+	t.Setenv("FIKUA_SIGNERS", "urn:fikua:padro:barcelona:1=pub_eaa")
+	for _, k := range []string{"CLIENT_ID", "CLIENT_SECRET", "CREDENTIAL_ID", "CREDENTIAL_PASSWORD"} {
+		t.Setenv("FIKUA_DSS_PUB_EAA_"+k, "v-"+k)
+	}
+	cfg := Load()
+	if err := cfg.ValidateSigners(); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.SchemeSigners) != 1 || cfg.SchemeSigners[0].SchemeID != "urn:fikua:padro:barcelona:1" || cfg.SchemeSigners[0].CredentialID != "v-CREDENTIAL_ID" {
+		t.Errorf("signers = %+v", cfg.SchemeSigners)
+	}
+}
+
+func TestValidateSignersReportsProblems(t *testing.T) {
+	cases := map[string]Config{
+		"not in FIKUA_ISSUABLE_SCHEMES": {DSSURL: "x", SchemeSigners: []SchemeSigner{{SchemeID: "urn:x", Name: "X", ClientID: "a", ClientSecret: "b", CredentialID: "c", CredentialPassword: "d"}}},
+		"are all required":              {DSSURL: "x", IssuableSchemes: []string{"urn:x"}, SchemeSigners: []SchemeSigner{{SchemeID: "urn:x", Name: "X"}}},
+		"needs FIKUA_DSS_URL":           {IssuableSchemes: []string{"urn:x"}, SchemeSigners: []SchemeSigner{{SchemeID: "urn:x", Name: "X", ClientID: "a", ClientSecret: "b", CredentialID: "c", CredentialPassword: "d"}}},
+		"<scheme id>=<NAME>":            {DSSURL: "x", SchemeSigners: []SchemeSigner{{SchemeID: "urn:x"}}},
+	}
+	for want, cfg := range cases {
+		if err := cfg.ValidateSigners(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v", want, err)
+		}
 	}
 }

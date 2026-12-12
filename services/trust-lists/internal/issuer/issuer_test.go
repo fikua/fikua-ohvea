@@ -57,7 +57,7 @@ func TestFirstPassIssuesEveryListAsSequenceOneValidAgainstTheSchema(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 7 {
+	if len(results) != 6 {
 		t.Fatalf("%d results", len(results))
 	}
 	for _, r := range results {

@@ -105,7 +105,8 @@ func main() {
 
 	sessions := session.NewStore()
 	catalogue := credentialconfig.NewCatalogue(cache, cfg.IssuableSchemes)
-	issuanceService := issuance.NewService(cfg.BaseURL, issuerKey, sessions, issuances, issuances.(issuance.StatusListStore), tokens, issuance.Credentials{Catalogue: catalogue, Issuer: issuerIdentity(issuerKey)})
+	issuanceService := issuance.NewService(cfg.BaseURL, issuerKey, sessions, issuances, issuances.(issuance.StatusListStore), tokens,
+		issuance.Credentials{Catalogue: catalogue, Issuer: issuerIdentity(issuerKey), BySchemes: loadSchemeSigners(cfg)})
 
 	mux := http.NewServeMux()
 	httpapi.NewHandler(cfg.BaseURL, cache, cfg.IssuableSchemes, issuerKey, issuanceService, authServer, asKey, web.OpenAPISpec).Routes(mux)
@@ -126,14 +127,19 @@ func loadSigningKey(cfg config.Config) (*fikuacrypto.SigningKey, error) {
 		return fikuacrypto.LoadFromPEM(cfg.CertsDir)
 	}
 
-	log.Printf("signing via Fikua DSS at %s (credential=%s)", cfg.DSSURL, cfg.DSSCredentialID)
-	client := cscclient.New(cscclient.Config{
+	return remoteKey(cscclient.Config{
 		BaseURL:            cfg.DSSURL,
 		ClientID:           cfg.DSSClientID,
 		ClientSecret:       cfg.DSSClientSecret,
 		CredentialID:       cfg.DSSCredentialID,
 		CredentialPassword: cfg.DSSCredentialPassword,
 	})
+}
+
+// remoteKey builds a signing key held by Fikua Sign (CSC v2.1 signHash).
+func remoteKey(csc cscclient.Config) (*fikuacrypto.SigningKey, error) {
+	log.Printf("signing via Fikua Sign at %s (credential=%s)", csc.BaseURL, csc.CredentialID)
+	client := cscclient.New(csc)
 	signer, err := cscclient.NewSigner(context.Background(), client)
 	if err != nil {
 		return nil, err
@@ -189,4 +195,29 @@ func issuerIdentity(key *fikuacrypto.SigningKey) claimset.Issuer {
 	iss := claimset.Issuer{Authority: leaf.Subject.Organization[0], Country: leaf.Subject.Country[0]}
 	log.Printf("issuing_authority=%q issuing_country=%q", iss.Authority, iss.Country)
 	return iss
+}
+
+// loadSchemeSigners builds the signer of each scheme that has its own
+// Fikua Sign credential (FIKUA_SIGNERS). A wrong configuration stops the
+// issuer: signing a scheme with the wrong seal is worse than not starting.
+func loadSchemeSigners(cfg config.Config) map[string]issuance.Signer {
+	if err := cfg.ValidateSigners(); err != nil {
+		log.Fatal(err)
+	}
+	out := make(map[string]issuance.Signer, len(cfg.SchemeSigners))
+	for _, s := range cfg.SchemeSigners {
+		key, err := remoteKey(cscclient.Config{
+			BaseURL:            cfg.DSSURL,
+			ClientID:           s.ClientID,
+			ClientSecret:       s.ClientSecret,
+			CredentialID:       s.CredentialID,
+			CredentialPassword: s.CredentialPassword,
+		})
+		if err != nil {
+			log.Fatalf("loading the signer %s of %s: %v", s.Name, s.SchemeID, err)
+		}
+		out[s.SchemeID] = issuance.Signer{Key: key, Issuer: issuerIdentity(key)}
+		log.Printf("scheme %s signs with %s (kid=%s)", s.SchemeID, s.Name, key.KID())
+	}
+	return out
 }

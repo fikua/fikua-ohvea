@@ -86,7 +86,7 @@ func TestPidMdocTypeIdentifierIsNotASeparateSchemeID(t *testing.T) {
 	}
 }
 
-func TestPadroSchemeIsNonQualifiedEaaBoundToPid(t *testing.T) {
+func TestPadroSchemeIsPubEaaBoundToPid(t *testing.T) {
 	cat := loadBundled(t)
 
 	padro, err := cat.Get("urn:fikua:padro:barcelona:1")
@@ -94,8 +94,8 @@ func TestPadroSchemeIsNonQualifiedEaaBoundToPid(t *testing.T) {
 		t.Fatalf("Get: %v", err)
 	}
 
-	if padro.Rulebook.Category != model.CategoryNonQualifiedEAA {
-		t.Errorf("category = %q, want %q", padro.Rulebook.Category, model.CategoryNonQualifiedEAA)
+	if padro.Rulebook.Category != model.CategoryPubEAA {
+		t.Errorf("category = %q, want %q", padro.Rulebook.Category, model.CategoryPubEAA)
 	}
 
 	schema := padro.Scheme.SchemaFor(model.FormatSDJWTVC)

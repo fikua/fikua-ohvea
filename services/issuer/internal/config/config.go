@@ -3,6 +3,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"time"
@@ -34,8 +35,8 @@ type Config struct {
 	//     attestations are verified against; absent means any
 	//     self-consistent attestation is accepted.
 	CertsDir string
-	// DSSURL, if non-empty, switches this issuer to remote signing via a
-	// Fikua Digital Signature Service (CSC v2.0) instance at this base URL
+	// DSSURL, if non-empty, switches this issuer to remote signing via
+	// Fikua Sign (CSC v2.1) at this base URL
 	// (e.g. "https://dss.fikua.com"), instead of the local
 	// CertsDir/PEM key. DSSClientID/DSSClientSecret authenticate as
 	// one CSC tenant; DSSCredentialID/DSSCredentialPassword identify and
@@ -45,6 +46,10 @@ type Config struct {
 	DSSClientSecret       string
 	DSSCredentialID       string
 	DSSCredentialPassword string
+	// SchemeSigners are the Fikua Sign credentials of the schemes that do
+	// not sign with the default one above (FIKUA_SIGNERS). Every other
+	// issuable scheme, and the status list, use the default credential.
+	SchemeSigners []SchemeSigner
 	// DBURL, if non-empty, switches issuance-record persistence to
 	// Postgres (a Go-native DSN, e.g. "postgres://fikua:pass@fikua-lab-issuer-db:5432/fikua_lab_issuer"
 	// — NOT the JDBC URL format fikua-lab's Java services use). Empty
@@ -68,6 +73,7 @@ func Load() Config {
 		DSSClientSecret:         getenv("FIKUA_DSS_CLIENT_SECRET", ""),
 		DSSCredentialID:         getenv("FIKUA_DSS_CREDENTIAL_ID", ""),
 		DSSCredentialPassword:   getenv("FIKUA_DSS_CREDENTIAL_PASSWORD", ""),
+		SchemeSigners:           schemeSigners(getenv("FIKUA_SIGNERS", "")),
 		DBURL:                   getenv("FIKUA_DB_URL", ""),
 	}
 }
@@ -90,4 +96,74 @@ func getenv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// SchemeSigner is the Fikua Sign credential one scheme signs with: a
+// provider role with its own seal (for example the PuB-EAA provider for the
+// Padro), as its own CSC user.
+type SchemeSigner struct {
+	SchemeID           string
+	Name               string
+	ClientID           string
+	ClientSecret       string
+	CredentialID       string
+	CredentialPassword string
+}
+
+// schemeSigners reads FIKUA_SIGNERS, a comma-separated list of
+// <scheme id>=<NAME>. For each NAME, FIKUA_DSS_<NAME>_CLIENT_ID,
+// _CLIENT_SECRET, _CREDENTIAL_ID and _CREDENTIAL_PASSWORD give the
+// credential. Validate reports what is missing.
+func schemeSigners(v string) []SchemeSigner {
+	var out []SchemeSigner
+	for _, entry := range splitCSV(v) {
+		schemeID, name, _ := strings.Cut(entry, "=")
+		name = strings.ToUpper(strings.TrimSpace(name))
+		prefix := "FIKUA_DSS_" + name + "_"
+		out = append(out, SchemeSigner{
+			SchemeID:           strings.TrimSpace(schemeID),
+			Name:               name,
+			ClientID:           os.Getenv(prefix + "CLIENT_ID"),
+			ClientSecret:       os.Getenv(prefix + "CLIENT_SECRET"),
+			CredentialID:       os.Getenv(prefix + "CREDENTIAL_ID"),
+			CredentialPassword: os.Getenv(prefix + "CREDENTIAL_PASSWORD"),
+		})
+	}
+	return out
+}
+
+// ValidateSigners checks the scheme signers: each one names an issuable
+// scheme once, has a name and all four values, and needs DSSURL.
+func (c Config) ValidateSigners() error {
+	var problems []string
+	seen := map[string]bool{}
+	for _, s := range c.SchemeSigners {
+		switch {
+		case s.SchemeID == "" || s.Name == "":
+			problems = append(problems, "FIKUA_SIGNERS entries are <scheme id>=<NAME>")
+		case !contains(c.IssuableSchemes, s.SchemeID):
+			problems = append(problems, s.SchemeID+" is not in FIKUA_ISSUABLE_SCHEMES")
+		case seen[s.SchemeID]:
+			problems = append(problems, s.SchemeID+" has two signers")
+		case s.ClientID == "" || s.ClientSecret == "" || s.CredentialID == "" || s.CredentialPassword == "":
+			problems = append(problems, "FIKUA_DSS_"+s.Name+"_CLIENT_ID, _CLIENT_SECRET, _CREDENTIAL_ID and _CREDENTIAL_PASSWORD are all required")
+		}
+		seen[s.SchemeID] = true
+	}
+	if len(c.SchemeSigners) > 0 && c.DSSURL == "" {
+		problems = append(problems, "FIKUA_SIGNERS needs FIKUA_DSS_URL")
+	}
+	if len(problems) > 0 {
+		return errors.New("signers: " + strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }

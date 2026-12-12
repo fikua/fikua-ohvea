@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -47,11 +48,20 @@ type Catalogue interface {
 	Resolve(configID string) (registryclient.Definition, *registryclient.FormatSchema, bool)
 }
 
-// Credentials says what this issuer issues and what it puts in every
-// credential (issuing_authority, issuing_country).
+// Signer is a key that signs credentials and the issuer values that go
+// with it (issuing_authority and issuing_country of its certificate).
+type Signer struct {
+	Key    *fikuacrypto.SigningKey
+	Issuer claimset.Issuer
+}
+
+// Credentials says what this issuer issues and who signs it. Issuer goes
+// with the default key (NewService's issuerKey); BySchemes maps a scheme id
+// to its own signer, for a scheme whose provider role has its own seal.
 type Credentials struct {
 	Catalogue Catalogue
 	Issuer    claimset.Issuer
+	BySchemes map[string]Signer
 }
 
 // Service implements this issuer's OID4VCI credential issuance: the
@@ -73,6 +83,7 @@ type Service struct {
 	tokens     *accesstoken.Verifier
 	catalogue  Catalogue
 	issuer     claimset.Issuer
+	bySchemes  map[string]Signer
 
 	statusCacheMu    sync.Mutex
 	statusCacheToken string
@@ -99,6 +110,7 @@ func NewService(baseURL string, issuerKey *fikuacrypto.SigningKey, sessions *ses
 		tokens:     tokens,
 		catalogue:  credentials.Catalogue,
 		issuer:     credentials.Issuer,
+		bySchemes:  credentials.BySchemes,
 	}
 }
 
@@ -256,7 +268,8 @@ func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader s
 	if credentialconfig.SchemeID(rec.CredentialType) != def.Scheme.ID {
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidCredentialRequest, "The authorization is for "+rec.CredentialType+", not "+req.CredentialConfigurationID)
 	}
-	data, err := s.credentialData(def, rec)
+	signer := s.signerFor(def.Scheme.ID)
+	data, err := s.credentialData(def, rec, signer)
 	if err != nil {
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid issuance record: "+err.Error())
 	}
@@ -270,9 +283,9 @@ func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader s
 	var credential string
 	validity := claimset.Validity(def)
 	if schema.Format == registryclient.FormatMDoc {
-		credential, err = s.buildMdocCredential(walletKey, schema, data, validity, statusIdx, statusURI)
+		credential, err = s.buildMdocCredential(signer.Key, walletKey, schema, data, validity, statusRef{statusIdx, statusURI})
 	} else {
-		credential, err = s.buildSDJWTCredential(walletKey, schema, data, validity, statusIdx, statusURI)
+		credential, err = s.buildSDJWTCredential(signer.Key, walletKey, schema, data, validity, statusRef{statusIdx, statusURI})
 	}
 	if err != nil {
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid credential request: "+err.Error())
@@ -397,12 +410,26 @@ func statusClaim(idx int64, uri string) map[string]any {
 
 // credentialData reads a record's subject data and adds the issuer's
 // claims (claimset.Complete).
-func (s *Service) credentialData(def registryclient.Definition, rec Record) (map[string]any, error) {
+func (s *Service) credentialData(def registryclient.Definition, rec Record, signer Signer) (map[string]any, error) {
 	var subject map[string]any
 	if err := json.Unmarshal([]byte(rec.CredentialData), &subject); err != nil {
 		return nil, fmt.Errorf("parsing credential_data: %w", err)
 	}
-	return claimset.Complete(def, subject, s.issuer, time.Now())
+	return claimset.Complete(def, subject, signer.Issuer, time.Now())
+}
+
+// signerFor returns the signer of a scheme: its own, or the default one.
+func (s *Service) signerFor(schemeID string) Signer {
+	if signer, ok := s.bySchemes[schemeID]; ok {
+		return signer
+	}
+	return Signer{Key: s.issuerKey, Issuer: s.issuer}
+}
+
+// statusRef is the Token Status List entry of a credential.
+type statusRef struct {
+	idx int64
+	uri string
 }
 
 // textValues turns a JSON credential_data into the text values
@@ -421,32 +448,32 @@ func textValues(in map[string]any) map[string]string {
 	return out
 }
 
-func (s *Service) buildSDJWTCredential(walletKey jwk.Key, schema *registryclient.FormatSchema, data map[string]any, validity time.Duration, statusIdx int64, statusURI string) (string, error) {
-	builder := sdjwt.NewBuilder(s.issuerKey).
+func (s *Service) buildSDJWTCredential(key *fikuacrypto.SigningKey, walletKey jwk.Key, schema *registryclient.FormatSchema, data map[string]any, validity time.Duration, status statusRef) (string, error) {
+	builder := sdjwt.NewBuilder(key).
 		VCT(schema.TypeIdentifier).
 		Issuer(s.baseURL).
 		Subject(subjectPrefix + session.RandomToken(8)).
 		HolderKey(walletKey).
-		X5CChain(s.issuerKey.X5CChain()).
+		X5CChain(key.X5CChain()).
 		Validity(validity)
 	if err := addSDJWTClaims(builder, schema, data); err != nil {
 		return "", err
 	}
-	builder.PlainClaim("status", statusClaim(statusIdx, statusURI))
+	builder.PlainClaim("status", statusClaim(status.idx, status.uri))
 	return builder.Build()
 }
 
-func (s *Service) buildMdocCredential(walletKey jwk.Key, schema *registryclient.FormatSchema, data map[string]any, validity time.Duration, statusIdx int64, statusURI string) (string, error) {
-	builder := mdoc.NewBuilder(s.issuerKey).
+func (s *Service) buildMdocCredential(key *fikuacrypto.SigningKey, walletKey jwk.Key, schema *registryclient.FormatSchema, data map[string]any, validity time.Duration, status statusRef) (string, error) {
+	builder := mdoc.NewBuilder(key).
 		DocType(schema.TypeIdentifier).
 		Namespace(mdocNamespace(schema)).
 		DeviceKey(walletKey).
-		X5CChain(s.issuerKey.X5CChain()).
+		X5CChain(key.X5CChain()).
 		Validity(validity)
 	if err := addMdocElements(builder, schema, data); err != nil {
 		return "", err
 	}
-	builder.Element("status", statusClaim(statusIdx, statusURI))
+	builder.Element("status", statusClaim(status.idx, status.uri))
 	return builder.BuildBase64URL()
 }
 
@@ -459,4 +486,19 @@ func mdocNamespace(schema *registryclient.FormatSchema) string {
 		}
 	}
 	return schema.TypeIdentifier
+}
+
+// SigningKeys returns the keys that sign credentials: the default one
+// first, then each scheme's own. The issuer's JWK Set publishes them all.
+func (s *Service) SigningKeys() []*fikuacrypto.SigningKey {
+	keys := []*fikuacrypto.SigningKey{s.issuerKey}
+	ids := make([]string, 0, len(s.bySchemes))
+	for id := range s.bySchemes {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		keys = append(keys, s.bySchemes[id].Key)
+	}
+	return keys
 }
