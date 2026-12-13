@@ -47,6 +47,10 @@ wallet's first proof-JWT nonce) and `client_id`.
 | `FIKUA_DSS_URL`, `FIKUA_DSS_CLIENT_ID`, `FIKUA_DSS_CLIENT_SECRET`, `FIKUA_DSS_CREDENTIAL_ID`, `FIKUA_DSS_CREDENTIAL_PASSWORD` | *(unset)* | the default signer: remote signing through Fikua Sign (CSC v2.1 `signHash`). It signs every scheme without its own signer, and the status list |
 | `FIKUA_SIGNERS` | *(unset)* | schemes with their own signer, `<scheme id>=<NAME>,...` (for example `urn:fikua:padro:barcelona:1=PUB_EAA`). Each NAME needs `FIKUA_DSS_<NAME>_CLIENT_ID`, `_CLIENT_SECRET`, `_CREDENTIAL_ID` and `_CREDENTIAL_PASSWORD`. A scheme must be issuable; a wrong entry stops the issuer. `issuing_authority`, `issuing_country` and `x5c` come from each signer's certificate, and `/oid4vci/v1/jwks` publishes every signer's key |
 | `FIKUA_DB_URL` | *(unset)* | Postgres DSN for issuance records |
+| `FIKUA_OPERATOR_ISSUER` | *(unset)* | the operators' identity provider (Keycloak realm URL, e.g. `https://auth.fikua.com/realms/ohvea`). Unset: the operator routes answer 503 to every request |
+| `FIKUA_OPERATOR_AUDIENCE` | `FIKUA_BASE_URL` | expected `aud` of an operator token |
+| `FIKUA_OPERATOR_GROUP` | `issuer-operators` | group an operator belongs to (claim `groups`) |
+| `FIKUA_OPERATOR_JWKS_URL` | `<issuer>/protocol/openid-connect/certs` | the realm's keys; in a deployment, Keycloak on the internal network |
 
 Generate the access-token key with:
 
@@ -65,9 +69,9 @@ make run          # http://localhost:8080
 - `GET /.well-known/openid-credential-issuer` — OID4VCI metadata (no `authorization_servers`: the issuer is its own AS).
 - `GET /oid4vci/v1/jwks` — public JWK Set of the credential-signing key.
 - `GET /oid4vci/v1/issuance/fields?credential_type=…` — the fields a person fills in for that credential, from its scheme in the attestation registry.
-- `POST /oid4vci/v1/issuance` — trigger an issuance with the subject's data (checked against those fields), returns a `credential_offer_uri` (by-reference authorization_code credential offer).
+- `POST /oid4vci/v1/issuance` — *operator* — trigger an issuance with the subject's data (checked against those fields), returns a `credential_offer_uri` (by-reference authorization_code credential offer).
 - `GET /oid4vci/v1/credential-offer/{id}` — resolves a `credential_offer_uri` to its Credential Offer JSON.
-- `GET /oid4vci/v1/issuance` — paginated, sortable issuance record listing.
+- `GET /oid4vci/v1/issuance` — *operator* — paginated, sortable issuance record listing.
 - `POST /oid4vci/v1/nonce` — c_nonce issuance (OID4VCI §7), DPoP-validated when an access token is presented.
 - `POST /oid4vci/v1/credential` — credential issuance (SD-JWT VC or mdoc).
 - `POST /oid4vci/v1/notification` — no-op per OID4VCI §10.1 (this issuer doesn't yet track notification_id).
@@ -76,9 +80,19 @@ make run          # http://localhost:8080
 - `POST /oid4vci/v1/par` — Pushed Authorization Request.
 - `GET /oid4vci/v1/authorize` — resolves a PAR `request_uri` into an authorization code, or redirects to identification.
 - `POST /oid4vci/v1/token` — authorization_code grant, DPoP-bound RFC 9068 JWT.
+- `POST /oid4vci/v1/issuance/{id}/revoke` — *operator* — revoke an issued credential (status list entry INVALID).
 - `GET /identify/?session=…` — the identification page; its form posts to `POST /identify/complete` or `POST /identify/reject`, which answer with a `303` redirect (browser-facing, not wallet-facing).
 - `GET /health` — health check (reports `degraded` if the attestation-registry catalogue refresh is stale).
 - `GET /openapi.yaml` — OpenAPI spec.
+
+The *operator* routes need `Authorization: Bearer <access token>` of the
+operators' identity provider (Keycloak, realm `ohvea`): ES256, `iss` and
+`aud` as configured, `typ` `Bearer`, and the operators' group in `groups`.
+The issuer fetches the realm's keys on first use, every 10 minutes, and when
+a token names an unknown key (at most once every 30 seconds). The token comes
+from the issuer portal's backend; the browser never holds it. The audit
+events `issuance.created` and `credential.revoked` carry the operator's
+Keycloak id (`operator.id`).
 
 ## UI
 

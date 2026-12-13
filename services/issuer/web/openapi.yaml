@@ -101,6 +101,8 @@ paths:
     get:
       summary: List issuance records
       operationId: listIssuanceRecords
+      security:
+        - operatorToken: []
       parameters:
         - name: page
           in: query
@@ -138,6 +140,8 @@ paths:
         credential offer carrying an issuer_state that links the
         wallet's subsequent PAR-backed /authorize back to this record.
       operationId: triggerIssuance
+      security:
+        - operatorToken: []
       requestBody:
         required: true
         content:
@@ -284,6 +288,8 @@ paths:
         existing status-list entry can be revoked; already-revoked
         records return 204 idempotently.
       operationId: revokeIssuance
+      security:
+        - operatorToken: []
       parameters:
         - name: id
           in: path
@@ -509,6 +515,17 @@ paths:
               schema: { type: string }
 
 components:
+  securitySchemes:
+    operatorToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        Access token of the operators' identity provider (Keycloak, realm
+        ohvea): `iss` FIKUA_OPERATOR_ISSUER, `aud` this issuer's base URL,
+        ES256, and the group issuer-operators in `groups`. 401 without a
+        valid token, 403 without the group, 503 when no identity provider
+        is configured or its keys cannot be fetched.
   parameters:
     ClientAttestation:
       name: OAuth-Client-Attestation

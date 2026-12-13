@@ -18,6 +18,7 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/health"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oid4vci"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/operatorauth"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 )
 
@@ -34,6 +35,9 @@ type Handler struct {
 	// JWK Set is served at /oid4vci/v1/as/jwks).
 	authServer    *authserver.Service
 	authServerKey *fikuacrypto.SigningKey
+	// operator guards the operator routes (create an offer, list
+	// records, revoke). Closed until ProtectOperatorRoutes sets it.
+	operator func(http.HandlerFunc) http.HandlerFunc
 }
 
 // NewHandler builds an httpapi Handler. authServer is the in-process
@@ -45,7 +49,13 @@ type Handler struct {
 // serves the JWK Set; issuanceService implements the OID4VCI flows;
 // openAPISpec is served at /openapi.yaml.
 func NewHandler(baseURL string, cache *registryclient.Cache, issuableSchemes []string, issuerKey *fikuacrypto.SigningKey, issuanceService *issuance.Service, authServer *authserver.Service, authServerKey *fikuacrypto.SigningKey, openAPISpec []byte) *Handler {
-	return &Handler{baseURL: baseURL, cache: cache, catalogue: credentialconfig.NewCatalogue(cache, issuableSchemes), issuerKey: issuerKey, issuance: issuanceService, authServer: authServer, authServerKey: authServerKey, openAPISpec: openAPISpec}
+	return &Handler{baseURL: baseURL, cache: cache, catalogue: credentialconfig.NewCatalogue(cache, issuableSchemes), issuerKey: issuerKey, issuance: issuanceService, authServer: authServer, authServerKey: authServerKey, openAPISpec: openAPISpec, operator: operatorauth.Closed}
+}
+
+// ProtectOperatorRoutes lets only what guard accepts reach the operator
+// routes. Call it before Routes.
+func (h *Handler) ProtectOperatorRoutes(guard func(http.HandlerFunc) http.HandlerFunc) {
+	h.operator = guard
 }
 
 // Routes registers this handler's endpoints on mux.
@@ -53,15 +63,16 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("GET /.well-known/openid-credential-issuer", h.credentialIssuerMetadata)
 	mux.HandleFunc("GET /oid4vci/v1/jwks", h.jwks)
-	mux.HandleFunc("GET /oid4vci/v1/issuance", h.listIssuanceRecords)
+	// The operator routes: only an operator's access token opens them.
+	mux.HandleFunc("GET /oid4vci/v1/issuance", h.operator(h.listIssuanceRecords))
 	mux.HandleFunc("GET /oid4vci/v1/issuance/fields", h.issuanceFields)
-	mux.HandleFunc("POST /oid4vci/v1/issuance", h.triggerIssuance)
+	mux.HandleFunc("POST /oid4vci/v1/issuance", h.operator(h.triggerIssuance))
 	mux.HandleFunc("GET /oid4vci/v1/credential-offer/{id}", h.credentialOffer)
 	mux.HandleFunc("POST /oid4vci/v1/nonce", h.nonce)
 	mux.HandleFunc("POST /oid4vci/v1/credential", h.credential)
 	mux.HandleFunc("POST /oid4vci/v1/notification", h.notification)
 	mux.HandleFunc("GET /oid4vci/v1/status-list/{listID}", h.statusList)
-	mux.HandleFunc("POST /oid4vci/v1/issuance/{id}/revoke", h.revokeIssuance)
+	mux.HandleFunc("POST /oid4vci/v1/issuance/{id}/revoke", h.operator(h.revokeIssuance))
 	mux.HandleFunc("GET /openapi.yaml", h.openAPISpecHandler)
 
 	// The OAuth 2.0 Authorization Server this issuer runs for itself.

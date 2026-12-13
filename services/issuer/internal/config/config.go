@@ -56,6 +56,25 @@ type Config struct {
 	// falls back to an in-memory store (data lost on restart), which is
 	// fine for local development but not for a real deployment.
 	DBURL string
+	// Operators is the identity provider of the operator routes (create
+	// an offer, list issuance records, revoke). With no issuer set, those
+	// routes refuse every request.
+	Operators Operators
+}
+
+// Operators names the identity provider whose access tokens open the
+// operator routes: Keycloak, realm ohvea (FIKUA_OPERATOR_*).
+type Operators struct {
+	// Issuer is the realm's URL, the expected `iss`. Empty closes the routes.
+	Issuer string
+	// Audience is the expected `aud`; this issuer's base URL by default.
+	Audience string
+	// Group is the group an operator belongs to.
+	Group string
+	// JWKSURL is where the realm's keys are; Keycloak's certs endpoint of
+	// Issuer by default. In a deployment, Keycloak's address on the
+	// internal network.
+	JWKSURL string
 }
 
 // Load reads configuration from environment variables, applying defaults
@@ -75,6 +94,21 @@ func Load() Config {
 		DSSCredentialPassword:   getenv("FIKUA_DSS_CREDENTIAL_PASSWORD", ""),
 		SchemeSigners:           schemeSigners(getenv("FIKUA_SIGNERS", "")),
 		DBURL:                   getenv("FIKUA_DB_URL", ""),
+		Operators:               operators(getenv("FIKUA_BASE_URL", "https://ohvea-issuer.fikua.com")),
+	}
+}
+
+func operators(baseURL string) Operators {
+	issuer := strings.TrimSuffix(getenv("FIKUA_OPERATOR_ISSUER", ""), "/")
+	jwks := ""
+	if issuer != "" {
+		jwks = issuer + "/protocol/openid-connect/certs"
+	}
+	return Operators{
+		Issuer:   issuer,
+		Audience: getenv("FIKUA_OPERATOR_AUDIENCE", baseURL),
+		Group:    getenv("FIKUA_OPERATOR_GROUP", "issuer-operators"),
+		JWKSURL:  getenv("FIKUA_OPERATOR_JWKS_URL", jwks),
 	}
 }
 

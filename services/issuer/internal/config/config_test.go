@@ -68,3 +68,19 @@ func TestValidateSignersReportsProblems(t *testing.T) {
 		}
 	}
 }
+
+func TestOperatorsDefaults(t *testing.T) {
+	t.Setenv("FIKUA_BASE_URL", "https://issuer.example.test")
+	if ops := Load().Operators; ops.Issuer != "" || ops.JWKSURL != "" || ops.Audience != "https://issuer.example.test" || ops.Group != "issuer-operators" {
+		t.Errorf("no issuer: %+v", ops)
+	}
+	t.Setenv("FIKUA_OPERATOR_ISSUER", "https://auth.example.test/realms/ohvea/")
+	if ops := Load().Operators; ops.Issuer != "https://auth.example.test/realms/ohvea" || ops.JWKSURL != "https://auth.example.test/realms/ohvea/protocol/openid-connect/certs" {
+		t.Errorf("issuer: %+v", ops)
+	}
+	t.Setenv("FIKUA_OPERATOR_JWKS_URL", "http://keycloak:8080/realms/ohvea/protocol/openid-connect/certs")
+	t.Setenv("FIKUA_OPERATOR_GROUP", "ops")
+	if ops := Load().Operators; ops.JWKSURL != "http://keycloak:8080/realms/ohvea/protocol/openid-connect/certs" || ops.Group != "ops" {
+		t.Errorf("overrides: %+v", ops)
+	}
+}
