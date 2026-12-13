@@ -59,9 +59,10 @@ function showLoginPhase(name: 'start' | 'create' | 'install' | 'loading'): void 
     $('login-phase-loading').classList.toggle('hidden', name !== 'loading');
 }
 
-function showFlowPhase(phase: 'processing' | 'consent' | 'error'): void {
+function showFlowPhase(phase: 'processing' | 'consent' | 'done' | 'error'): void {
     $('flow-processing').classList.toggle('hidden', phase !== 'processing');
     $('flow-consent').classList.toggle('hidden', phase !== 'consent');
+    $('flow-done').classList.toggle('hidden', phase !== 'done');
     $('flow-error').classList.toggle('hidden', phase !== 'error');
 }
 
@@ -514,6 +515,7 @@ function showCredentialConsent(
 $('btn-consent-accept').addEventListener('click', () => { if (consentResolve) { consentResolve(true); consentResolve = null; } });
 $('btn-consent-reject').addEventListener('click', () => { if (consentResolve) { consentResolve(false); consentResolve = null; } });
 $('btn-flow-back').addEventListener('click', () => showScreen('wallet'));
+$('btn-flow-done').addEventListener('click', () => showScreen('wallet'));
 
 // =========================================================================
 // Tx Code Prompt
@@ -1143,8 +1145,9 @@ async function handlePresentationRequest(uri: string): Promise<void> {
             return;
         }
 
-        // Return to wallet after brief delay
-        setTimeout(() => showScreen('wallet'), 1500);
+        // No redirect: the verifier's page goes on by itself (on this
+        // device in another tab, or on another device). Say so, and stay.
+        showFlowPhase('done');
 
     } catch (err) {
         showFlowError(err instanceof Error ? err.message : 'Presentation failed');
