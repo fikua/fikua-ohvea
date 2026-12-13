@@ -206,12 +206,22 @@
                     </div>
                 </div>
 
+                <!-- Presentation sent -->
+                <div id="flow-done" class="flow-card hidden">
+                    <div class="done-icon">
+                        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                    </div>
+                    <h2>Credential shared</h2>
+                    <p class="flow-sub">The service received your credential. Go back to the page where you started: it continues by itself.</p>
+                    <button id="btn-flow-done" class="btn btn-accent">Back to Wallet</button>
+                </div>
+
                 <!-- Error -->
                 <div id="flow-error" class="flow-card hidden">
                     <div class="error-icon">
                         <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
                     </div>
-                    <h2>Issuance Failed</h2>
+                    <h2>It did not work</h2>
                     <p id="flow-error-msg" class="flow-error-msg"></p>
                     <button id="btn-flow-back" class="btn btn-accent">Back to Wallet</button>
                 </div>
