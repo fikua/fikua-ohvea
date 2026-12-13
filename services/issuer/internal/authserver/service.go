@@ -167,6 +167,13 @@ func (s *Service) HandlePar(params map[string]string, wiaHeader, popHeader, dpop
 	// metadata.
 	params[boundClientIDKey] = clientID
 
+	// The issuer registers no clients (it authenticates them by their
+	// wallet attestation), so no redirect_uri is registered either: the
+	// request must name one (RFC 6749 §3.1.2.3, RFC 9126 §2), absolute.
+	if err := checkRedirectURI(params["redirect_uri"]); err != nil {
+		return "", 0, err
+	}
+
 	// FAPI 2.0 Security Profile §5.3.2.2-1: only the authorization_code
 	// flow (response_type=code) is permitted — code id_token and other
 	// hybrid/implicit response types would return an id_token via the
@@ -308,7 +315,10 @@ func (s *Service) HandleAuthorize(ctx context.Context, requestURI, queryClientID
 	// in the identification form (see identifiedSessionEntry's doc
 	// comment). identifiedSessionTTL is the only clock this leg is
 	// bound by.
-	if identifiedRecordID, identifiedParams, identified := s.sessions.CheckIdentified(identifiedCookie, requestURI); identified {
+	// ConsumeIdentified also ends the identified session and the
+	// request_uri: a later visit with either gets an error, not a second
+	// code (fapi2-security-profile-final-par-attempt-reuse-request_uri).
+	if identifiedRecordID, identifiedParams, identified := s.sessions.ConsumeIdentified(identifiedCookie, requestURI); identified {
 		params = identifiedParams
 		code := s.sessions.CreateAuthCode(Data{
 			SessionID: randomToken(16),
@@ -329,6 +339,18 @@ func (s *Service) HandleAuthorize(ctx context.Context, requestURI, queryClientID
 	pending[pendingRequestURIKey] = requestURI
 	token := s.sessions.StorePendingAuth(pending)
 	return AuthorizeResult{IdentifyRedirect: s.baseURL + "/identify/?session=" + token}, nil
+}
+
+// checkRedirectURI refuses a missing or relative redirect_uri.
+func checkRedirectURI(raw string) error {
+	if raw == "" {
+		return oauth2.BadRequest(oauth2.InvalidRequest, "redirect_uri is required")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.Fragment != "" {
+		return oauth2.BadRequest(oauth2.InvalidRequest, "redirect_uri must be an absolute URI without a fragment")
+	}
+	return nil
 }
 
 // authCodeMetadata carries everything HandleAuthCodeToken must re-check

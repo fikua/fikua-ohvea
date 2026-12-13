@@ -292,9 +292,19 @@ func TestAuthorize(t *testing.T) {
 		}
 	})
 
-	t.Run("redirect_uri that cannot be parsed renders the error page", func(t *testing.T) {
-		uri := e.par(t, w, map[string]string{"issuer_state": "offer-1", "redirect_uri": "http://[::1"})
-		html(t, e.get(t, authorizePath(uri), ""), 400)
+	t.Run("PAR refuses a missing, relative or unparseable redirect_uri", func(t *testing.T) {
+		// The issuer registers no redirect_uri: the request must name an
+		// absolute one (fapi2-security-profile-final-ensure-request-object-without-redirect-uri-fails).
+		for _, ru := range []string{"", "/cb", "http://[::1", "https://wallet.test/cb#frag"} {
+			form := parForm(map[string]string{"redirect_uri": ru})
+			if ru == "" {
+				form.Del("redirect_uri")
+			}
+			r := e.postForm(t, "/oid4vci/v1/par", form, w.withDPoP("/oid4vci/v1/par", w.attest()))
+			if r.status != http.StatusBadRequest || r.json(t)["error"] != "invalid_request" {
+				t.Errorf("redirect_uri %q: PAR = %d %s", ru, r.status, r.body)
+			}
+		}
 	})
 
 	t.Run("a credential offer's issuer_state completes at once", func(t *testing.T) {
@@ -425,6 +435,11 @@ func TestIdentification(t *testing.T) {
 		if code := codeFrom(t, withCookie); code == "" {
 			t.Error("the identified visit must carry a code")
 		}
+
+		// The authorization is done: the request_uri is spent, with or
+		// without the cookie (fapi2-security-profile-final-par-attempt-reuse-request_uri).
+		html(t, e.get(t, authorizePath(uri), cookie.Name+"="+cookie.Value), 400)
+		html(t, e.get(t, authorizePath(uri), ""), 400)
 	})
 
 	t.Run("complete with an unknown session renders the error page", func(t *testing.T) {

@@ -36,7 +36,8 @@ const statusListID = "pid"
 // call) — independent of the token's own longer "ttl"/"exp" claims,
 // which tell relying parties how long *they* may cache it. A revoke
 // invalidates this cache immediately, so real staleness is bounded by
-// min(statusListCacheTTL, time since last revoke).
+// min(statusListCacheTTL, time since last revoke). A new index (an issued
+// credential) invalidates it too.
 const statusListCacheTTL = 60 * time.Second
 
 // subjectPrefix starts the opaque `sub` of an SD-JWT VC.
@@ -278,6 +279,10 @@ func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader s
 	if err != nil {
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to allocate status list index: "+err.Error())
 	}
+	// The cached token covers indexes up to the highest at build time: a
+	// new index must rebuild it, or this credential's status would point
+	// past the list served for up to statusListCacheTTL.
+	s.invalidateStatusListToken()
 	statusURI := s.baseURL + "/oid4vci/v1/status-list/" + statusListID
 
 	var credential string
@@ -396,10 +401,16 @@ func (s *Service) RevokeCredential(issuanceRecordID string) error {
 		return oauth2.BadRequest(oauth2.InvalidRequest, "Failed to revoke credential")
 	}
 
+	s.invalidateStatusListToken()
+	return nil
+}
+
+// invalidateStatusListToken makes the next status list request rebuild
+// the token.
+func (s *Service) invalidateStatusListToken() {
 	s.statusCacheMu.Lock()
 	s.statusCacheToken = ""
 	s.statusCacheMu.Unlock()
-	return nil
 }
 
 // statusClaim builds the IETF Token Status List "status" claim value
