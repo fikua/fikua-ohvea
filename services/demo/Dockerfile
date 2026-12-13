@@ -16,6 +16,8 @@ FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/demo /demo
 COPY --from=build /out/healthcheck /healthcheck
+# No root: a numeric user with no rights (the image has no /etc/passwd).
+USER 65532:65532
 EXPOSE 8080
 # GET /health (OBS-17, DEP-10).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=2s --retries=3 CMD ["/healthcheck"]
