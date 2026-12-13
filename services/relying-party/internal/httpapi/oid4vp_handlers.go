@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 )
 
@@ -148,7 +149,7 @@ func (h *Handler) oid4vpResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, session, err := h.verifier.HandleResponse(r.Context(), verifier.ResponseRequest{
+	result, sess, err := h.verifier.HandleResponse(r.Context(), verifier.ResponseRequest{
 		VPToken:  form["vp_token"],
 		State:    form["state"],
 		Response: form["response"],
@@ -163,16 +164,19 @@ func (h *Handler) oid4vpResponse(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, result)
 		return
 	}
-	if session.Internal {
-		// A bridge login continues on the page that showed the QR code (it
-		// reloads itself), maybe on another device: the wallet is sent
-		// nowhere and shows that the presentation is done.
-		writeJSON(w, http.StatusOK, map[string]string{})
-		return
+	writeJSON(w, http.StatusOK, responseBody(sess, h.verifier.ResultURI))
+}
+
+// responseBody is the answer to a wallet's accepted presentation: the
+// redirect_uri of the result (OID4VP §8.2, same device), or nothing for an
+// internal session. A bridge login continues on the page that showed the QR
+// code (it reloads itself), maybe on another device: the wallet is sent
+// nowhere and shows that the presentation is done.
+func responseBody(v session.VerificationSession, resultURI func(string) string) map[string]string {
+	if v.Internal {
+		return map[string]string{}
 	}
-	writeJSON(w, http.StatusOK, map[string]string{
-		"redirect_uri": h.verifier.ResultURI(session.SessionID),
-	})
+	return map[string]string{"redirect_uri": resultURI(v.SessionID)}
 }
 
 // oid4vpResult implements GET /oid4vp/v1/result/{id}: the frontend's poll
