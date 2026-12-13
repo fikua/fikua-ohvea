@@ -123,6 +123,9 @@ type CredentialRequest struct {
 // naming all of them (see buildDCQLQuery).
 type CreateSessionRequest struct {
 	Credentials []CredentialRequest
+	// Internal: the outcome is read in process only (the OpenID Connect
+	// bridge). See session.VerificationSession.Internal.
+	Internal bool
 }
 
 // CreateSessionResult is what the frontend gets back — everything it needs
@@ -197,6 +200,7 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 		ResponseURI:   responseURI,
 		RequestJWT:    requestJWT,
 		EncryptionKey: encryptionKey,
+		Internal:      req.Internal,
 		Status:        "pending",
 	})
 
@@ -609,6 +613,11 @@ func (s *Service) GetResult(sessionID string) (Result, error) {
 	}
 	switch v.Status {
 	case "verified":
+		if v.Internal {
+			// The session id is in the QR code: whoever saw it must not
+			// read the claims. The bridge reads them in process.
+			return Result{Status: StatusSuccess}, nil
+		}
 		return successResult(mergeClaims(v.VerifiedClaims)), nil
 	case "failed":
 		return errorResult("verification_failed", v.Error), nil

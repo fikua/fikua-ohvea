@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { PRE_AUTH_GRANT } from './constants';
 import {
+    presentationRequestFromUrl,
     parseCredentialOfferFromUrl,
     analyzeGrant,
     getPreAuthCode,
@@ -178,5 +179,20 @@ describe('getPreAuthTxCode', () => {
             },
         });
         expect(getPreAuthTxCode(grant)).toBeUndefined();
+    });
+});
+
+describe('presentationRequestFromUrl', () => {
+    it('turns the wallet URL query into the openid4vp request it carries', () => {
+        const params = new URLSearchParams('?client_id=x509_hash%3Aabc&request_uri=https%3A%2F%2Frp.example%2Foid4vp%2Fv1%2Frequest%2F1');
+        const uri = presentationRequestFromUrl(params);
+        expect(uri).toMatch(/^openid4vp:\/\/\?/);
+        const q = new URLSearchParams(uri!.substring(uri!.indexOf('?')));
+        expect(q.get('client_id')).toBe('x509_hash:abc');
+        expect(q.get('request_uri')).toBe('https://rp.example/oid4vp/v1/request/1');
+    });
+
+    it('returns null when the URL carries no request', () => {
+        expect(presentationRequestFromUrl(new URLSearchParams('?credential_offer_uri=x'))).toBeNull();
     });
 });

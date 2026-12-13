@@ -163,6 +163,13 @@ func (h *Handler) oid4vpResponse(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, result)
 		return
 	}
+	if session.Internal {
+		// A bridge login continues on the page that showed the QR code (it
+		// reloads itself), maybe on another device: the wallet is sent
+		// nowhere and shows that the presentation is done.
+		writeJSON(w, http.StatusOK, map[string]string{})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{
 		"redirect_uri": h.verifier.ResultURI(session.SessionID),
 	})

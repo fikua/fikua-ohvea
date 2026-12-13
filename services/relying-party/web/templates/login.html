@@ -29,7 +29,8 @@
         <h1>Sign in with your wallet</h1>
         <p>Scan the QR code with the wallet and present your credential. This page continues by itself when the wallet answers.</p>
         <div class="qr">{{.QR}}</div>
-        <p><a class="btn" href="{{.AuthorizeURL}}">Open in a wallet on this device</a></p>
+        {{if .WebWalletURL}}<p><a class="btn" href="{{.WebWalletURL}}">Open in the Ohvea wallet</a></p>{{end}}
+        <p><a class="btn" href="{{.AuthorizeURL}}">Open in a wallet app on this device</a></p>
         <p>The page checks again every {{.Refresh}} seconds.</p>
     {{end}}
     </main>

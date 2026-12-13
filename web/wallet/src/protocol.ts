@@ -23,6 +23,17 @@ import { CompactEncrypt, importJWK, importX509, compactVerify, type JWK } from '
 // Credential Offer
 // =========================================================================
 
+// presentationRequestFromUrl turns the wallet's own URL query into the
+// openid4vp:// request it carries, or null when it carries none.
+export function presentationRequestFromUrl(params: URLSearchParams): string | null {
+    const requestUri = params.get('request_uri');
+    if (!requestUri) return null;
+    const q = new URLSearchParams({ request_uri: requestUri });
+    const clientId = params.get('client_id');
+    if (clientId) q.set('client_id', clientId);
+    return 'openid4vp://?' + q.toString();
+}
+
 export function parseCredentialOfferFromUrl(params: URLSearchParams): OfferData | null {
     const offerJson = params.get('credential_offer');
     const offerUri = params.get('credential_offer_uri');

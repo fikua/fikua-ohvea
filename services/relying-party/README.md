@@ -32,6 +32,7 @@ openssl ecparam -genkey -name prime256v1 -noout -out certs/idp-key.pem
 | `FIKUA_BASE_URL` | `https://ohvea-relying-party.fikua.com` | this service's own URL: base of the OpenID Provider issuer (`/oidc/v1`) and default of `FIKUA_VERIFIER_BASE_URL` |
 | `FIKUA_VERIFIER_BASE_URL` | `FIKUA_BASE_URL` | the Verifier's identifier (host becomes the `client_id`; prefixes `request_uri`/`response_uri`) |
 | `FIKUA_CERTS_DIR` | `./certs` | key material: `idp-key.pem` (OpenID Provider ID Token key, required); `access-key.pem` + `access-cert.pem` (Verifier, see below) |
+| `FIKUA_WALLET_URL` | *(unset)* | a web wallet that takes an OID4VP request on its own URL (`<url>/?client_id=…&request_uri=…`). The bridge's login page links to it as well as to `openid4vp://`, which a web app cannot receive |
 | `OIDC_CLIENTS_PATH` | *(unset)* | path to the OpenID Connect Relying Party registry YAML (see `oidcclients.yaml.example`) — unset disables the whole `/oidc/v1/*` bridge; requires the Verifier (`access-key.pem`) |
 
 ### Verifier access certificate
@@ -99,6 +100,11 @@ registration per credential or locality. A credential scope's
 pseudonym derived from the presented credential's holder-binding key,
 never anything disclosed by the credential itself. See
 `oidcclients.yaml.example` for the registry format.
+
+A bridge login's verification session is *internal*: its session id is in
+the QR code, so `GET /oid4vp/v1/result/{id}` answers its status only, never
+the claims, and the response to the wallet carries no `redirect_uri` (the
+login continues on the page that shows the QR code, maybe on another device).
 
 By default no client receives a disclosed claim, whatever the scope lists:
 the ID Token carries only `sub`. A client registered with

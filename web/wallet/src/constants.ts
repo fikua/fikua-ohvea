@@ -31,6 +31,8 @@ export const USER_KEY = 'fikua_user';
 export const PRIVACY_KEY = 'fikua_privacy';
 export const AUTH_FLOW_KEY = 'fikua_auth_flow';
 export const PENDING_OFFER_KEY = 'fikua_pending_offer';
+// An OID4VP request opened on the wallet's URL before the holder signed in.
+export const PENDING_PRESENTATION_KEY = 'fikua_pending_presentation';
 // Per-wallet salt for the WebAuthn PRF extension (WIA key derivation).
 export const PRF_SALT_KEY = 'fikua_prf_salt';
 
