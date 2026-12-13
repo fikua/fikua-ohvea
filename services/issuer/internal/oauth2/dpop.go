@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -179,18 +180,36 @@ func DPoPThumbprint(key jwk.Key) (string, error) {
 
 // htuMatches compares a DPoP proof's claimed htu against the expected
 // value per RFC 9449 §4.3 point 9: any query or fragment component on
-// either side must be ignored, only scheme+authority+path are compared.
-// Falls back to an exact string match if either side fails to parse as a
-// URL, so a malformed htu is still rejected rather than silently matched.
+// either side is ignored, and the rest is compared after the syntax- and
+// scheme-based normalisation of RFC 3986 §6.2.2 and §6.2.3 (the case of
+// the scheme and host does not matter, a default port is the same as no
+// port, and an empty path is "/"). Falls back to an exact string match if
+// either side fails to parse as a URL, so a malformed htu is still
+// rejected rather than silently matched.
 func htuMatches(claimed, expected string) bool {
 	claimedURL, err1 := url.Parse(claimed)
 	expectedURL, err2 := url.Parse(expected)
 	if err1 != nil || err2 != nil {
 		return claimed == expected
 	}
-	claimedURL.RawQuery, claimedURL.Fragment = "", ""
-	expectedURL.RawQuery, expectedURL.Fragment = "", ""
-	return claimedURL.String() == expectedURL.String()
+	return normalisedHTU(claimedURL) == normalisedHTU(expectedURL)
+}
+
+// defaultPorts are the ports a scheme implies (RFC 3986 §6.2.3).
+var defaultPorts = map[string]string{"https": "443", "http": "80"}
+
+// normalisedHTU is scheme://host[:port]path of u, normalised for comparison.
+func normalisedHTU(u *url.URL) string {
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if port := u.Port(); port != "" && port != defaultPorts[scheme] {
+		host += ":" + port
+	}
+	path := u.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	return scheme + "://" + host + path
 }
 
 func equalFoldASCII(a, b string) bool {
