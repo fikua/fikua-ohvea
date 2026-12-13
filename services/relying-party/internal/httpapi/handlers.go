@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/health"
+	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 )

@@ -10,10 +10,10 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/data/attestations"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
-	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/health"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/web"
 )

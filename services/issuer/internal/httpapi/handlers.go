@@ -12,10 +12,10 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/credentialconfig"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
-	"github.com/fikua/fikua-ohvea/services/issuer/internal/health"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oid4vci"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/operatorauth"

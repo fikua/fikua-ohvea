@@ -1,4 +1,4 @@
-package operatorsession
+package oidcsession
 
 import (
 	"crypto/aes"
@@ -14,11 +14,11 @@ import (
 // cookie.
 type sealer struct{ aead cipher.AEAD }
 
-var errSeal = errors.New("operatorsession: cookie not readable")
+var errSeal = errors.New("oidcsession: cookie not readable")
 
 func newSealer(key []byte) (*sealer, error) {
 	if len(key) != 32 {
-		return nil, errors.New("operatorsession: the session key must be 32 bytes")
+		return nil, errors.New("oidcsession: the session key must be 32 bytes")
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {

@@ -19,6 +19,8 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
+
+	"github.com/fikua/fikua-ohvea/internal/platform/jwks"
 )
 
 // Config names what a token must carry.
@@ -60,17 +62,13 @@ func FromContext(ctx context.Context) (Operator, bool) {
 // Guard checks the access token of every request to an operator route.
 type Guard struct {
 	cfg  Config
-	keys *keySource
+	keys *jwks.Source
 }
 
 // New builds a Guard. It fetches the keys on the first request, not here:
 // the issuer starts even when the identity provider is down.
 func New(cfg Config) *Guard {
-	client := cfg.HTTPClient
-	if client == nil {
-		client = http.DefaultClient
-	}
-	return &Guard{cfg: cfg, keys: newKeySource(cfg.JWKSURL, client)}
+	return &Guard{cfg: cfg, keys: jwks.New(cfg.JWKSURL, cfg.HTTPClient)}
 }
 
 // Wrap lets a request reach next only with a valid operator token.
@@ -121,8 +119,8 @@ func (g *Guard) Verify(ctx context.Context, token string) (Operator, error) {
 	if err != nil {
 		return Operator{}, errInvalidToken
 	}
-	key, err := g.keys.key(ctx, kid)
-	if errors.Is(err, errNoKeys) {
+	key, err := g.keys.Key(ctx, kid)
+	if errors.Is(err, jwks.ErrNoKeys) {
 		return Operator{}, errKeys
 	}
 	if err != nil {

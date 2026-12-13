@@ -252,8 +252,18 @@ func (s *Storage) SetUserinfoFromScopes(ctx context.Context, userinfo *oidc.User
 // not scope-based access to whatever the Verifier happened to see, which
 // would silently leak claims info-per-scope-request has no other reason
 // to restrict.
+//
+// The one deliberate mechanism is oidcclients.Client.ReleaseClaims: the
+// operator turns it on for one client, and that client's ID Token then
+// carries the claims its credential scope lists, as the holder disclosed
+// them (login.go's releasedClaims). Never through /userinfo.
 func (s *Storage) SetUserinfoFromRequest(ctx context.Context, userinfo *oidc.UserInfo, request op.IDTokenRequest, scopes []string) error {
 	userinfo.Subject = request.GetSubject()
+	if ar, ok := request.(*authRequest); ok {
+		for name, value := range ar.claims {
+			userinfo.AppendClaims(name, value)
+		}
+	}
 	return nil
 }
 

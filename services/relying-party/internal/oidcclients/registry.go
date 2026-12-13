@@ -83,6 +83,15 @@ type Client struct {
 	// given client may request is not implemented — every registered
 	// client may use any registered CredentialScope today.
 	Scope string `yaml:"scope"`
+
+	// ReleaseClaims lets this client receive, in its ID Token, the claims
+	// the holder disclosed for the credential scope of the login (only
+	// those the scope lists). Off by default: then the ID Token carries
+	// only the pseudonymous sub (see internal/oidcserver's
+	// SetUserinfoFromRequest). An operator turns it on per client, on
+	// purpose, for a client whose job is to show or use those claims; the
+	// wallet shows the holder what is disclosed before it is sent.
+	ReleaseClaims bool `yaml:"release_claims"`
 }
 
 // CredentialScope is one OpenID4VP §5.5 scope-to-DCQL alias this bridge
