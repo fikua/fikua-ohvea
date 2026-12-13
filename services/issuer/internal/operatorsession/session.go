@@ -200,7 +200,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		s.back(w, r, "login_expired")
 		return
 	}
-	if e := q.Get("error"); e != "" {
+	if q.Get("error") != "" {
 		s.back(w, r, "login_refused")
 		return
 	}

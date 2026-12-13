@@ -29,25 +29,28 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
+// attrIssuanceID names the issuance record in an event.
+const attrIssuanceID = "issuance.id"
+
 const (
 	scope       = "fikua-lab-issuer/audit"
 	counterName = "issuer.business.operations"
 )
 
 func IssuanceCreated(ctx context.Context, issuanceID, schemeID, operatorID string) {
-	Emit(ctx, "issuance.created", attribute.String("issuance.id", issuanceID), attribute.String("scheme.id", schemeID),
+	Emit(ctx, "issuance.created", attribute.String(attrIssuanceID, issuanceID), attribute.String("scheme.id", schemeID),
 		attribute.String("operator.id", operatorID))
 	Count(ctx, "issuance.create", "success", "")
 }
 
 func CredentialIssued(ctx context.Context, issuanceID, schemeID, format string) {
-	Emit(ctx, "credential.issued", attribute.String("issuance.id", issuanceID),
+	Emit(ctx, "credential.issued", attribute.String(attrIssuanceID, issuanceID),
 		attribute.String("scheme.id", schemeID), attribute.String("format", format))
 	Count(ctx, "credential.issue", "success", "")
 }
 
 func CredentialRevoked(ctx context.Context, issuanceID, operatorID string) {
-	Emit(ctx, "credential.revoked", attribute.String("issuance.id", issuanceID), attribute.String("operator.id", operatorID))
+	Emit(ctx, "credential.revoked", attribute.String(attrIssuanceID, issuanceID), attribute.String("operator.id", operatorID))
 	Count(ctx, "credential.revoke", "success", "")
 }
 

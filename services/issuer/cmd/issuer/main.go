@@ -132,7 +132,7 @@ func main() {
 func protectOperatorRoutes(api *httpapi.Handler, mux *http.ServeMux, cfg config.Config) string {
 	ops := cfg.Operators
 	if err := ops.Validate(); err != nil {
-		telemetry.Fatal("operator sessions not configured", "startup.operator_sessions", err)
+		telemetry.Fatal("operator sessions not configured", errOperatorSessions, err)
 	}
 	if ops.Issuer == "" {
 		slog.Warn("no operator identity provider: the operator routes refuse every request")
@@ -149,7 +149,7 @@ func protectOperatorRoutes(api *httpapi.Handler, mux *http.ServeMux, cfg config.
 	}
 	key, err := base64.StdEncoding.DecodeString(ops.SessionKey)
 	if err != nil {
-		telemetry.Fatal("operator session key not readable", "startup.operator_sessions", err)
+		telemetry.Fatal("operator session key not readable", errOperatorSessions, err)
 	}
 	sessions, err := operatorsession.New(operatorsession.Config{
 		Issuer:       ops.Issuer,
@@ -162,13 +162,17 @@ func protectOperatorRoutes(api *httpapi.Handler, mux *http.ServeMux, cfg config.
 		HTTPClient:   client,
 	}, guard)
 	if err != nil {
-		telemetry.Fatal("operator sessions not configured", "startup.operator_sessions", err)
+		telemetry.Fatal("operator sessions not configured", errOperatorSessions, err)
 	}
 	api.ProtectOperatorRoutes(sessions.Wrap)
 	sessions.Routes(mux)
 	slog.Info("operator sessions on", "portal", sessions.PortalOrigin())
 	return sessions.PortalOrigin()
 }
+
+// errOperatorSessions is the error.type of an operator session
+// configuration that stops the start.
+const errOperatorSessions = "startup.operator_sessions"
 
 // errSigningKey is the error.type of a signing key or certificate that
 // stops the start.
