@@ -103,6 +103,7 @@ paths:
       operationId: listIssuanceRecords
       security:
         - operatorToken: []
+        - operatorSession: []
       parameters:
         - name: page
           in: query
@@ -142,6 +143,7 @@ paths:
       operationId: triggerIssuance
       security:
         - operatorToken: []
+        - operatorSession: []
       requestBody:
         required: true
         content:
@@ -290,6 +292,7 @@ paths:
       operationId: revokeIssuance
       security:
         - operatorToken: []
+        - operatorSession: []
       parameters:
         - name: id
           in: path
@@ -516,6 +519,13 @@ paths:
 
 components:
   securitySchemes:
+    operatorSession:
+      type: apiKey
+      in: cookie
+      name: __Host-ohvea-operator
+      description: >
+        The issuer portal's session (GET /operator/login). Accepted only with
+        Origin equal to FIKUA_OPERATOR_PORTAL_URL.
     operatorToken:
       type: http
       scheme: bearer

@@ -46,6 +46,11 @@ type Operator struct {
 
 type operatorKey struct{}
 
+// NewContext returns ctx carrying op.
+func NewContext(ctx context.Context, op Operator) context.Context {
+	return context.WithValue(ctx, operatorKey{}, op)
+}
+
 // FromContext returns the operator a Guard let through.
 func FromContext(ctx context.Context) (Operator, bool) {
 	op, ok := ctx.Value(operatorKey{}).(Operator)
@@ -71,12 +76,17 @@ func New(cfg Config) *Guard {
 // Wrap lets a request reach next only with a valid operator token.
 func (g *Guard) Wrap(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		op, err := g.verify(r.Context(), r.Header.Get("Authorization"))
-		if err != nil {
-			refuse(w, err)
+		token, ok := bearer(r.Header.Get("Authorization"))
+		if !ok {
+			Refuse(w, errNoToken)
 			return
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), operatorKey{}, op)))
+		op, err := g.Verify(r.Context(), token)
+		if err != nil {
+			Refuse(w, err)
+			return
+		}
+		next(w, r.WithContext(NewContext(r.Context(), op)))
 	}
 }
 
@@ -104,11 +114,9 @@ var (
 	errKeys         = &refusal{http.StatusServiceUnavailable, "temporarily_unavailable", "The identity provider's keys are not available"}
 )
 
-func (g *Guard) verify(ctx context.Context, header string) (Operator, error) {
-	token, ok := bearer(header)
-	if !ok {
-		return Operator{}, errNoToken
-	}
+// Verify checks an access token and returns its operator. Its error is
+// for Refuse.
+func (g *Guard) Verify(ctx context.Context, token string) (Operator, error) {
 	kid, err := es256KeyID(token)
 	if err != nil {
 		return Operator{}, errInvalidToken
@@ -175,7 +183,15 @@ func es256KeyID(token string) (string, error) {
 	return kid, nil
 }
 
-func refuse(w http.ResponseWriter, err error) {
+// IsNotOperator tells whether Verify refused a valid token whose user is
+// not in the operators' group.
+func IsNotOperator(err error) bool { return errors.Is(err, errNotOperator) }
+
+// ErrNoCredentials is the refusal of a request with neither a token nor a session.
+var ErrNoCredentials error = errNoToken
+
+// Refuse writes the RFC 6750 answer to err.
+func Refuse(w http.ResponseWriter, err error) {
 	var r *refusal
 	if !errors.As(err, &r) {
 		r = errInvalidToken

@@ -17,7 +17,10 @@
     const WALLET_URL = 'https://ohvea-wallet.fikua.com';
     // The issuer API. This portal is served from Cloudflare
     // (ohvea-issuer-portal.fikua.com) and calls the issuer cross-origin;
-    // the issuer answers with CORS headers.
+    // the issuer answers with CORS headers. The issuer is also this
+    // portal's backend: it signs the operator in (realm ohvea) and keeps
+    // the session in an HttpOnly cookie that fetch sends with
+    // credentials: 'include'. This page never sees a token.
     const ISSUER_URL = 'https://ohvea-issuer.fikua.com';
 
     // S1: Helpers
@@ -29,12 +32,16 @@
     }
 
     async function api(method, path, body) {
-        const opts = { method, headers: {} };
+        const opts = { method, headers: {}, credentials: 'include' };
         if (body) {
             opts.headers['Content-Type'] = 'application/json';
             opts.body = JSON.stringify(body);
         }
         const res = await fetch(ISSUER_URL + path, opts);
+        if (res.status === 401) {
+            showSignIn();
+            throw new Error('Your session has ended. Sign in again.');
+        }
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));
             throw new Error(err.error_description || err.error || `HTTP ${res.status}`);
@@ -529,5 +536,66 @@
     }
 
     // S9: Init
-    loadCredentialConfigs();
+    // S9: Operator session
+    const LOGIN_ERRORS = {
+        not_operator: 'Your account is not an issuer operator.',
+        login_refused: 'The sign-in was cancelled.',
+        login_expired: 'The sign-in took too long. Try again.',
+        login_failed: 'The sign-in failed. Try again.',
+    };
+
+    function showSignIn(reason) {
+        document.getElementById('app').classList.add('hidden');
+        document.getElementById('operator-name').classList.add('hidden');
+        document.getElementById('btn-logout').classList.add('hidden');
+        const error = document.getElementById('signin-error');
+        error.textContent = LOGIN_ERRORS[reason] || '';
+        error.classList.toggle('hidden', !LOGIN_ERRORS[reason]);
+        document.getElementById('signin').classList.remove('hidden');
+    }
+
+    function showApp(name) {
+        document.getElementById('signin').classList.add('hidden');
+        const user = document.getElementById('operator-name');
+        user.textContent = name || '';
+        user.classList.toggle('hidden', !name);
+        document.getElementById('btn-logout').classList.remove('hidden');
+        document.getElementById('app').classList.remove('hidden');
+        loadCredentialConfigs();
+    }
+
+    document.getElementById('btn-login').addEventListener('click', () => {
+        window.location.href = ISSUER_URL + '/operator/login';
+    });
+
+    document.getElementById('btn-logout').addEventListener('click', async () => {
+        try {
+            const res = await fetch(ISSUER_URL + '/operator/logout', { method: 'POST', credentials: 'include' });
+            const body = await res.json().catch(() => ({}));
+            if (body.logout_url) {
+                window.location.href = body.logout_url;
+                return;
+            }
+        } catch (_) { /* the issuer is unreachable: show the sign-in page */ }
+        showSignIn();
+    });
+
+    (async () => {
+        const params = new URLSearchParams(window.location.search);
+        const loginError = params.get('login_error');
+        if (loginError) {
+            history.replaceState(null, '', window.location.pathname);
+            showSignIn(loginError);
+            return;
+        }
+        try {
+            const res = await fetch(ISSUER_URL + '/operator/session', { credentials: 'include' });
+            if (res.ok) {
+                const body = await res.json();
+                showApp(body.name);
+                return;
+            }
+        } catch (_) { /* no session */ }
+        showSignIn();
+    })();
 })();

@@ -84,3 +84,17 @@ func TestOperatorsDefaults(t *testing.T) {
 		t.Errorf("overrides: %+v", ops)
 	}
 }
+
+func TestOperatorSessionsAllOrNone(t *testing.T) {
+	if err := (Operators{}).Validate(); err != nil {
+		t.Errorf("none: %v", err)
+	}
+	partial := Operators{Issuer: "https://auth.example.test/realms/ohvea", ClientID: "ohvea-issuer-portal"}
+	if err := partial.Validate(); err == nil {
+		t.Error("partial accepted")
+	}
+	full := Operators{Issuer: "i", ClientID: "c", ClientSecret: "s", SessionKey: "k", PortalURL: "https://p"}
+	if err := full.Validate(); err != nil || !full.Sessions() {
+		t.Errorf("full: %v", err)
+	}
+}

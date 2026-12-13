@@ -16,9 +16,19 @@ import "net/http"
 // these two young, independently-deployed repos (same rationale as
 // other small cross-repo duplication in this ecosystem, e.g. DPoP
 // verification).
-func WithCORS(next http.Handler) http.Handler {
+//
+// credentialedOrigin, when not empty, is the issuer portal: the one origin
+// whose requests may carry the operator's session cookie. It gets its own
+// origin back with Access-Control-Allow-Credentials, never "*".
+func WithCORS(next http.Handler, credentialedOrigin string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Add("Vary", "Origin")
+		if credentialedOrigin != "" && r.Header.Get("Origin") == credentialedOrigin {
+			w.Header().Set("Access-Control-Allow-Origin", credentialedOrigin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+		} else {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, DPoP, OAuth-Client-Attestation, OAuth-Client-Attestation-PoP")
 		if r.Method == http.MethodOptions {
