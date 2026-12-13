@@ -183,13 +183,15 @@
     }
 
     // el builds an element; text goes in as textContent, never as HTML.
+    // Children may be nested arrays (a place field gives one label and one
+    // input per part): every level is flattened.
     function el(tag, attrs, ...children) {
         const node = document.createElement(tag);
         for (const [k, v] of Object.entries(attrs || {})) {
             if (v === true) node.setAttribute(k, '');
             else if (v !== false && v !== undefined && v !== null) node.setAttribute(k, v);
         }
-        for (const c of children.flat()) {
+        for (const c of children.flat(Infinity)) {
             if (c !== null && c !== undefined && c !== '') node.append(c instanceof Node ? c : document.createTextNode(String(c)));
         }
         return node;
