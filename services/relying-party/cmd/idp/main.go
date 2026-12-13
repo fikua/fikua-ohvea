@@ -52,8 +52,8 @@ func main() {
 	mux := http.NewServeMux()
 	httpapi.NewHandler(verifierService).Routes(mux)
 	if oidcBridge != nil {
-		slog.Info("OpenID Connect bridge ready", "path", oidcserver.BasePath)
-		mux.HandleFunc("GET "+oidcserver.LoginPath, oidcBridge.Login.ServeHTTP)
+		slog.Info("OpenID Connect bridge ready", "path", oidcserver.BasePath, "wallet", cfg.WalletURL)
+		mux.HandleFunc("GET "+oidcserver.LoginPath, oidcBridge.Login.WithWebWallet(cfg.WalletURL).ServeHTTP)
 		mux.Handle(oidcserver.BasePath+"/", http.StripPrefix(oidcserver.BasePath, oidcBridge.Provider))
 	}
 

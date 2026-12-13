@@ -37,6 +37,10 @@ type Config struct {
 	// since every registered client's login method is presenting a
 	// credential to it — see oidcserver.New's own check.
 	OIDCClientsPath string
+	// WalletURL is a web wallet that takes an OID4VP request on its own URL
+	// (FIKUA_WALLET_URL, e.g. https://ohvea-wallet.fikua.com). The bridge's
+	// login page links to it; empty: only the openid4vp:// link.
+	WalletURL string
 }
 
 // Load reads configuration from environment variables, applying defaults
@@ -48,6 +52,7 @@ func Load() Config {
 		CertsDir:        getenv("FIKUA_CERTS_DIR", "./certs"),
 		VerifierBaseURL: getenv("FIKUA_VERIFIER_BASE_URL", getenv("FIKUA_BASE_URL", "https://ohvea-relying-party.fikua.com")),
 		OIDCClientsPath: getenv("OIDC_CLIENTS_PATH", ""),
+		WalletURL:       getenv("FIKUA_WALLET_URL", ""),
 	}
 }
 

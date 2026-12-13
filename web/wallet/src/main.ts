@@ -2,7 +2,7 @@ import './style.css';
 
 import {
     ISSUER_BASE, WALLET_BASE, PASSKEY_KEY, SESSION_KEY, USER_KEY,
-    PRIVACY_KEY, AUTH_FLOW_KEY, PENDING_OFFER_KEY, PRE_AUTH_GRANT,
+    PRIVACY_KEY, AUTH_FLOW_KEY, PENDING_OFFER_KEY, PENDING_PRESENTATION_KEY, PRE_AUTH_GRANT,
 } from './constants';
 import { esc, formatTime, formatDate, generateRandomString } from './utils';
 import {
@@ -16,7 +16,7 @@ import { parseMdoc } from './mdoc';
 import { buildMdocDeviceResponse } from './mdocPresentation';
 import { startScanning } from './qr-scanner';
 import {
-    parseCredentialOfferFromUrl, fetchCredentialOffer,
+    parseCredentialOfferFromUrl, presentationRequestFromUrl, fetchCredentialOffer,
     fetchIssuerMetadata, fetchAuthServerMetadata, resolveAuthServerUrl,
     analyzeGrant, requestToken, requestNonce,
     buildProofJwt, requestCredential, sendNotification,
@@ -1344,6 +1344,13 @@ async function onSessionStart(): Promise<void> {
         return;
     }
 
+    const pendingPresentation = sessionStorage.getItem(PENDING_PRESENTATION_KEY);
+    if (pendingPresentation) {
+        sessionStorage.removeItem(PENDING_PRESENTATION_KEY);
+        await handlePresentationRequest(pendingPresentation);
+        return;
+    }
+
     showScreen('wallet');
 }
 
@@ -1369,6 +1376,20 @@ async function init(): Promise<void> {
     if (params.get('code') && hasSession()) {
         const handled = await handleAuthCallback(params);
         if (handled) return;
+    }
+
+    // Handle an OID4VP request in the URL: a web app cannot receive the
+    // openid4vp:// scheme, so a verifier links to the wallet's own URL with
+    // the same query (client_id and request_uri).
+    const presentationUri = presentationRequestFromUrl(params);
+    if (presentationUri) {
+        window.history.replaceState({}, '', window.location.pathname);
+        if (hasSession()) {
+            await onSessionStart();
+            await handlePresentationRequest(presentationUri);
+            return;
+        }
+        sessionStorage.setItem(PENDING_PRESENTATION_KEY, presentationUri);
     }
 
     // Handle credential offer in URL

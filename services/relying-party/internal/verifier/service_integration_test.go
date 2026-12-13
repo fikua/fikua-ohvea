@@ -360,3 +360,35 @@ func TestResultURI(t *testing.T) {
 		t.Fatalf("ResultURI = %q, want %q", got, want)
 	}
 }
+
+// TestInternalSessionResultHasNoClaims: the session id of a bridge login is
+// in its QR code, so its public result must not carry the claims; the
+// bridge reads them in process.
+func TestInternalSessionResultHasNoClaims(t *testing.T) {
+	svc := newTestService(t)
+	issuer := newTestIssuerKey(t)
+	holderPriv, holderPub := testHolderKey(t)
+
+	created, err := svc.CreateSession(CreateSessionRequest{Credentials: singleCredentialRequest(), Internal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _ := svc.sessions.FindVerification(created.SessionID)
+	presentation := buildSDJWTPresentation(t, issuer, sdJWTPresentationOpts{
+		vct: "eu.europa.ec.eudi.pid.1", claims: map[string]any{"given_name": "Alex"},
+		holderPublicJWK: holderPub, holderPrivKey: holderPriv, audience: created.ClientID, nonce: sess.Nonce,
+	})
+	result, respSession, err := svc.HandleResponse(context.Background(), ResponseRequest{VPToken: presentation, State: created.State})
+	if err != nil || result.Status != StatusSuccess || !respSession.Internal {
+		t.Fatalf("HandleResponse = %+v internal=%v, %v", result, respSession.Internal, err)
+	}
+
+	polled, err := svc.GetResult(created.SessionID)
+	if err != nil || polled.Status != StatusSuccess || len(polled.Claims) != 0 {
+		t.Fatalf("public result = %+v, %v; want success without claims", polled, err)
+	}
+	inProcess, _ := svc.Session(created.SessionID)
+	if inProcess.VerifiedClaims["requested_credential"]["given_name"] != "Alex" {
+		t.Fatalf("the bridge must still read the claims: %+v", inProcess.VerifiedClaims)
+	}
+}

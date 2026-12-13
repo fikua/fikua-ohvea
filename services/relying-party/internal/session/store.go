@@ -54,6 +54,10 @@ type VerificationSession struct {
 	// conformance testing, since the same public key showed up in two
 	// different requests' client_metadata.
 	EncryptionKey *fikuacrypto.ResponseEncryptionKey
+	// Internal marks a session whose outcome only this process reads (the
+	// OpenID Connect bridge): no redirect_uri for the wallet, and the
+	// public result answers the status only, never the claims.
+	Internal bool
 	// Status is one of: pending, request_sent, verified, failed.
 	Status string
 	// VPTokens and VerifiedClaims are keyed by DCQLCredentialQuery.ID, one

@@ -31,6 +31,19 @@ its Wallet Instance Attestation.
 └── shared/             Vendored shared assets (error pages)
 ```
 
+## Opening a request by link
+
+A web app cannot receive the `openid4vp://` or `openid-credential-offer://`
+schemes. A verifier or issuer links to the wallet's own URL with the same
+query instead:
+
+- `https://ohvea-wallet.fikua.com/?client_id=…&request_uri=…`: an OID4VP
+  presentation request (the relying party's login page links to it).
+- `https://ohvea-wallet.fikua.com/?credential_offer_uri=…`: a credential offer.
+
+If the holder has not signed in yet, the wallet keeps the request and opens
+it after the sign-in.
+
 ## Configuration (build time)
 
 The hosts are fixed when the wallet is built (Vite `import.meta.env`):

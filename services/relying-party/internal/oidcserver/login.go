@@ -34,6 +34,9 @@ type LoginHandler struct {
 	clients      *oidcclients.Registry
 	verifier     *verifier.Service
 	authCallback func(ctx context.Context, requestID string) string
+	// walletURL is a web wallet that takes the request on its own URL
+	// (WithWebWallet); empty when there is none.
+	walletURL string
 	// issuer is this bridge's own issuer identifier (baseURL+BasePath).
 	// authCallback (op.AuthCallbackURL) builds an absolute URL from
 	// whatever issuer op.IssuerFromContext finds on the context it is
@@ -60,6 +63,14 @@ type LoginHandler struct {
 // handlers do.
 func NewLoginHandler(storage *Storage, clients *oidcclients.Registry, verifierService *verifier.Service, authCallbackURL func(context.Context, string) string, issuer string) *LoginHandler {
 	return &LoginHandler{storage: storage, clients: clients, verifier: verifierService, authCallback: authCallbackURL, issuer: issuer}
+}
+
+// WithWebWallet adds to the login page a link that opens the request in a
+// web wallet (walletURL, e.g. https://ohvea-wallet.fikua.com): a web app
+// cannot receive the openid4vp:// scheme. Empty: no such link.
+func (h *LoginHandler) WithWebWallet(walletURL string) *LoginHandler {
+	h.walletURL = strings.TrimSuffix(walletURL, "/")
+	return h
 }
 
 // callbackURL is authCallback with this bridge's own issuer injected
@@ -120,6 +131,7 @@ func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				CredentialType: credentialScope.CredentialType,
 				Claims:         credentialScope.Claims,
 			}},
+			Internal: true,
 		})
 		if err != nil {
 			http.Error(w, "failed to start verification: "+err.Error(), http.StatusBadGateway)
@@ -152,7 +164,12 @@ func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// template.URL: html/template would otherwise replace the openid4vp:
 	// scheme, which it does not know, with "#ZgotmplZ". The URL is built
 	// here from the verifier's own values, with an escaped query.
-	renderLoginPage(w, http.StatusOK, loginView{Refresh: loginRefreshSeconds, QR: svg, AuthorizeURL: template.URL(authorizeURL)}) //nolint:gosec // built above, query escaped
+	view := loginView{Refresh: loginRefreshSeconds, QR: svg, AuthorizeURL: template.URL(authorizeURL)} //nolint:gosec // built above, query escaped
+	if h.walletURL != "" {
+		// The same query on the web wallet's own URL.
+		view.WebWalletURL = template.URL(h.walletURL + "/" + authorizeURL[len("openid4vp://"):]) //nolint:gosec // configured URL + escaped query
+	}
+	renderLoginPage(w, http.StatusOK, view)
 }
 
 // requestedCredentialID is the DCQL id of the one credential a login asks for.
@@ -238,6 +255,7 @@ type loginView struct {
 	Refresh      int
 	QR           template.HTML
 	AuthorizeURL template.URL
+	WebWalletURL template.URL
 	Error        string
 }
 

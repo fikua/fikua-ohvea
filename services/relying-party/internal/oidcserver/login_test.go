@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/zitadel/oidc/v3/pkg/op"
@@ -73,7 +74,8 @@ func newTestBridge(t *testing.T) *testBridge {
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
-	login := NewLoginHandler(storage, registry, verifierService, op.AuthCallbackURL(provider), baseURL+BasePath)
+	login := NewLoginHandler(storage, registry, verifierService, op.AuthCallbackURL(provider), baseURL+BasePath).
+		WithWebWallet("https://wallet.example.test/")
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+LoginPath, login.ServeHTTP)
@@ -365,4 +367,31 @@ func TestFullLoginToTokenFlow(t *testing.T) {
 func (b *testBridge) storageFor(t *testing.T) *Storage {
 	t.Helper()
 	return b.storage
+}
+
+// TestLoginSessionIsInternalAndLinksTheWebWallet: a bridge login's
+// verification session is internal (its public result has no claims, and
+// the wallet is sent nowhere), and the page offers the request on the web
+// wallet's own URL as well as openid4vp://.
+func TestLoginSessionIsInternalAndLinksTheWebWallet(t *testing.T) {
+	b := newTestBridge(t)
+	authRequestID, _ := startAuthorize(t, b)
+
+	resp, err := http.Get(b.srv.URL + LoginPath + "?id=" + authRequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	sessID, _ := b.storageFor(t).internalStore().getVerificationSession(authRequestID)
+	v, ok := b.sessions.FindVerification(sessID)
+	if !ok || !v.Internal {
+		t.Fatalf("verification session internal = %v (found %v)", v.Internal, ok)
+	}
+	page := string(body)
+	if !strings.Contains(page, `href="https://wallet.example.test/?client_id=`) || !strings.Contains(page, "request_uri=") ||
+		!strings.Contains(page, `href="openid4vp://?client_id=`) {
+		t.Fatalf("login page links:\n%s", page)
+	}
 }
