@@ -183,13 +183,15 @@
     }
 
     // el builds an element; text goes in as textContent, never as HTML.
+    // Children may be nested arrays (a place field gives one label and one
+    // input per part): every level is flattened.
     function el(tag, attrs, ...children) {
         const node = document.createElement(tag);
         for (const [k, v] of Object.entries(attrs || {})) {
             if (v === true) node.setAttribute(k, '');
             else if (v !== false && v !== undefined && v !== null) node.setAttribute(k, v);
         }
-        for (const c of children.flat()) {
+        for (const c of children.flat(Infinity)) {
             if (c !== null && c !== undefined && c !== '') node.append(c instanceof Node ? c : document.createTextNode(String(c)));
         }
         return node;
@@ -211,32 +213,50 @@
         }
     }
 
+    // fieldGroup draws one field: a label and its input, or a fieldset with
+    // one input per part for a place.
+    function fieldGroup(field) {
+        const label = field.label;
+        if (field.type === 'place') {
+            return el('fieldset', { class: 'form-group' },
+                el('legend', {}, label),
+                PLACE_PARTS.map(([part, partLabel]) => {
+                    const name = field.id + '.' + part;
+                    return [el('label', { for: 'field-' + name }, partLabel),
+                        el('input', { id: 'field-' + name, name, type: 'text', maxlength: part === 'country' ? '2' : null })];
+                }));
+        }
+        return el('div', { class: 'form-group' }, el('label', { for: 'field-' + field.id }, label), fieldInput(field));
+    }
+
+    // renderFields draws the required fields, then the optional ones in a
+    // folded block: a credential needs only the required ones, and the
+    // optional ones are there to test relying parties that ask for them.
     function renderFields(container, fields, testData) {
-        const groups = fields.map(field => {
-            const label = field.label + (field.required ? '' : ' (optional)');
-            if (field.type === 'place') {
-                return el('fieldset', { class: 'form-group' },
-                    el('legend', {}, label),
-                    PLACE_PARTS.map(([part, partLabel]) => {
-                        const name = field.id + '.' + part;
-                        return [el('label', { for: 'field-' + name }, partLabel),
-                            el('input', { id: 'field-' + name, name, type: 'text', maxlength: part === 'country' ? '2' : null })];
-                    }));
-            }
-            return el('div', { class: 'form-group' }, el('label', { for: 'field-' + field.id }, label), fieldInput(field));
-        });
+        const groups = fields.filter(f => f.required).map(fieldGroup);
+        const optional = fields.filter(f => !f.required);
+        let folded = null;
+        if (optional.length) {
+            folded = el('details', { class: 'optional-fields' },
+                el('summary', {}, `Optional data (${optional.length})`),
+                el('div', { class: 'optional-fields-body' }, optional.map(fieldGroup)));
+        }
         const children = [];
         if (testData) {
             const button = el('button', { type: 'button', class: 'btn btn-sm' }, 'Fill test data');
             button.addEventListener('click', () => {
                 for (const [name, value] of Object.entries(testData)) {
                     const input = document.getElementById('field-' + name);
-                    if (input) input.value = value;
+                    if (!input) continue;
+                    input.value = value;
+                    // A filled optional field must be seen.
+                    const block = input.closest('details');
+                    if (block) block.open = true;
                 }
             });
             children.push(el('div', { class: 'form-defaults-wrap' }, button));
         }
-        container.replaceChildren(...children, ...groups);
+        container.replaceChildren(...children, ...groups, ...(folded ? [folded] : []));
     }
 
     // S4: Form steps

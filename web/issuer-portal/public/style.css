@@ -380,3 +380,9 @@ fieldset.form-group label {
     font-size: 0.8rem;
     color: var(--text-muted);
 }
+
+/* The form's fields, and the optional ones folded in a block. */
+#form-fields, .optional-fields-body { display: flex; flex-direction: column; gap: 1rem; }
+.optional-fields { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75rem; }
+.optional-fields summary { cursor: pointer; font-size: 0.85rem; font-weight: 500; color: var(--text-muted); }
+.optional-fields[open] summary { margin-bottom: 0.75rem; }
