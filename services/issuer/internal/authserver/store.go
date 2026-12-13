@@ -371,6 +371,25 @@ func (s *Store) CheckIdentified(cookieValue, requestURI string) (recordID string
 	return entry.RecordID, entry.Params, true
 }
 
+// ConsumeIdentified is CheckIdentified that also ends the identified
+// session and the request_uri it is bound to: the authorization is
+// complete, so neither may produce a second code (RFC 9126 §4, FAPI 2.0:
+// a request_uri is single-use once the authorization is done).
+func (s *Store) ConsumeIdentified(cookieValue, requestURI string) (recordID string, params map[string]string, ok bool) {
+	if cookieValue == "" {
+		return "", nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, found := s.identifiedSessions[cookieValue]
+	if !found || time.Since(entry.CreatedAt) > identifiedSessionTTL || entry.RequestURI != requestURI {
+		return "", nil, false
+	}
+	delete(s.identifiedSessions, cookieValue)
+	delete(s.parRequests, requestURI)
+	return entry.RecordID, entry.Params, true
+}
+
 // identifyReplayTTL bounds how long a completed /identify/complete
 // result stays replayable — long enough to absorb a double form submit
 // or a flaky network retry, short enough that reusing it later isn't a
