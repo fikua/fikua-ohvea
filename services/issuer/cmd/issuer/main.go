@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
+	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/db"
@@ -28,7 +29,6 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/config"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/credentialconfig"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
-	"github.com/fikua/fikua-ohvea/services/issuer/internal/health"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"

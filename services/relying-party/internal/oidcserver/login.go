@@ -92,7 +92,8 @@ func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, ok := h.clients.Lookup(ar.clientID); !ok {
+	client, ok := h.clients.Lookup(ar.clientID)
+	if !ok {
 		// Cannot happen through op's own flow (CreateAuthRequest already
 		// validated the client), but this handler is reachable directly
 		// by URL, so it re-checks rather than trusting the query string.
@@ -115,7 +116,7 @@ func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		result, err := h.verifier.CreateSession(verifier.CreateSessionRequest{
 			Credentials: []verifier.CredentialRequest{{
-				ID:             "requested_credential",
+				ID:             requestedCredentialID,
 				CredentialType: credentialScope.CredentialType,
 				Claims:         credentialScope.Claims,
 			}},
@@ -128,7 +129,8 @@ func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		verificationSessionID = result.SessionID
 	}
 
-	switch state, errMsg := h.resolve(ar, verificationSessionID); state {
+	release := releasedClaims{enabled: client.ReleaseClaims, names: credentialScope.Claims}
+	switch state, errMsg := h.resolve(ar, verificationSessionID, release); state {
 	case loginDone:
 		http.Redirect(w, r, h.callbackURL(r.Context(), ar.id), http.StatusSeeOther)
 		return
@@ -153,6 +155,30 @@ func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	renderLoginPage(w, http.StatusOK, loginView{Refresh: loginRefreshSeconds, QR: svg, AuthorizeURL: template.URL(authorizeURL)}) //nolint:gosec // built above, query escaped
 }
 
+// requestedCredentialID is the DCQL id of the one credential a login asks for.
+const requestedCredentialID = "requested_credential"
+
+// releasedClaims is what of a verified presentation a client receives in
+// its ID Token: nothing unless the client has ReleaseClaims, and then only
+// the claims the credential scope names.
+type releasedClaims struct {
+	enabled bool
+	names   []string
+}
+
+func (r releasedClaims) from(disclosed map[string]any) map[string]any {
+	if !r.enabled || len(r.names) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(r.names))
+	for _, name := range r.names {
+		if v, ok := disclosed[name]; ok {
+			out[name] = v
+		}
+	}
+	return out
+}
+
 // verificationSessionFor returns the OID4VP session already started for
 // this AuthRequest, if a previous page load began one — a page refresh
 // must not mint a second QR/session for the same login.
@@ -172,7 +198,7 @@ const (
 // resolve reads the verification session of ar. When the wallet's
 // presentation is verified, it completes the AuthRequest: it sets the
 // subject from the verified SubjectID. errMsg is set for loginFailed.
-func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string) (state loginState, errMsg string) {
+func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string, release releasedClaims) (state loginState, errMsg string) {
 	if ar.Done() {
 		return loginDone, ""
 	}
@@ -190,6 +216,7 @@ func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string) (s
 			// op.CreateIDToken would mint an ID Token for.
 			return loginFailed, "verification succeeded but produced no subject identifier"
 		}
+		ar.claims = release.from(v.VerifiedClaims[requestedCredentialID])
 		ar.subject = v.SubjectID
 		ar.doneAt = time.Now()
 		return loginDone, ""

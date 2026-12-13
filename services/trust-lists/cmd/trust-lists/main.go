@@ -12,12 +12,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/data"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/build"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/config"
-	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/health"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/issuer"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/sign"

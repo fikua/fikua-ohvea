@@ -100,6 +100,13 @@ pseudonym derived from the presented credential's holder-binding key,
 never anything disclosed by the credential itself. See
 `oidcclients.yaml.example` for the registry format.
 
+By default no client receives a disclosed claim, whatever the scope lists:
+the ID Token carries only `sub`. A client registered with
+`release_claims: true` receives, in its ID Token (never `/userinfo`), the
+claims its login's credential scope lists, as the holder disclosed them.
+The operator turns it on per client, on purpose: the Ohvea demo's Keycloak
+(`ohvea-keycloak`) shows the PID's names and date of birth.
+
 ## Build
 
 ```sh

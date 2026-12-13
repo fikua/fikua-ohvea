@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fikua Ohvea — EUDI Wallet use cases</title>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <nav class="nav">
+        <div class="nav-inner">
+            <a href="/" class="nav-brand">
+                <span class="nav-logo">F</span>
+                <span class="nav-name">Fikua Ohvea</span>
+                <span class="nav-tag" data-i18n="nav.tag">Demo</span>
+            </a>
+            <label class="lang">
+                <span class="visually-hidden" data-i18n="nav.language">Language</span>
+                <select id="lang">
+                    <option value="ca">Català</option>
+                    <option value="es">Castellano</option>
+                    <option value="en">English</option>
+                </select>
+            </label>
+        </div>
+    </nav>
+
+    <main>
+        <!-- Catalogue of use cases -->
+        <section id="catalogue">
+            <header class="hero">
+                <h1 data-i18n="hero.title">What the EUDI Wallet can do for your service</h1>
+                <p class="lead" data-i18n="hero.lead">Each use case shows one thing a person can do with the European Digital Identity Wallet, and what it gives your organisation. Try them with the Ohvea wallet.</p>
+            </header>
+            <div id="cases" class="cases"></div>
+            <p class="note" data-i18n="note.test">Test environment: the credentials are made up for these tests. Never use real personal data.</p>
+        </section>
+
+        <!-- One use case -->
+        <section id="case" class="hidden">
+            <a href="/" class="back" data-i18n="case.back">← All use cases</a>
+            <h1 id="case-title"></h1>
+            <p id="case-lead" class="lead"></p>
+            <div class="case-grid">
+                <div class="panel">
+                    <h2 data-i18n="case.value">Why it matters</h2>
+                    <ul id="case-value" class="ticks"></ul>
+                </div>
+                <div class="panel">
+                    <h2 data-i18n="case.how">How it works</h2>
+                    <ol id="case-steps" class="steps"></ol>
+                </div>
+            </div>
+
+            <div id="try" class="panel try">
+                <p id="try-error" class="error hidden"></p>
+                <button id="btn-try" class="btn btn-accent" data-i18n="case.try">Try it with the wallet</button>
+                <p class="hint" data-i18n="case.need">You need the Ohvea wallet with a test PID.</p>
+            </div>
+
+            <div id="result" class="panel result hidden">
+                <h2 data-i18n="result.title">You are in</h2>
+                <p data-i18n="result.lead">The service received only these claims of your PID, and you agreed to share them in the wallet:</p>
+                <dl id="claims" class="claims"></dl>
+                <p class="hint" data-i18n="result.subject">The service knows you by a pseudonym that is the same every time you come back, and means nothing elsewhere:</p>
+                <code id="subject" class="subject"></code>
+                <button id="btn-logout" class="btn" data-i18n="result.logout">Sign out</button>
+            </div>
+        </section>
+    </main>
+
+    <footer class="footer">
+        <p>Fikua Ohvea · <a href="https://ohvea.fikua.com" data-i18n="footer.sandbox">EUDI Wallet sandbox</a></p>
+    </footer>
+
+    <script src="i18n.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

@@ -165,11 +165,11 @@ func (f *fixture) signIn(t *testing.T) *http.Cookie {
 	t.Helper()
 	rec, loc := f.login(t)
 	callback := httptest.NewRequest(http.MethodGet, "/operator/callback?code=the-code&state="+loc.Query().Get("state"), nil)
-	rec = f.do(callback, cookie(t, rec, loginCookie))
+	rec = f.do(callback, cookie(t, rec, CookieName+"-login"))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != portalURL {
 		t.Fatalf("callback = %d %s", rec.Code, rec.Header().Get("Location"))
 	}
-	return cookie(t, rec, sessionCookie)
+	return cookie(t, rec, CookieName)
 }
 
 func (f *fixture) login(t *testing.T) (*httptest.ResponseRecorder, *url.URL) {
@@ -232,7 +232,7 @@ func TestNoOrForgedSession(t *testing.T) {
 	if rec := f.do(fromPortal(http.MethodGet, "/oid4vci/v1/issuance")); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("no cookie = %d", rec.Code)
 	}
-	forged := &http.Cookie{Name: sessionCookie, Value: base64.RawURLEncoding.EncodeToString(make([]byte, 64))}
+	forged := &http.Cookie{Name: CookieName, Value: base64.RawURLEncoding.EncodeToString(make([]byte, 64))}
 	if rec := f.do(fromPortal(http.MethodGet, "/oid4vci/v1/issuance"), forged); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("forged cookie = %d", rec.Code)
 	}
@@ -249,7 +249,7 @@ func TestAccessTokenRenewedBeforeItExpires(t *testing.T) {
 	if got := f.kc.grants; len(got) != 2 || got[1] != "refresh_token" {
 		t.Fatalf("grants = %v", got)
 	}
-	cookie(t, rec, sessionCookie) // the renewed session is written back
+	cookie(t, rec, CookieName) // the renewed session is written back
 }
 
 func TestUserOutsideTheGroupIsNotSignedIn(t *testing.T) {
@@ -257,12 +257,12 @@ func TestUserOutsideTheGroupIsNotSignedIn(t *testing.T) {
 	f.kc.groups = []string{"other"}
 	rec, loc := f.login(t)
 	callback := httptest.NewRequest(http.MethodGet, "/operator/callback?code=the-code&state="+loc.Query().Get("state"), nil)
-	rec = f.do(callback, cookie(t, rec, loginCookie))
+	rec = f.do(callback, cookie(t, rec, CookieName+"-login"))
 	if rec.Header().Get("Location") != portalURL+"?login_error=not_operator" || f.kc.revoked.Load() != 1 {
 		t.Fatalf("callback = %s, revoked %d", rec.Header().Get("Location"), f.kc.revoked.Load())
 	}
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == sessionCookie && c.MaxAge >= 0 {
+		if c.Name == CookieName && c.MaxAge >= 0 {
 			t.Fatal("a session was written")
 		}
 	}
@@ -271,7 +271,7 @@ func TestUserOutsideTheGroupIsNotSignedIn(t *testing.T) {
 func TestCallbackRefusals(t *testing.T) {
 	f := newFixture(t)
 	rec, loc := f.login(t)
-	login := cookie(t, rec, loginCookie)
+	login := cookie(t, rec, CookieName+"-login")
 	cases := map[string]struct {
 		query   string
 		cookies []*http.Cookie
@@ -292,17 +292,6 @@ func TestCallbackRefusals(t *testing.T) {
 	}
 }
 
-func TestLoginExpires(t *testing.T) {
-	f := newFixture(t)
-	rec, loc := f.login(t)
-	f.svc.now = func() time.Time { return time.Now().Add(loginTTL + time.Minute) }
-	callback := httptest.NewRequest(http.MethodGet, "/operator/callback?code=the-code&state="+loc.Query().Get("state"), nil)
-	rec = f.do(callback, cookie(t, rec, loginCookie))
-	if rec.Header().Get("Location") != portalURL+"?login_error=login_expired" {
-		t.Fatalf("Location = %s", rec.Header().Get("Location"))
-	}
-}
-
 func TestLogout(t *testing.T) {
 	f := newFixture(t)
 	session := f.signIn(t)
@@ -316,7 +305,7 @@ func TestLogout(t *testing.T) {
 		!strings.Contains(body["logout_url"], url.QueryEscape(portalURL)) {
 		t.Fatalf("logout = %d %v", rec.Code, body)
 	}
-	if cookie(t, rec, sessionCookie).MaxAge >= 0 || f.kc.revoked.Load() != 1 {
+	if cookie(t, rec, CookieName).MaxAge >= 0 || f.kc.revoked.Load() != 1 {
 		t.Fatal("session not ended")
 	}
 }

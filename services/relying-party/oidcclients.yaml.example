@@ -22,6 +22,10 @@ clients:
     redirect_uris:
       - "https://decidim.fikua.com/users/auth/fikua_verifier/callback"
     scope: "openid"
+    # Optional, false by default: the ID Token carries only the pseudonymous
+    # sub. true: it also carries the claims the login's credential scope
+    # lists, as the holder disclosed them (see internal/oidcclients).
+    # release_claims: false
 
 # Per OpenID4VP 1.0 §5.5 ("Using Scope Parameter to Request
 # Presentations"): each entry here is a scope value a Relying Party's own

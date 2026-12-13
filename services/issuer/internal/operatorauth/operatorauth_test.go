@@ -213,7 +213,7 @@ func TestNewKeyIsFetchedAfterTheGap(t *testing.T) {
 	r := newRealm(t)
 	g := r.guard()
 	clock := time.Now()
-	g.keys.now = func() time.Time { return clock }
+	g.keys.SetClock(func() time.Time { return clock })
 
 	if rec, _ := call(g, "Bearer "+r.token("k1", validClaims())); rec.Code != http.StatusNoContent {
 		t.Fatalf("first call: status = %d", rec.Code)
@@ -225,7 +225,7 @@ func TestNewKeyIsFetchedAfterTheGap(t *testing.T) {
 	if n := r.fetches.Load(); n != 1 {
 		t.Fatalf("fetches inside the gap = %d, want 1", n)
 	}
-	clock = clock.Add(refetchGap)
+	clock = clock.Add(30 * time.Second)
 	if rec, _ := call(g, "Bearer "+r.token("k2", validClaims())); rec.Code != http.StatusNoContent {
 		t.Fatalf("after the gap: status = %d, want 204", rec.Code)
 	}
@@ -250,11 +250,11 @@ func TestKeysKeptWhenRefreshFails(t *testing.T) {
 	r := newRealm(t)
 	g := r.guard()
 	clock := time.Now()
-	g.keys.now = func() time.Time { return clock }
+	g.keys.SetClock(func() time.Time { return clock })
 	call(g, "Bearer "+r.token("k1", validClaims()))
 
 	r.down.Store(true)
-	clock = clock.Add(keysTTL + time.Second)
+	clock = clock.Add(10*time.Minute + time.Second)
 	if rec, _ := call(g, "Bearer "+r.token("k1", validClaims())); rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204 with the old keys", rec.Code)
 	}

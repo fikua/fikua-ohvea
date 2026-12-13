@@ -45,6 +45,9 @@ type authRequest struct {
 	// comment for what it is and, just as importantly, is not.
 	subject string
 	doneAt  time.Time
+	// claims are the disclosed claims the ID Token carries, set with the
+	// subject, only for a client with ReleaseClaims (login.go).
+	claims map[string]any
 }
 
 var _ op.AuthRequest = (*authRequest)(nil)

@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
-	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/health"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/model"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/sdjwtvc"
 )

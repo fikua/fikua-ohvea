@@ -9,10 +9,10 @@ import (
 	"os"
 	"time"
 
+	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/config"
-	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/health"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/walletprovider"
 )
