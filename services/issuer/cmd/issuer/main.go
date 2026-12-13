@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"crypto/x509"
+	"encoding/base64"
 	"fmt"
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
@@ -31,6 +32,8 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/operatorauth"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/operatorsession"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
 	"github.com/fikua/fikua-ohvea/services/issuer/web"
@@ -112,13 +115,64 @@ func main() {
 		issuance.Credentials{Catalogue: catalogue, Issuer: issuerIdentity(issuerKey), BySchemes: loadSchemeSigners(cfg)})
 
 	mux := http.NewServeMux()
-	httpapi.NewHandler(cfg.BaseURL, cache, cfg.IssuableSchemes, issuerKey, issuanceService, authServer, asKey, web.OpenAPISpec).Routes(mux)
+	api := httpapi.NewHandler(cfg.BaseURL, cache, cfg.IssuableSchemes, issuerKey, issuanceService, authServer, asKey, web.OpenAPISpec)
+	portalOrigin := protectOperatorRoutes(api, mux, cfg)
+	api.Routes(mux)
 
 	slog.Info("listening", "addr", cfg.Addr, "schemes.issuable", len(cfg.IssuableSchemes), "schemes.found", foundSchemes, "schemes.catalogue", len(cache.All()))
-	if err := http.ListenAndServe(cfg.Addr, telemetry.HTTPHandler(httpapi.WithCORS(mux))); err != nil {
+	if err := http.ListenAndServe(cfg.Addr, telemetry.HTTPHandler(httpapi.WithCORS(mux, portalOrigin))); err != nil {
 		telemetry.Fatal("server stopped", "server.stopped", err)
 	}
 }
+
+// protectOperatorRoutes opens the operator routes to the operators'
+// identity provider, and to the portal's sessions when its backend is
+// configured; it returns the portal's origin then. Without an identity
+// provider the routes stay closed.
+func protectOperatorRoutes(api *httpapi.Handler, mux *http.ServeMux, cfg config.Config) string {
+	ops := cfg.Operators
+	if err := ops.Validate(); err != nil {
+		telemetry.Fatal("operator sessions not configured", errOperatorSessions, err)
+	}
+	if ops.Issuer == "" {
+		slog.Warn("no operator identity provider: the operator routes refuse every request")
+		return ""
+	}
+	client := telemetry.HTTPClient(10 * time.Second)
+	guard := operatorauth.New(operatorauth.Config{
+		Issuer: ops.Issuer, Audience: ops.Audience, Group: ops.Group, JWKSURL: ops.JWKSURL, HTTPClient: client,
+	})
+	slog.Info("operator routes protected", "issuer", ops.Issuer, "audience", ops.Audience, "group", ops.Group)
+	if !ops.Sessions() {
+		api.ProtectOperatorRoutes(guard.Wrap)
+		return ""
+	}
+	key, err := base64.StdEncoding.DecodeString(ops.SessionKey)
+	if err != nil {
+		telemetry.Fatal("operator session key not readable", errOperatorSessions, err)
+	}
+	sessions, err := operatorsession.New(operatorsession.Config{
+		Issuer:       ops.Issuer,
+		TokenURL:     ops.TokenURL,
+		ClientID:     ops.ClientID,
+		ClientSecret: ops.ClientSecret,
+		CallbackURL:  cfg.BaseURL + "/operator/callback",
+		PortalURL:    ops.PortalURL,
+		Key:          key,
+		HTTPClient:   client,
+	}, guard)
+	if err != nil {
+		telemetry.Fatal("operator sessions not configured", errOperatorSessions, err)
+	}
+	api.ProtectOperatorRoutes(sessions.Wrap)
+	sessions.Routes(mux)
+	slog.Info("operator sessions on", "portal", sessions.PortalOrigin())
+	return sessions.PortalOrigin()
+}
+
+// errOperatorSessions is the error.type of an operator session
+// configuration that stops the start.
+const errOperatorSessions = "startup.operator_sessions"
 
 // errSigningKey is the error.type of a signing key or certificate that
 // stops the start.

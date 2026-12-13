@@ -4,13 +4,16 @@
 // the catalogue was reviewed on 2026-11-16 (Oriol Canadés):
 //
 //	event.name          when                                   attributes
-//	issuance.created    an issuance record and its offer exist   issuance.id, scheme.id
+//	issuance.created    an issuance record and its offer exist   issuance.id, scheme.id, operator.id
 //	credential.issued   a credential was signed for the wallet    issuance.id, scheme.id, format
-//	credential.revoked  an issued credential was revoked         issuance.id
+//	credential.revoked  an issued credential was revoked         issuance.id, operator.id
 //	auth.rejected       a credential or token request was refused reason (the OAuth2 error code)
 //	token.issued        an access token was issued               client.id
 //	identity.verified   the operator completed a holder identification  —
 //	identity.rejected   the operator rejected a holder identification   —
+//
+// operator.id is the Keycloak id (`sub`) of the operator who asked: an
+// opaque id, not a name or an e-mail address.
 //
 // Never the credential data, a token, a proof or an IP address.
 package audit
@@ -26,24 +29,28 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
+// attrIssuanceID names the issuance record in an event.
+const attrIssuanceID = "issuance.id"
+
 const (
 	scope       = "fikua-lab-issuer/audit"
 	counterName = "issuer.business.operations"
 )
 
-func IssuanceCreated(ctx context.Context, issuanceID, schemeID string) {
-	Emit(ctx, "issuance.created", attribute.String("issuance.id", issuanceID), attribute.String("scheme.id", schemeID))
+func IssuanceCreated(ctx context.Context, issuanceID, schemeID, operatorID string) {
+	Emit(ctx, "issuance.created", attribute.String(attrIssuanceID, issuanceID), attribute.String("scheme.id", schemeID),
+		attribute.String("operator.id", operatorID))
 	Count(ctx, "issuance.create", "success", "")
 }
 
 func CredentialIssued(ctx context.Context, issuanceID, schemeID, format string) {
-	Emit(ctx, "credential.issued", attribute.String("issuance.id", issuanceID),
+	Emit(ctx, "credential.issued", attribute.String(attrIssuanceID, issuanceID),
 		attribute.String("scheme.id", schemeID), attribute.String("format", format))
 	Count(ctx, "credential.issue", "success", "")
 }
 
-func CredentialRevoked(ctx context.Context, issuanceID string) {
-	Emit(ctx, "credential.revoked", attribute.String("issuance.id", issuanceID))
+func CredentialRevoked(ctx context.Context, issuanceID, operatorID string) {
+	Emit(ctx, "credential.revoked", attribute.String(attrIssuanceID, issuanceID), attribute.String("operator.id", operatorID))
 	Count(ctx, "credential.revoke", "success", "")
 }
 

@@ -6,9 +6,20 @@ issuances and can revoke them. Served at
 **<https://ohvea-issuer-portal.fikua.com>** from Cloudflare Workers (static
 assets only, no Worker code).
 
-The portal calls the issuer API (`https://ohvea-issuer.fikua.com`)
-cross-origin. The issuer answers with CORS headers. This is a test
-environment: use fictitious data only.
+Only issuer operators can use it. The issuer (`https://ohvea-issuer.fikua.com`)
+is also the portal's backend (BFF):
+
+1. **Sign in** sends the browser to `/operator/login` on the issuer, which
+   signs the operator in with Keycloak (realm `ohvea`, group
+   `issuer-operators`, TOTP).
+2. The issuer keeps the tokens in an encrypted `HttpOnly` cookie of its own
+   host and sends the browser back here. A failed sign-in comes back with
+   `?login_error=…`.
+3. The portal calls the issuer API cross-origin with `credentials: 'include'`.
+   The issuer accepts the cookie only from this origin. The page never sees a
+   token.
+
+This is a test environment: use fictitious data only.
 
 ## What lives here
 

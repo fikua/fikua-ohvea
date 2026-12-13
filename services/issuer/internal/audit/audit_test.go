@@ -58,9 +58,9 @@ func TestEventsCountBusinessOperations(t *testing.T) {
 	read := withMetrics(t)
 	ctx := context.Background()
 
-	IssuanceCreated(ctx, "iss-1", "urn:eudi:pid:1")
+	IssuanceCreated(ctx, "iss-1", "urn:eudi:pid:1", "op-1")
 	CredentialIssued(ctx, "iss-1", "urn:eudi:pid:1", "dc+sd-jwt")
-	CredentialRevoked(ctx, "iss-1")
+	CredentialRevoked(ctx, "iss-1", "op-1")
 	CredentialRejected(ctx, "invalid_token")
 	TokenIssued(ctx, "wallet-1")
 	TokenRejected(ctx, "invalid_grant")

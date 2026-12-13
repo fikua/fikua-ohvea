@@ -19,7 +19,7 @@ func TestWithCORSSetsHeadersOnOrdinaryRequest(t *testing.T) {
 	req.Header.Set("Origin", walletOrigin)
 	rec := httptest.NewRecorder()
 
-	WithCORS(next).ServeHTTP(rec, req)
+	WithCORS(next, "").ServeHTTP(rec, req)
 
 	if !called {
 		t.Error("WithCORS must call through to next for a non-OPTIONS request")
@@ -49,7 +49,7 @@ func TestWithCORSShortCircuitsPreflight(t *testing.T) {
 	req.Header.Set("Access-Control-Request-Method", "POST")
 	rec := httptest.NewRecorder()
 
-	WithCORS(next).ServeHTTP(rec, req)
+	WithCORS(next, "").ServeHTTP(rec, req)
 
 	if called {
 		t.Error("WithCORS must not call next for an OPTIONS preflight request")
@@ -59,5 +59,20 @@ func TestWithCORSShortCircuitsPreflight(t *testing.T) {
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
 		t.Errorf("Access-Control-Allow-Origin = %q, want \"*\"", got)
+	}
+}
+
+func TestCORSCredentialsOnlyForThePortal(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	h := WithCORS(next, "https://portal.example.test")
+	for origin, want := range map[string]string{"https://portal.example.test": "https://portal.example.test", "https://wallet.example.test": "*"} {
+		req := httptest.NewRequest(http.MethodGet, "/oid4vci/v1/issuance", nil)
+		req.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		creds := rec.Header().Get("Access-Control-Allow-Credentials")
+		if rec.Header().Get("Access-Control-Allow-Origin") != want || (creds == "true") != (want != "*") {
+			t.Errorf("%s: allow-origin %q, credentials %q", origin, rec.Header().Get("Access-Control-Allow-Origin"), creds)
+		}
 	}
 }

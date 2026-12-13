@@ -56,6 +56,53 @@ type Config struct {
 	// falls back to an in-memory store (data lost on restart), which is
 	// fine for local development but not for a real deployment.
 	DBURL string
+	// Operators is the identity provider of the operator routes (create
+	// an offer, list issuance records, revoke). With no issuer set, those
+	// routes refuse every request.
+	Operators Operators
+}
+
+// Operators names the identity provider whose access tokens open the
+// operator routes: Keycloak, realm ohvea (FIKUA_OPERATOR_*).
+type Operators struct {
+	// Issuer is the realm's URL, the expected `iss`. Empty closes the routes.
+	Issuer string
+	// Audience is the expected `aud`; this issuer's base URL by default.
+	Audience string
+	// Group is the group an operator belongs to.
+	Group string
+	// JWKSURL is where the realm's keys are; Keycloak's certs endpoint of
+	// Issuer by default. In a deployment, Keycloak's address on the
+	// internal network.
+	JWKSURL string
+
+	// The issuer portal's backend (BFF): the realm's confidential client.
+	// All four set, or none (no sessions: only Bearer tokens).
+	ClientID     string
+	ClientSecret string
+	// SessionKey encrypts the session cookies: 32 bytes, base64.
+	SessionKey string
+	// PortalURL is the issuer portal, the only origin with a session.
+	PortalURL string
+	// TokenURL is the realm's token endpoint; Keycloak's of Issuer by
+	// default. In a deployment, Keycloak on the internal network.
+	TokenURL string
+}
+
+// Sessions tells whether the portal's backend is configured.
+func (o Operators) Sessions() bool {
+	return o.ClientID != "" || o.ClientSecret != "" || o.SessionKey != "" || o.PortalURL != ""
+}
+
+// Validate refuses a partial configuration.
+func (o Operators) Validate() error {
+	if !o.Sessions() {
+		return nil
+	}
+	if o.Issuer == "" || o.ClientID == "" || o.ClientSecret == "" || o.SessionKey == "" || o.PortalURL == "" {
+		return errors.New("operator sessions need FIKUA_OPERATOR_ISSUER, _CLIENT_ID, _CLIENT_SECRET, _SESSION_KEY and _PORTAL_URL")
+	}
+	return nil
 }
 
 // Load reads configuration from environment variables, applying defaults
@@ -75,6 +122,27 @@ func Load() Config {
 		DSSCredentialPassword:   getenv("FIKUA_DSS_CREDENTIAL_PASSWORD", ""),
 		SchemeSigners:           schemeSigners(getenv("FIKUA_SIGNERS", "")),
 		DBURL:                   getenv("FIKUA_DB_URL", ""),
+		Operators:               operators(getenv("FIKUA_BASE_URL", "https://ohvea-issuer.fikua.com")),
+	}
+}
+
+func operators(baseURL string) Operators {
+	issuer := strings.TrimSuffix(getenv("FIKUA_OPERATOR_ISSUER", ""), "/")
+	jwks, token := "", ""
+	if issuer != "" {
+		jwks = issuer + "/protocol/openid-connect/certs"
+		token = issuer + "/protocol/openid-connect/token"
+	}
+	return Operators{
+		Issuer:       issuer,
+		Audience:     getenv("FIKUA_OPERATOR_AUDIENCE", baseURL),
+		Group:        getenv("FIKUA_OPERATOR_GROUP", "issuer-operators"),
+		JWKSURL:      getenv("FIKUA_OPERATOR_JWKS_URL", jwks),
+		ClientID:     getenv("FIKUA_OPERATOR_CLIENT_ID", ""),
+		ClientSecret: getenv("FIKUA_OPERATOR_CLIENT_SECRET", ""),
+		SessionKey:   getenv("FIKUA_OPERATOR_SESSION_KEY", ""),
+		PortalURL:    strings.TrimSuffix(getenv("FIKUA_OPERATOR_PORTAL_URL", ""), "/"),
+		TokenURL:     getenv("FIKUA_OPERATOR_TOKEN_URL", token),
 	}
 }
 

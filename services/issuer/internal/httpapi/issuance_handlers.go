@@ -11,6 +11,7 @@ import (
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/operatorauth"
 )
 
 func (h *Handler) jwks(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +44,12 @@ func (h *Handler) listIssuanceRecords(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.issuance.ListIssuanceRecords(page, size, sort, order))
 }
 
+// operatorID is the operator the guard let through; empty when none did.
+func operatorID(r *http.Request) string {
+	op, _ := operatorauth.FromContext(r.Context())
+	return op.Subject
+}
+
 func parseIntParam(v string, fallback int) int {
 	if v == "" {
 		return fallback
@@ -66,7 +73,7 @@ func (h *Handler) triggerIssuance(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, err)
 		return
 	}
-	audit.IssuanceCreated(r.Context(), result.IssuanceID, req.CredentialType)
+	audit.IssuanceCreated(r.Context(), result.IssuanceID, req.CredentialType, operatorID(r))
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -93,7 +100,7 @@ func (h *Handler) revokeIssuance(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, err)
 		return
 	}
-	audit.CredentialRevoked(r.Context(), r.PathValue("id"))
+	audit.CredentialRevoked(r.Context(), r.PathValue("id"), operatorID(r))
 	w.WriteHeader(http.StatusNoContent)
 }
 
