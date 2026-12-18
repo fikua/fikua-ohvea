@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   go:
-    uses: fikua/fikua-platform-ci-workflows/.github/workflows/go-ci.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/go-ci.yml@07c053a221cd7fe6b9f6d21a36010d98131da80a  # v1.5.0
     with:
       # postgres: starts PostgreSQL and exports TEST_DATABASE_URL, which the
       # store test of services/trust-lists uses.
@@ -33,7 +33,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: fikua/fikua-platform-ci-workflows/.github/workflows/node-ci.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/node-ci.yml@07c053a221cd7fe6b9f6d21a36010d98131da80a  # v1.5.0
     with:
       working-directory: web/wallet
       # npm run build runs tsc first, so it is also the typecheck.
@@ -45,14 +45,14 @@ jobs:
 
   gitleaks:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
-    uses: fikua/fikua-platform-ci-workflows/.github/workflows/gitleaks.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/gitleaks.yml@07c053a221cd7fe6b9f6d21a36010d98131da80a  # v1.5.0
 
   sonar:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     permissions:
       contents: read
       pull-requests: read
-    uses: fikua/fikua-platform-ci-workflows/.github/workflows/sonar.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/sonar.yml@07c053a221cd7fe6b9f6d21a36010d98131da80a  # v1.5.0
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
@@ -75,7 +75,7 @@ jobs:
           - { image: fikua-ohvea-demo, context: ., dockerfile: services/demo/Dockerfile }
           # Web apps build from their own folder.
           - { image: fikua-ohvea-cert, context: web/cert, dockerfile: web/cert/Dockerfile }
-    uses: fikua/fikua-platform-ci-workflows/.github/workflows/image-release.yml@a8aab0a76c0be18c7fd860f2eb7eeaca07f01bac  # v1.4.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/image-release.yml@07c053a221cd7fe6b9f6d21a36010d98131da80a  # v1.5.0
     with:
       image: ${{ matrix.image }}
       context: ${{ matrix.context }}
