@@ -58,6 +58,10 @@ type VerificationSession struct {
 	// OpenID Connect bridge): no redirect_uri for the wallet, and the
 	// public result answers the status only, never the claims.
 	Internal bool
+	// ResultToken is the secret that unlocks the verified claims at the
+	// public result endpoint. Only the session's creator gets it; it is
+	// never in the QR code. Empty for an internal session.
+	ResultToken string
 	// Status is one of: pending, request_sent, verified, failed.
 	Status string
 	// VPTokens and VerifiedClaims are keyed by DCQLCredentialQuery.ID, one

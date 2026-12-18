@@ -17,6 +17,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -135,6 +136,11 @@ type CreateSessionResult struct {
 	RequestURI string
 	ClientID   string
 	State      string
+	// ResultToken is the secret the creator sends to read the verified
+	// claims (GetResult). The session id is in the QR code; this token is
+	// not. Empty for an internal session, whose claims only this process
+	// reads.
+	ResultToken string
 }
 
 // CreateSession builds a verification session: a fresh state and nonce, a
@@ -148,6 +154,10 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 	sessionID := session.RandomToken(16)
 	state := session.RandomToken(32)
 	nonce := session.RandomToken(32)
+	resultToken := ""
+	if !req.Internal {
+		resultToken = session.RandomToken(32)
+	}
 
 	dcql := buildDCQLQuery(req.Credentials)
 	clientID, err := s.clientID()
@@ -201,14 +211,16 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 		RequestJWT:    requestJWT,
 		EncryptionKey: encryptionKey,
 		Internal:      req.Internal,
+		ResultToken:   resultToken,
 		Status:        "pending",
 	})
 
 	return CreateSessionResult{
-		SessionID:  sessionID,
-		RequestURI: s.RequestURI(sessionID),
-		ClientID:   clientID,
-		State:      state,
+		SessionID:   sessionID,
+		RequestURI:  s.RequestURI(sessionID),
+		ClientID:    clientID,
+		State:       state,
+		ResultToken: resultToken,
 	}, nil
 }
 
@@ -314,6 +326,13 @@ func (s *Service) HandleResponse(ctx context.Context, req ResponseRequest) (Resu
 			return errorResult("invalid_request", "Unknown or expired state parameter"), session.VerificationSession{}, nil
 		}
 		v = found
+	}
+
+	if v.Status == "verified" || v.Status == "failed" {
+		// One Authorization Request, one response. A second one must not
+		// replace the outcome already recorded (OIDF
+		// oid4vp-1final-verifier-replay-response).
+		return errorResult("invalid_request", "This session already received a response"), session.VerificationSession{}, nil
 	}
 
 	vpTokens := allVPTokens(parseVPToken(rawVPToken), v.DCQLQuery)
@@ -625,16 +644,19 @@ func firstOf(raw any) string {
 // that exists but has not been presented to yet is reported as a "pending"
 // error rather than a success with no claims — the frontend must be able to
 // tell "not yet" from "done, and empty".
-func (s *Service) GetResult(sessionID string) (Result, error) {
+//
+// The session id is in the QR code, so anyone who saw it can poll. The
+// claims go only to the caller that sends the session's ResultToken (the
+// session's creator); everyone else gets the status only. An internal
+// session has no ResultToken: the bridge reads its claims in process.
+func (s *Service) GetResult(sessionID, resultToken string) (Result, error) {
 	v, ok := s.sessions.FindVerification(sessionID)
 	if !ok {
 		return Result{}, oauth2.NotFound("not_found", "Session not found")
 	}
 	switch v.Status {
 	case "verified":
-		if v.Internal {
-			// The session id is in the QR code: whoever saw it must not
-			// read the claims. The bridge reads them in process.
+		if !resultTokenMatches(v.ResultToken, resultToken) {
 			return Result{Status: StatusSuccess}, nil
 		}
 		return successResult(mergeClaims(v.VerifiedClaims)), nil
@@ -643,6 +665,12 @@ func (s *Service) GetResult(sessionID string) (Result, error) {
 	default:
 		return errorResult("pending", "Verification not yet completed"), nil
 	}
+}
+
+// resultTokenMatches compares in constant time. An empty expected token
+// (an internal session) never matches.
+func resultTokenMatches(expected, got string) bool {
+	return expected != "" && subtle.ConstantTimeCompare([]byte(expected), []byte(got)) == 1
 }
 
 // Session returns the raw verification session state for sessionID,

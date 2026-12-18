@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
@@ -102,6 +103,9 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 		"request_uri": result.RequestURI,
 		"client_id":   result.ClientID,
 		"state":       result.State,
+		// The secret to read the claims at GET /result/{id}, sent as
+		// "Authorization: Bearer <result_token>". The QR code never has it.
+		"result_token": result.ResultToken,
 	})
 }
 
@@ -183,11 +187,21 @@ func responseBody(v session.VerificationSession, resultURI func(string) string) 
 // for a session's outcome. A live but unpresented session answers 200 with
 // a "pending" error status rather than 404 — the frontend is asking "is it
 // done yet", and 404 is reserved for a session id that is genuinely gone.
+// The claims come only with the session's result token as a Bearer token.
 func (h *Handler) oid4vpResult(w http.ResponseWriter, r *http.Request) {
-	result, err := h.verifier.GetResult(r.PathValue("id"))
+	result, err := h.verifier.GetResult(r.PathValue("id"), bearerToken(r))
 	if err != nil {
 		writeOAuthError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// bearerToken is the token of an "Authorization: Bearer" header, or "".
+func bearerToken(r *http.Request) string {
+	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(token)
 }

@@ -32,7 +32,7 @@ type ClientAttestationValidator struct {
 	// walletProviderAnchor, if set, pins WIA signature verification to
 	// this single trusted CA (single-hop leaf-signature check, not full
 	// X.509 path validation) — matching the Java issuer's root-ca.crt
-	// loading. If nil, any self-consistent WIA is accepted (its x5c leaf
+	// loading. A WIA with only a header jwk is then refused. If nil, any self-consistent WIA is accepted (its x5c leaf
 	// or header jwk verifies its own signature), with no chain-of-trust
 	// check — same "no root CA configured" fallback as the Java issuer.
 	walletProviderAnchor *x509.Certificate
@@ -161,7 +161,8 @@ func (v *ClientAttestationValidator) validateWiaAndPop(wiaJWTString, popJWTStrin
 
 // resolveWiaKey extracts the WIA's signing key from its header (x5c
 // leaf, pinned to walletProviderAnchor if configured; else header jwk),
-// per ATCA draft-07.
+// per ATCA draft-07. A header jwk is accepted only when no anchor is
+// configured.
 func (v *ClientAttestationValidator) resolveWiaKey(headers jws.Headers) (jwk.Key, error) {
 	if chain, hasX5C := headers.X509CertChain(); hasX5C && chain.Len() > 0 {
 		leafB64, _ := chain.Get(0)
@@ -185,6 +186,11 @@ func (v *ClientAttestationValidator) resolveWiaKey(headers jws.Headers) (jwk.Key
 		return jwk.Import(leafECDSA)
 	}
 	if headerJWK, hasJWK := headers.JWK(); hasJWK {
+		if v.walletProviderAnchor != nil {
+			// A header jwk proves nothing about who issued the WIA: with
+			// an anchor set, only an x5c chain to it is trusted.
+			return nil, Unauthorized(InvalidClient, "WIA must carry an x5c chain to a trusted Wallet Provider")
+		}
 		return headerJWK, nil
 	}
 	return nil, Unauthorized(InvalidClient, "Cannot verify WIA signature: no x5c or jwk in header")

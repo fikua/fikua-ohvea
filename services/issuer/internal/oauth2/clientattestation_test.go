@@ -211,6 +211,15 @@ func TestClientAttestationX5CAndTrustAnchor(t *testing.T) {
 			t.Errorf("unexpected error %v", err)
 		}
 	})
+	t.Run("header jwk without x5c when an anchor is pinned", func(t *testing.T) {
+		selfSigned := oauth2test.NewWIA(t, "wallet-1")
+		wiaJWT, popJWT := selfSigned.JWTs(t)
+		_, err := oauth2.NewClientAttestationValidator(trusted.Cert, testBaseURL).ValidateHeaders(wiaJWT, popJWT)
+		assertOAuthError(t, err, 401, oauth2.InvalidClient)
+		if !strings.Contains(err.Error(), "x5c chain") {
+			t.Errorf("unexpected error %v", err)
+		}
+	})
 	t.Run("leaf that is not an EC key", func(t *testing.T) {
 		rsaChain := trusted.RSALeafChain(t)
 		w2 := oauth2test.NewWIA(t, "wallet-1")

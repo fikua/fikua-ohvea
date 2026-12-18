@@ -54,7 +54,8 @@ and browsable in the Ohvea explorer (`ohvea-explorer.fikua.com`).
 - `POST /oid4vp/v1/session` — create a verification session (Verifier; only when `access-key.pem` is present).
 - `GET|POST /oid4vp/v1/request/{id}` — the signed Request Object a wallet fetches.
 - `POST /oid4vp/v1/response` — the wallet's `direct_post` / `direct_post.jwt` response.
-- `GET /oid4vp/v1/result/{id}` — verification result, polled by the verification frontend.
+- `GET /oid4vp/v1/result/{id}` — verification result, polled by the verification frontend. The session id is in the QR code, so the claims come only with `Authorization: Bearer <result_token>` (the token from the session creation); without it the result has the status only.
+- A session takes one response. A second response for a completed session is refused, and the first outcome stays.
 
 ### OpenID Connect Core (`/oidc/v1/*`, when `OIDC_CLIENTS_PATH` is set)
 
