@@ -3,6 +3,7 @@ package verifier
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
@@ -390,5 +391,43 @@ func TestInternalSessionResultHasNoClaims(t *testing.T) {
 	inProcess, _ := svc.Session(created.SessionID)
 	if inProcess.VerifiedClaims["requested_credential"]["given_name"] != "Alex" {
 		t.Fatalf("the bridge must still read the claims: %+v", inProcess.VerifiedClaims)
+	}
+}
+
+// TestHandleResponseRefusesAnotherVCT: a valid credential of a type that
+// was not asked for is refused (OIDF oid4vp-1final-verifier-wrong-vct).
+func TestHandleResponseRefusesAnotherVCT(t *testing.T) {
+	svc := newTestService(t)
+	issuer := newTestIssuerKey(t)
+	holderPriv, holderPub := testHolderKey(t)
+	created, nonce := createSingleCredentialSession(t, svc)
+
+	presentation := buildSDJWTPresentation(t, issuer, sdJWTPresentationOpts{
+		vct:             "urn:example:another-credential",
+		claims:          map[string]any{"given_name": "Alex"},
+		holderPublicJWK: holderPub,
+		holderPrivKey:   holderPriv,
+		audience:        created.ClientID,
+		nonce:           nonce,
+	})
+	result, _, err := svc.HandleResponse(context.Background(), ResponseRequest{VPToken: presentation, State: created.State})
+	if err != nil {
+		t.Fatalf("HandleResponse returned a protocol error: %v", err)
+	}
+	if result.Status == StatusSuccess || !strings.Contains(result.ErrorDescription, "vct") {
+		t.Fatalf("a credential of another vct was accepted: %+v", result)
+	}
+}
+
+func TestCheckVCT(t *testing.T) {
+	asked := session.DCQLCredentialQuery{Meta: &session.DCQLMeta{VCTValues: []string{"urn:eudi:pid:1", "eu.europa.ec.eudi.pid.1"}}}
+	if checkVCT(asked, "urn:eudi:pid:1") != nil || checkVCT(asked, "eu.europa.ec.eudi.pid.1") != nil {
+		t.Error("an asked vct was refused")
+	}
+	if checkVCT(asked, "urn:other") == nil || checkVCT(asked, "") == nil {
+		t.Error("another or a missing vct was accepted")
+	}
+	if checkVCT(session.DCQLCredentialQuery{}, "anything") != nil {
+		t.Error("a query without vct_values must not restrict the vct")
 	}
 }
