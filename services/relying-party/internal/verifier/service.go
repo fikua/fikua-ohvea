@@ -462,7 +462,26 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 	if verifyErr != nil {
 		return nil, nil, verifyErr
 	}
+	// The credential must be the type that was asked for (DCQL vct_values),
+	// as the mdoc path checks its docType: a valid credential of another
+	// type is not an answer (OID4VP 1.0 §6.4.1).
+	if err := checkVCT(cred, result.VCT); err != nil {
+		return nil, nil, err
+	}
 	return result.Claims, result.HolderKey, nil
+}
+
+// checkVCT refuses a credential whose vct is not one the query asked for.
+func checkVCT(cred session.DCQLCredentialQuery, vct string) error {
+	if cred.Meta == nil || len(cred.Meta.VCTValues) == 0 {
+		return nil
+	}
+	for _, want := range cred.Meta.VCTValues {
+		if vct == want {
+			return nil
+		}
+	}
+	return fmt.Errorf("credential vct %q is not one of the requested %v", vct, cred.Meta.VCTValues)
 }
 
 // verifyCrossCredentialBinding requires every credential in a

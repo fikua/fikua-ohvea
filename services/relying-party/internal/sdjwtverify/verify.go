@@ -81,6 +81,8 @@ type Result struct {
 	Claims    map[string]any
 	Status    map[string]any
 	HolderKey jwk.Key
+	// VCT is the issuer-signed vct of the credential.
+	VCT string
 }
 
 // VerifyWithStatus is Verify plus the issuer JWT's own "status" claim
@@ -134,7 +136,8 @@ func VerifyWithStatus(presentation, expectedAud, expectedNonce string) (Result, 
 	// check just failed to catch a tampered status claim, which the
 	// caller relies on not happening.
 	status, _ = issuerClaims["status"].(map[string]any)
-	return Result{Claims: claims, Status: status, HolderKey: holderKey}, nil
+	vct, _ := issuerClaims["vct"].(string)
+	return Result{Claims: claims, Status: status, HolderKey: holderKey, VCT: vct}, nil
 }
 
 // unverifiedStatusClaim reads the "status" claim straight off an issuer
