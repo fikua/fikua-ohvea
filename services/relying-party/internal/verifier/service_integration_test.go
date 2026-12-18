@@ -117,7 +117,7 @@ func TestHandleResponseSingleCredentialEndToEnd(t *testing.T) {
 		t.Fatalf("HandleResponse returned session %q, want %q", respSession.SessionID, created.SessionID)
 	}
 
-	polled, err := svc.GetResult(created.SessionID)
+	polled, err := svc.GetResult(created.SessionID, created.ResultToken)
 	if err != nil {
 		t.Fatalf("GetResult: %v", err)
 	}
@@ -258,7 +258,7 @@ func TestHandleResponseMultiCredentialDifferentHolderFails(t *testing.T) {
 		t.Fatal("expected the presentation to be rejected for a holder-key mismatch, got success")
 	}
 
-	polled, err := svc.GetResult(created.SessionID)
+	polled, err := svc.GetResult(created.SessionID, "")
 	if err != nil {
 		t.Fatalf("GetResult: %v", err)
 	}
@@ -337,7 +337,7 @@ func TestGetResultPendingBeforePresentation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	result, err := svc.GetResult(created.SessionID)
+	result, err := svc.GetResult(created.SessionID, created.ResultToken)
 	if err != nil {
 		t.Fatalf("GetResult: %v", err)
 	}
@@ -348,7 +348,7 @@ func TestGetResultPendingBeforePresentation(t *testing.T) {
 
 func TestGetResultUnknownSessionFails(t *testing.T) {
 	svc := newTestService(t)
-	if _, err := svc.GetResult("does-not-exist"); err == nil {
+	if _, err := svc.GetResult("does-not-exist", ""); err == nil {
 		t.Fatal("expected an error for an unknown session")
 	}
 }
@@ -384,7 +384,7 @@ func TestInternalSessionResultHasNoClaims(t *testing.T) {
 		t.Fatalf("HandleResponse = %+v internal=%v, %v", result, respSession.Internal, err)
 	}
 
-	polled, err := svc.GetResult(created.SessionID)
+	polled, err := svc.GetResult(created.SessionID, created.ResultToken)
 	if err != nil || polled.Status != StatusSuccess || len(polled.Claims) != 0 {
 		t.Fatalf("public result = %+v, %v; want success without claims", polled, err)
 	}
@@ -429,5 +429,75 @@ func TestCheckVCT(t *testing.T) {
 	}
 	if checkVCT(session.DCQLCredentialQuery{}, "anything") != nil {
 		t.Error("a query without vct_values must not restrict the vct")
+	}
+}
+
+// presentSingleCredential creates a session and presents a valid PID to it.
+func presentSingleCredential(t *testing.T, svc *Service) (CreateSessionResult, string) {
+	t.Helper()
+	issuer := newTestIssuerKey(t)
+	holderPriv, holderPub := testHolderKey(t)
+	created, nonce := createSingleCredentialSession(t, svc)
+	presentation := buildSDJWTPresentation(t, issuer, sdJWTPresentationOpts{
+		vct: "eu.europa.ec.eudi.pid.1", claims: map[string]any{"given_name": "Alex"},
+		holderPublicJWK: holderPub, holderPrivKey: holderPriv, audience: created.ClientID, nonce: nonce,
+	})
+	result, _, err := svc.HandleResponse(context.Background(), ResponseRequest{VPToken: presentation, State: created.State})
+	if err != nil || result.Status != StatusSuccess {
+		t.Fatalf("HandleResponse = %+v, %v", result, err)
+	}
+	return created, presentation
+}
+
+// TestGetResultClaimsNeedResultToken: the session id is in the QR code, so
+// whoever saw it gets the status only (fikua-ohvea#61).
+func TestGetResultClaimsNeedResultToken(t *testing.T) {
+	svc := newTestService(t)
+	created, _ := presentSingleCredential(t, svc)
+	if created.ResultToken == "" {
+		t.Fatal("an API session must get a result token")
+	}
+	for name, token := range map[string]string{"none": "", "wrong": "not-the-token"} {
+		polled, err := svc.GetResult(created.SessionID, token)
+		if err != nil || polled.Status != StatusSuccess || len(polled.Claims) != 0 {
+			t.Fatalf("%s token: result = %+v, %v; want success without claims", name, polled, err)
+		}
+	}
+	polled, err := svc.GetResult(created.SessionID, created.ResultToken)
+	if err != nil || polled.Claims["given_name"] != "Alex" {
+		t.Fatalf("with the token: result = %+v, %v; want the claims", polled, err)
+	}
+}
+
+// TestHandleResponseRefusesSecondResponse: a completed session keeps its
+// outcome; a second response is refused (fikua-ohvea#62).
+func TestHandleResponseRefusesSecondResponse(t *testing.T) {
+	svc := newTestService(t)
+	created, presentation := presentSingleCredential(t, svc)
+
+	again, _, err := svc.HandleResponse(context.Background(), ResponseRequest{VPToken: presentation, State: created.State})
+	if err != nil || again.Status != StatusError || again.Error != "invalid_request" {
+		t.Fatalf("second response = %+v, %v; want invalid_request", again, err)
+	}
+	polled, _ := svc.GetResult(created.SessionID, created.ResultToken)
+	if polled.Status != StatusSuccess || polled.Claims["given_name"] != "Alex" {
+		t.Fatalf("the first outcome must stay: %+v", polled)
+	}
+}
+
+func TestResultTokenMatches(t *testing.T) {
+	cases := []struct {
+		expected, got string
+		want          bool
+	}{
+		{"abc", "abc", true},
+		{"abc", "abd", false},
+		{"abc", "", false},
+		{"", "", false},
+	}
+	for _, c := range cases {
+		if got := resultTokenMatches(c.expected, c.got); got != c.want {
+			t.Errorf("resultTokenMatches(%q, %q) = %v, want %v", c.expected, c.got, got, c.want)
+		}
 	}
 }

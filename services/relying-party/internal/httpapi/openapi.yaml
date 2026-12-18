@@ -84,6 +84,12 @@ paths:
                     type: string
                     description: x509_hash client_id (HAIP §5).
                   state: { type: string }
+                  result_token:
+                    type: string
+                    description: >-
+                      Secret to read the verified claims at
+                      /oid4vp/v1/result/{id}, sent as "Authorization: Bearer".
+                      The QR code never carries it.
 
   /oid4vp/v1/request/{id}:
     get:
@@ -172,10 +178,18 @@ paths:
       description: >-
         A live-but-unpresented session answers 200 with a "pending"
         result rather than 404 — 404 is reserved for a session id that
-        genuinely does not exist.
+        genuinely does not exist. The session id is in the QR code, so a
+        verified result carries the claims only when the request sends the
+        session's result_token as "Authorization: Bearer"; otherwise it
+        carries the status only.
       operationId: oid4vpResult
       parameters:
         - $ref: "#/components/parameters/SessionId"
+        - name: Authorization
+          in: header
+          required: false
+          description: "Bearer <result_token> from the session creation."
+          schema: { type: string }
       responses:
         "200":
           description: Current session result (possibly "pending").
