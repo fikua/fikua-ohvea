@@ -98,6 +98,20 @@ func (s *Store) UpdateStatus(id, status string) {
 	s.mutate(id, func(r *Record) { r.Status = status })
 }
 
+// CloseOffer implements RecordStore.
+func (s *Store) CloseOffer(id, status string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.records[id]
+	if !ok || !offerOpen(rec) {
+		return false, nil
+	}
+	rec.Status = status
+	rec.UpdatedAt = time.Now()
+	s.records[id] = rec
+	return true, nil
+}
+
 // UpdateIssuerState sets a record's linked issuer_state and indexes it
 // for FindByIssuerState.
 func (s *Store) UpdateIssuerState(id, issuerState string) {

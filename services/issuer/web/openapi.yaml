@@ -370,7 +370,9 @@ paths:
       summary: Resolve a PAR request_uri into an authorization code
       description: >-
         Browser-facing, not JSON: on first visit (no prior identification)
-        redirects to the identification UI at `/identify/?session=...`;
+        redirects to the page at `/identify/?session=...`, to identify the
+        person or, with the `issuer_state` of a credential offer, to accept
+        or reject it (an offer already used or expired is an error);
         on a subsequent visit with the `fikua_as_identified` cookie set,
         redirects to the client's own `redirect_uri` carrying `code`,
         `state`, and `iss` (FAPI 2.0 §5.3.2.2 Note 3). Errors render an
@@ -434,8 +436,9 @@ paths:
       summary: Identification page of a pending authorization
       description: >-
         Browser-facing HTML page, rendered on the server without
-        JavaScript. Its form posts to `/identify/complete` or
-        `/identify/reject`. Errors render an HTML page, not JSON.
+        JavaScript. Its form posts to `/identify/complete` (or
+        `/identify/accept` for a credential offer) or `/identify/reject`.
+        Errors render an HTML page, not JSON.
       operationId: identifyPage
       parameters:
         - name: session
@@ -492,9 +495,39 @@ paths:
             text/html:
               schema: { type: string }
 
+  /identify/accept:
+    post:
+      summary: Accept the credential offer of a pending session
+      description: >-
+        For an authorization request with the `issuer_state` of a credential
+        offer. Closes the offer (it works once, for 15 minutes), sets the
+        `fikua_as_identified` cookie and redirects back to `/authorize`,
+        like `/identify/complete`.
+      operationId: offerAccept
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [session]
+              properties:
+                session: { type: string }
+      responses:
+        "303":
+          description: Redirect back to `/oid4vci/v1/authorize`.
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+        "400":
+          description: An HTML error page (unknown session, or an offer already used or expired).
+          content:
+            text/html:
+              schema: { type: string }
+
   /identify/reject:
     post:
-      summary: Deny access for a pending identification session
+      summary: Deny access for a pending identification session, or reject its offer
       description: >-
         Redirects to the client's redirect_uri with `error=access_denied`
         (RFC 6749 §4.1.2.1) instead of an authorization code.

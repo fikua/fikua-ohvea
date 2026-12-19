@@ -88,7 +88,7 @@ make run          # http://localhost:8080
 - `GET /operator/login`, `GET /operator/callback` — the portal's sign-in (code flow with PKCE against the realm, then `303` back to the portal).
 - `GET /operator/session` — `{"name"}` of the signed-in operator, or `401`.
 - `POST /operator/logout` — ends the session and revokes the refresh token; returns the Keycloak `logout_url` for the browser.
-- `GET /identify/?session=…` — the identification page; its form posts to `POST /identify/complete` or `POST /identify/reject`, which answer with a `303` redirect (browser-facing, not wallet-facing).
+- `GET /identify/?session=…` — the identification page; its form posts to `POST /identify/complete` or `POST /identify/reject`, which answer with a `303` redirect (browser-facing, not wallet-facing). For a request that comes from a credential offer, the same page asks the person to accept (`POST /identify/accept`) or reject the offer. An offer has one answer and expires after 15 minutes; a used, rejected or expired one gives an error page.
 - `GET /health` — health check (reports `degraded` if the attestation-registry catalogue refresh is stale).
 - `GET /openapi.yaml` — OpenAPI spec.
 

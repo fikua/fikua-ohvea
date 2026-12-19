@@ -5,14 +5,11 @@ import (
 	"time"
 )
 
-func TestConsumeParRequestIsSingleUseAndShortLived(t *testing.T) {
+func TestParRequestIsShortLived(t *testing.T) {
 	s := NewStore()
 	s.StoreParRequest("uri-1", map[string]string{"client_id": "w"})
-	if p, ok := s.ConsumeParRequest("uri-1"); !ok || p["client_id"] != "w" {
-		t.Fatalf("first consume = %v, %v", p, ok)
-	}
-	if _, ok := s.ConsumeParRequest("uri-1"); ok {
-		t.Error("a request_uri is single-use")
+	if p, ok := s.PeekParRequest("uri-1"); !ok || p["client_id"] != "w" {
+		t.Fatalf("peek = %v, %v", p, ok)
 	}
 
 	s.StoreParRequest("uri-2", nil)
@@ -21,8 +18,8 @@ func TestConsumeParRequestIsSingleUseAndShortLived(t *testing.T) {
 	e.CreatedAt = time.Now().Add(-2 * parRequestTTL)
 	s.parRequests["uri-2"] = e
 	s.mu.Unlock()
-	if _, ok := s.ConsumeParRequest("uri-2"); ok {
-		t.Error("an expired request_uri must not be consumable")
+	if _, ok := s.PeekParRequest("uri-2"); ok {
+		t.Error("an expired request_uri must not be usable")
 	}
 }
 

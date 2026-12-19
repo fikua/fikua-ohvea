@@ -27,6 +27,7 @@ import (
 
 var (
 	identifyTemplate = template.Must(template.ParseFS(web.Templates, "templates/identify.html"))
+	offerTemplate    = template.Must(template.ParseFS(web.Templates, "templates/offer.html"))
 	staticFS         = mustSub(web.Static, "static")
 )
 
@@ -106,16 +107,63 @@ func formView(session string, fields []claimset.Field, input, problems map[strin
 	return view
 }
 
+// offerView is what the page of a credential offer shows. Never the
+// subject's data: whoever has the offer can open the page.
+type offerView struct {
+	Session        string
+	CredentialName string
+	CredentialType string
+}
+
 // identifyPage implements GET /identify/?session=...: the identification
-// form for the credential that the pending authorization asks for.
+// form for the credential that the pending authorization asks for, or, when
+// it comes from a credential offer, the page to accept or reject it.
 func (h *Handler) identifyPage(w http.ResponseWriter, r *http.Request) {
 	session := r.URL.Query().Get("session")
+	credentialType, isOffer, err := h.authServer.PendingOffer(session)
+	if err != nil {
+		writeAuthorizeError(w, err)
+		return
+	}
+	if isOffer {
+		h.offerPage(w, session, credentialType)
+		return
+	}
 	fields, err := h.identifyFormFor(session)
 	if err != nil {
 		writeAuthorizeError(w, err)
 		return
 	}
 	renderIdentify(w, http.StatusOK, formView(session, fields, nil, nil))
+}
+
+func (h *Handler) offerPage(w http.ResponseWriter, session, credentialType string) {
+	view := offerView{Session: session, CredentialName: credentialType, CredentialType: credentialType}
+	if def, _, ok := h.catalogue.Resolve(credentialType); ok && def.Rulebook.AttestationType != "" {
+		view.CredentialName = def.Rulebook.AttestationType
+	}
+	renderPage(w, http.StatusOK, offerTemplate, view)
+}
+
+// offerAccept implements POST /identify/accept, the "Accept" button of a
+// credential offer. Like identifyComplete, it sends the browser back to
+// /authorize, which mints the code.
+func (h *Handler) offerAccept(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		writeAuthorizeError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid form body: "+err.Error()))
+		return
+	}
+	redirect, cookieValue, recordID, err := h.authServer.AcceptOffer(r.Context(), r.PostForm.Get("session"))
+	count(r.Context(), opOfferAccept, err)
+	if err != nil {
+		writeAuthorizeError(w, err)
+		return
+	}
+	if cookieValue != "" {
+		h.setIdentifiedCookie(w, cookieValue)
+		audit.OfferAnswered(r.Context(), recordID, true)
+	}
+	http.Redirect(w, r, redirect, http.StatusSeeOther)
 }
 
 // identifyComplete implements POST /identify/complete, the form submit.
@@ -177,21 +225,34 @@ func (h *Handler) identifyReject(w http.ResponseWriter, r *http.Request) {
 		writeAuthorizeError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid form body: "+err.Error()))
 		return
 	}
-	redirect, err := h.authServer.RejectIdentification(r.PostForm.Get("session"))
-	count(r.Context(), opIdentificationReject, err)
+	session := r.PostForm.Get("session")
+	operation := opIdentificationReject
+	if _, isOffer, err := h.authServer.PendingOffer(session); err == nil && isOffer {
+		operation = opOfferReject
+	}
+	redirect, offerRecordID, err := h.authServer.RejectIdentification(r.Context(), session)
+	count(r.Context(), operation, err)
 	if err != nil {
 		writeAuthorizeError(w, err)
 		return
 	}
-	audit.IdentityRejected(r.Context())
+	if offerRecordID != "" {
+		audit.OfferAnswered(r.Context(), offerRecordID, false)
+	} else {
+		audit.IdentityRejected(r.Context())
+	}
 	http.Redirect(w, r, redirect, http.StatusSeeOther)
 }
 
 func renderIdentify(w http.ResponseWriter, status int, view identifyView) {
+	renderPage(w, status, identifyTemplate, view)
+}
+
+func renderPage(w http.ResponseWriter, status int, page *template.Template, view any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = identifyTemplate.Execute(w, view)
+	_ = page.Execute(w, view)
 }
 
 // setIdentifiedCookie sets the opaque session cookie CompleteIdentification

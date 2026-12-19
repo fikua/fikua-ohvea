@@ -29,6 +29,20 @@ const boundClientIDKey = "_bound_client_id"
 // never carry request_uri (HandlePar rejects it per RFC 9126 §2.1).
 const pendingRequestURIKey = "_pending_request_uri"
 
+// pendingOfferKey and pendingOfferTypeKey hold, in a pending
+// authorization, the issuance record and credential type of the offer the
+// person has to accept or reject; both empty when there is no offer.
+// HandleAuthorize always sets them, so a client cannot push its own.
+const (
+	pendingOfferKey     = "_pending_offer"
+	pendingOfferTypeKey = "_pending_offer_type"
+)
+
+// errOfferClosed answers for an offer that was used, rejected or expired.
+func errOfferClosed() error {
+	return oauth2.BadRequest(oauth2.InvalidRequest, "This credential offer was already used or has expired")
+}
+
 // IdentifiedCookieName is the opaque cookie CompleteIdentification sets
 // and HandleAuthorize's second visit reads back, naming a completed
 // identification bound to one request_uri — see Store's
@@ -61,15 +75,25 @@ func identifiedScope(params map[string]string) (string, error) {
 // requestURIPrefix is the PAR request_uri format prefix, per RFC 9126.
 const requestURIPrefix = "urn:ietf:params:oauth:request_uri:"
 
+// Offer is a credential offer, as its issuer_state resolves it.
+type Offer struct {
+	RecordID       string
+	CredentialType string
+	// Open is false once the offer was accepted, rejected or has expired.
+	Open bool
+}
+
 // IssuanceRecords is the AS's only dependency on the Credential Issuer:
 // the issuance records an authorization is bound to. Implemented
 // in-process by the issuer's issuance package.
 type IssuanceRecords interface {
-	// FindByIssuerState resolves the issuance record a credential
-	// offer's issuer_state points at. found is false when none matches —
-	// an ordinary outcome, since a wallet may send no issuer_state or a
-	// stale one.
-	FindByIssuerState(ctx context.Context, issuerState string) (recordID string, found bool, err error)
+	// FindOffer resolves the credential offer an issuer_state belongs to.
+	// found is false when none matches — an ordinary outcome, since a
+	// wallet may send no issuer_state or one this issuer never made.
+	FindOffer(ctx context.Context, issuerState string) (offer Offer, found bool, err error)
+	// CloseOffer records the person's answer to an open offer. ok is false
+	// when it is not open any more: an offer has one answer.
+	CloseOffer(ctx context.Context, recordID string, accepted bool) (ok bool, err error)
 	// CreateRecord records a new issuance carrying the credential data
 	// collected by the identification flow, returning its id.
 	CreateRecord(ctx context.Context, credentialType string, credentialData map[string]any, sourceType, sourceRef string) (recordID string, err error)
@@ -223,122 +247,95 @@ type AuthorizeResult struct {
 	IdentifyRedirect string
 }
 
-// HandleAuthorize resolves a PAR request_uri into an authorization code,
-// bound to the issuance record referenced by the PAR params' issuer_state
-// (set by the Credential Issuer's own TriggerIssuance when it built the
-// credential offer). Only the client_id-bearing, PAR-backed flow is
-// implemented — there is no client_id-less wallet-initiated sub-flow.
+// HandleAuthorize resolves a PAR request_uri into an authorization code.
 //
-// When no issuer_state resolves an existing issuance record, the request
-// is deferred to the end-user identification flow (see
-// ResolveIdentifyScope/CompleteIdentification) — but per FAPI 2.0
-// Security Profile §5.3.2.2 Note 3
-// (fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds),
-// a *first* visit that lands here must only show the identification page
-// — it must not complete the authorization. Only a *second* /authorize
-// visit, made after identification has succeeded, is allowed to mint the
-// code. That second visit is recognized by identifiedCookie: an opaque
-// cookie value (Store.MarkIdentified/CheckIdentified) that
-// CompleteIdentification sets and redirects the browser straight back to
-// this same /authorize call with. So request_uri is only PEEKed (not
-// consumed) here on a first visit — burning its one RFC 9126 §2.2 use
-// happens only once identification is confirmed, on the success path
-// below.
+// A first visit never mints a code: it defers to a page. Without an offer,
+// that page identifies the person (CompleteIdentification). With the
+// issuer_state of an open credential offer, the person accepts or rejects
+// the offer (AcceptOffer, RejectIdentification): who holds an offer must
+// not get its credential without a decision. An offer that was used,
+// rejected or has expired is an error. An issuer_state this issuer never
+// made is ignored, and the request defers to identification.
 //
-// A spec-conformant wallet/test client has no reason to know about
-// issuer_state as an out-of-band mechanism at all: it may reuse a
-// credential_offer's issuer_state for a second authorization (e.g. a
-// conformance test exercising two OAuth2 clients against the same
-// offer), or send a completely fresh authorization request with no
-// issuer_state. Either case defers to identification.
+// Only a second visit, with identifiedCookie (Store.MarkIdentified) bound
+// to this same request_uri, mints the code. FAPI 2.0 Security Profile
+// §5.3.2.2 Note 3 requires it
+// (fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds):
+// the request_uri stays usable until the authorization is complete.
 //
 // queryClientID, if non-empty, is the client_id query parameter this
 // GET request itself carried (distinct from the PAR-time client_id that
 // minted requestURI). PAR §2.2 requires a request_uri be bound to the
 // client that pushed it — RFC 9126's PAR-3-3 conformance check catches
 // exactly this: presenting client A's request_uri while claiming to be
-// client B. Checked on every visit, first or second, same as before.
+// client B. Checked on every visit.
 func (s *Service) HandleAuthorize(ctx context.Context, requestURI, queryClientID, identifiedCookie string) (AuthorizeResult, error) {
 	if requestURI == "" {
 		return AuthorizeResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "Missing request_uri")
 	}
-	// Non-destructive: a first visit (the common case) must leave
-	// request_uri exactly as usable as it was, since this visit does not
-	// complete the authorization. Only the identified branch below
-	// re-fetches destructively via ConsumeParRequest.
+
+	// The second visit comes before the look-up of the PAR request: the
+	// person may take longer on the page than the request_uri's 60 seconds
+	// (see identifiedSessionEntry), and only identifiedSessionTTL bounds
+	// this leg.
+	if _, params, identified := s.sessions.CheckIdentified(identifiedCookie, requestURI); identified {
+		if err := checkClient(queryClientID, params); err != nil {
+			return AuthorizeResult{}, err
+		}
+		// ConsumeIdentified also ends the identified session and the
+		// request_uri: a later visit with either gets an error, not a second
+		// code (fapi2-security-profile-final-par-attempt-reuse-request_uri).
+		if recordID, params, ok := s.sessions.ConsumeIdentified(identifiedCookie, requestURI); ok {
+			code := s.sessions.CreateAuthCode(Data{
+				SessionID: randomToken(16),
+				Metadata:  authCodeMetadata(recordID, params),
+			})
+			return AuthorizeResult{Code: code, RedirectURI: params["redirect_uri"], State: params["state"]}, nil
+		}
+	}
+
 	params, ok := s.sessions.PeekParRequest(requestURI)
 	if !ok {
 		return AuthorizeResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid or expired request_uri")
 	}
-	if queryClientID != "" && params["client_id"] != "" && queryClientID != params["client_id"] {
-		return AuthorizeResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "request_uri is bound to a different client")
+	if err := checkClient(queryClientID, params); err != nil {
+		return AuthorizeResult{}, err
 	}
 
-	var recordID string
+	var offer Offer
 	if issuerState := params["issuer_state"]; issuerState != "" {
-		id, found, err := s.records.FindByIssuerState(ctx, issuerState)
+		found, ok, err := s.records.FindOffer(ctx, issuerState)
 		if err != nil {
-			return AuthorizeResult{}, oauth2.ServiceUnavailable(oauth2.InvalidRequest, "Issuance records unavailable: "+err.Error())
+			return AuthorizeResult{}, errRecordsUnavailable(err)
 		}
-		if found {
-			recordID = id
+		if ok && !found.Open {
+			return AuthorizeResult{}, errOfferClosed()
 		}
-	}
-	if recordID != "" {
-		// issuer_state already resolved an existing issuance record: this
-		// is the pre-existing, separate fast path (a Credential Issuer
-		// -initiated offer) that never went through end-user
-		// identification in the first place, so there is no "first visit
-		// vs second visit" distinction to make — it always completes
-		// immediately, exactly as before this change.
-		params, ok = s.sessions.ConsumeParRequest(requestURI)
-		if !ok {
-			return AuthorizeResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid or expired request_uri")
-		}
-		code := s.sessions.CreateAuthCode(Data{
-			SessionID: randomToken(16),
-			Metadata:  authCodeMetadata(recordID, params),
-		})
-		return AuthorizeResult{Code: code, RedirectURI: params["redirect_uri"], State: params["state"]}, nil
+		offer = found
 	}
 
-	// No issuance record: this is the identification-gated branch the
-	// FAPI test targets. A valid session cookie bound to this exact
-	// request_uri (CheckIdentified enforces the binding — never accept a
-	// cookie minted for a different request_uri, see
-	// Store.CheckIdentified's doc comment for why) means
-	// identification already happened and this is the legitimate second
-	// visit: complete the response using the params CheckIdentified
-	// already carries — NOT a fresh ConsumeParRequest, which would
-	// re-check parRequestTTL's 60s window from the ORIGINAL PAR request,
-	// almost always already elapsed by the time a human finishes filling
-	// in the identification form (see identifiedSessionEntry's doc
-	// comment). identifiedSessionTTL is the only clock this leg is
-	// bound by.
-	// ConsumeIdentified also ends the identified session and the
-	// request_uri: a later visit with either gets an error, not a second
-	// code (fapi2-security-profile-final-par-attempt-reuse-request_uri).
-	if identifiedRecordID, identifiedParams, identified := s.sessions.ConsumeIdentified(identifiedCookie, requestURI); identified {
-		params = identifiedParams
-		code := s.sessions.CreateAuthCode(Data{
-			SessionID: randomToken(16),
-			Metadata:  authCodeMetadata(identifiedRecordID, params),
-		})
-		return AuthorizeResult{Code: code, RedirectURI: params["redirect_uri"], State: params["state"]}, nil
-	}
-
-	// First visit (or a visit with no/wrong/expired session): defer to
-	// identification without touching request_uri. pendingRequestURIKey
-	// rides along on the same params map so CompleteIdentification knows
-	// which request_uri to mark identified and which /authorize call to
-	// send the browser back to.
-	pending := make(map[string]string, len(params)+1)
+	pending := make(map[string]string, len(params)+3)
 	for k, v := range params {
 		pending[k] = v
 	}
 	pending[pendingRequestURIKey] = requestURI
+	pending[pendingOfferKey] = offer.RecordID
+	pending[pendingOfferTypeKey] = offer.CredentialType
 	token := s.sessions.StorePendingAuth(pending)
 	return AuthorizeResult{IdentifyRedirect: s.baseURL + "/identify/?session=" + token}, nil
+}
+
+// checkClient refuses a request_uri presented by another client than the
+// one that pushed it. queryClientID may be empty.
+func checkClient(queryClientID string, params map[string]string) error {
+	if queryClientID != "" && params["client_id"] != "" && queryClientID != params["client_id"] {
+		return oauth2.BadRequest(oauth2.InvalidRequest, "request_uri is bound to a different client")
+	}
+	return nil
+}
+
+func errRecordsUnavailable(err error) error {
+	return oauth2.ServiceUnavailable(oauth2.InvalidRequest, "Issuance records unavailable: "+err.Error())
 }
 
 // checkRedirectURI refuses a missing or relative redirect_uri.
@@ -383,6 +380,64 @@ func (s *Service) ResolveIdentifyScope(sessionToken string) (credentialConfigID 
 	return identifiedScope(params)
 }
 
+// PendingOffer returns the credential type of the offer a pending
+// authorization is about; isOffer is false when it has none, and the
+// person identifies instead.
+func (s *Service) PendingOffer(sessionToken string) (credentialType string, isOffer bool, err error) {
+	params, ok := s.sessions.GetPendingAuth(sessionToken)
+	if !ok {
+		return "", false, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid or expired identification session")
+	}
+	return params[pendingOfferTypeKey], params[pendingOfferKey] != "", nil
+}
+
+// AcceptOffer implements POST /identify/accept: the person accepts the
+// credential offer. It closes the offer, so no other authorization can use
+// it, and sends the browser back to /authorize like CompleteIdentification
+// (same cookie, same replay). recordID is empty on a replay.
+func (s *Service) AcceptOffer(ctx context.Context, sessionToken string) (redirect, cookieValue, recordID string, err error) {
+	if cached, ok := s.sessions.GetIdentifyReplay(sessionToken); ok {
+		return cached, "", "", nil
+	}
+	if _, isOffer, err := s.PendingOffer(sessionToken); err != nil {
+		return "", "", "", err
+	} else if !isOffer {
+		return "", "", "", oauth2.BadRequest(oauth2.InvalidRequest, "This session has no credential offer to accept")
+	}
+	params, ok := s.sessions.ConsumePendingAuth(sessionToken)
+	if !ok {
+		return "", "", "", oauth2.BadRequest(oauth2.InvalidRequest, "Invalid or expired identification session")
+	}
+	recordID = params[pendingOfferKey]
+	if err := s.closeOffer(ctx, recordID, true); err != nil {
+		return "", "", "", err
+	}
+	redirect, cookieValue = s.backToAuthorize(sessionToken, recordID, params)
+	return redirect, cookieValue, recordID, nil
+}
+
+func (s *Service) closeOffer(ctx context.Context, recordID string, accepted bool) error {
+	closed, err := s.records.CloseOffer(ctx, recordID, accepted)
+	if err != nil {
+		return errRecordsUnavailable(err)
+	}
+	if !closed {
+		return errOfferClosed()
+	}
+	return nil
+}
+
+// backToAuthorize marks the pending authorization as identified against
+// recordID and returns the redirect to the second /authorize visit, with
+// the cookie that visit needs.
+func (s *Service) backToAuthorize(sessionToken, recordID string, params map[string]string) (redirect, cookieValue string) {
+	requestURI := params[pendingRequestURIKey]
+	cookieValue = s.sessions.MarkIdentified(requestURI, recordID, params)
+	redirect = s.baseURL + "/oid4vci/v1/authorize?request_uri=" + url.QueryEscape(requestURI)
+	s.sessions.StoreIdentifyReplay(sessionToken, redirect)
+	return redirect, cookieValue
+}
+
 // CompleteIdentification implements POST /identify/complete. It no
 // longer completes the OAuth2 authorization response itself — per FAPI
 // 2.0 Security Profile §5.3.2.2 Note 3
@@ -407,6 +462,9 @@ func (s *Service) CompleteIdentification(ctx context.Context, sessionToken strin
 	if cached, ok := s.sessions.GetIdentifyReplay(sessionToken); ok {
 		return cached, "", nil
 	}
+	if _, isOffer, err := s.PendingOffer(sessionToken); err == nil && isOffer {
+		return "", "", oauth2.BadRequest(oauth2.InvalidRequest, "This session is for a credential offer: accept or reject it")
+	}
 
 	params, ok := s.sessions.ConsumePendingAuth(sessionToken)
 	if !ok {
@@ -426,20 +484,12 @@ func (s *Service) CompleteIdentification(ctx context.Context, sessionToken strin
 	}
 	recordID, err := s.records.CreateRecord(ctx, scope, credentialData, sourceType, sourceRef)
 	if err != nil {
-		return "", "", oauth2.ServiceUnavailable(oauth2.InvalidRequest, "Issuance records unavailable: "+err.Error())
+		return "", "", errRecordsUnavailable(err)
 	}
 
-	// recordID and the original PAR params both travel to the second
-	// /authorize visit via the identified session entry itself
-	// (Store.CheckIdentified returns both) — that visit has no
-	// issuer_state PAR param of its own to resolve an issuance record
-	// from, since this whole branch only exists for requests that never
-	// had one, and must not re-fetch params from parRequests (see
-	// identifiedSessionEntry's doc comment for why).
-	cookieValue = s.sessions.MarkIdentified(requestURI, recordID, params)
-	redirect = s.baseURL + "/oid4vci/v1/authorize?request_uri=" + url.QueryEscape(requestURI)
-
-	s.sessions.StoreIdentifyReplay(sessionToken, redirect)
+	// recordID and the original PAR params travel to the second /authorize
+	// visit in the identified session entry (see identifiedSessionEntry).
+	redirect, cookieValue = s.backToAuthorize(sessionToken, recordID, params)
 	return redirect, cookieValue, nil
 }
 
@@ -451,19 +501,28 @@ func (s *Service) CompleteIdentification(ctx context.Context, sessionToken strin
 // created. Replay-safe the same way CompleteIdentification is, and
 // shares its replay cache — a session can be completed or rejected, but
 // not both, and either outcome replays identically on a retried POST.
-func (s *Service) RejectIdentification(sessionToken string) (redirect string, err error) {
+//
+// With a credential offer, the rejection also closes the offer. recordID is
+// that offer's issuance record; empty without one, or on a replay.
+func (s *Service) RejectIdentification(ctx context.Context, sessionToken string) (redirect, recordID string, err error) {
 	if cached, ok := s.sessions.GetIdentifyReplay(sessionToken); ok {
-		return cached, nil
+		return cached, "", nil
 	}
 
 	params, ok := s.sessions.ConsumePendingAuth(sessionToken)
 	if !ok {
-		return "", oauth2.BadRequest(oauth2.InvalidRequest, "Invalid or expired identification session")
+		return "", "", oauth2.BadRequest(oauth2.InvalidRequest, "Invalid or expired identification session")
 	}
 
 	u, err := url.Parse(params["redirect_uri"])
 	if err != nil {
-		return "", oauth2.BadRequest(oauth2.InvalidRequest, "Invalid redirect_uri: "+err.Error())
+		return "", "", oauth2.BadRequest(oauth2.InvalidRequest, "Invalid redirect_uri: "+err.Error())
+	}
+	recordID = params[pendingOfferKey]
+	if recordID != "" {
+		if err := s.closeOffer(ctx, recordID, false); err != nil {
+			return "", "", err
+		}
 	}
 	q := u.Query()
 	q.Set("error", "access_denied")
@@ -475,7 +534,7 @@ func (s *Service) RejectIdentification(sessionToken string) (redirect string, er
 	redirect = u.String()
 
 	s.sessions.StoreIdentifyReplay(sessionToken, redirect)
-	return redirect, nil
+	return redirect, recordID, nil
 }
 
 // HandleAuthCodeToken implements the authorization_code grant at the

@@ -35,9 +35,10 @@ func (emptyRegistry) ListSchemes(context.Context) ([]registryclient.Definition, 
 
 type noRecords struct{}
 
-func (noRecords) FindByIssuerState(context.Context, string) (string, bool, error) {
-	return "", false, nil
+func (noRecords) FindOffer(context.Context, string) (authserver.Offer, bool, error) {
+	return authserver.Offer{}, false, nil
 }
+func (noRecords) CloseOffer(context.Context, string, bool) (bool, error) { return false, nil }
 func (noRecords) CreateRecord(context.Context, string, map[string]any, string, string) (string, error) {
 	return "rec", nil
 }

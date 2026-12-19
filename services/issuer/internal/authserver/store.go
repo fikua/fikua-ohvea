@@ -57,7 +57,7 @@ type Store struct {
 }
 
 // parRequestEntry is a stored PAR request plus its creation time, so
-// ConsumeParRequest can enforce parRequestTTL (RFC 9126 §2.2: request_uri
+// PeekParRequest can enforce parRequestTTL (RFC 9126 §2.2: request_uri
 // values must be short-lived and single-use) — see authCodeTTL's doc
 // comment for the equivalent on authorization codes.
 type parRequestEntry struct {
@@ -113,41 +113,12 @@ func (s *Store) StoreParRequest(requestURI string, params map[string]string) {
 	s.mu.Unlock()
 }
 
-// ConsumeParRequest atomically removes and returns the params stored
-// under requestURI. ok is false if unknown (already consumed, or never
-// stored), or if it has outlived parRequestTTL — an expired entry is
-// deleted (not left to linger) but treated as if it never existed, same
-// as an unknown one (RFC 9126 §2.2's single-use, short-lived request_uri).
-//
-// Only the branch of HandleAuthorize that actually completes the OAuth2
-// response (a valid, request_uri-bound identified session already
-// present — see identifiedSessions) may call this. Reaching /authorize
-// and being shown the identification form must not itself count as
-// "using" request_uri, or the fapi2-security-profile-final-par-ensure-
-// reused-request-uri-prior-to-auth-completion-succeeds conformance test's
-// legitimate second visit would find it already gone — see PeekParRequest
-// for the non-destructive lookup every other caller wants.
-func (s *Store) ConsumeParRequest(requestURI string) (params map[string]string, ok bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entry, found := s.parRequests[requestURI]
-	if !found {
-		return nil, false
-	}
-	delete(s.parRequests, requestURI)
-	if time.Since(entry.CreatedAt) > parRequestTTL {
-		return nil, false
-	}
-	params, ok = entry.Params, true
-	return params, ok
-}
-
-// PeekParRequest is ConsumeParRequest's non-destructive counterpart: it
-// leaves the entry in place so a legitimate later visit (first-time
-// identification, or a client_id/expiry check that fails and must still
-// allow a retry) doesn't burn the request_uri's one use. Expiry is still
-// enforced and still deletes the expired entry (nothing to preserve by
-// leaving a dead entry around), it just doesn't delete a live one.
+// PeekParRequest returns the params stored under requestURI. ok is false
+// if it is unknown or has outlived parRequestTTL. It does not use up the
+// request_uri: to show a page is not to complete the authorization, and
+// the second visit must still find it
+// (fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds).
+// ConsumeIdentified ends it when the authorization is complete.
 func (s *Store) PeekParRequest(requestURI string) (params map[string]string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -307,10 +278,8 @@ const identifiedSessionTTL = 10 * time.Minute
 // identifiedSessionEntry is a completed identification, bound to the one
 // request_uri it was identified for — see CheckIdentified for why the
 // binding is checked exactly, not just presence. RecordID is the
-// issuance record CompleteIdentification created, carried here because
-// the second /authorize visit that finishes the OAuth2 response has no
-// issuer_state of its own to resolve it from (that PAR param is only
-// ever present on the separate Credential-Issuer-initiated fast path).
+// issuance record: the one CompleteIdentification created, or the one of
+// the credential offer the person accepted (AcceptOffer).
 // Params is the original PAR request's own params, carried here rather
 // than re-read from parRequests: by the time a human finishes the
 // identification form, the original request_uri's own parRequestTTL

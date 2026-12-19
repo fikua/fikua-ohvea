@@ -70,16 +70,26 @@ func parParams(extra map[string]string) map[string]string {
 	return params
 }
 
-// code runs PAR (bound to the fixture's DPoP key) and the issuer_state fast
-// path of /authorize, returning an authorization code.
+// code runs PAR (bound to the fixture's DPoP key) and accepts a new offer of
+// rec-1, returning an authorization code.
 func (f *fixture) code() string {
 	f.t.Helper()
 	f.records.byState["st"] = "rec-1"
+	f.records.closed = nil
 	uri, _, err := f.svc.HandlePar(parParams(map[string]string{"issuer_state": "st"}), f.wia, f.pop, f.proof("/oid4vci/v1/par"))
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	res, err := f.svc.HandleAuthorize(context.Background(), uri, "wallet-1", "")
+	ctx := context.Background()
+	page, err := f.svc.HandleAuthorize(ctx, uri, "wallet-1", "")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	_, cookie, _, err := f.svc.AcceptOffer(ctx, mustSession(f.t, page.IdentifyRedirect))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	res, err := f.svc.HandleAuthorize(ctx, uri, "wallet-1", cookie)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -185,7 +195,7 @@ func TestHandleAuthorizeErrors(t *testing.T) {
 		t.Error("an expired request_uri must be dropped")
 	}
 
-	// A stale issuer_state is an ordinary miss and defers to identification.
+	// An unknown issuer_state is an ordinary miss and defers to identification.
 	uri = requestURIPrefix + "stale"
 	f.store.StoreParRequest(uri, parParams(map[string]string{"issuer_state": "stale"}))
 	res, err := f.svc.HandleAuthorize(ctx, uri, "wallet-1", "")
@@ -196,8 +206,12 @@ func TestHandleAuthorizeErrors(t *testing.T) {
 
 type failingRecords struct{}
 
-func (failingRecords) FindByIssuerState(context.Context, string) (string, bool, error) {
-	return "", false, errors.New("db down")
+func (failingRecords) FindOffer(context.Context, string) (Offer, bool, error) {
+	return Offer{}, false, errors.New("db down")
+}
+
+func (failingRecords) CloseOffer(context.Context, string, bool) (bool, error) {
+	return false, errors.New("db down")
 }
 
 func (failingRecords) CreateRecord(context.Context, string, map[string]any, string, string) (string, error) {
@@ -227,7 +241,7 @@ func TestIdentificationErrors(t *testing.T) {
 	}
 	_, _, err := f.svc.CompleteIdentification(ctx, "nope", nil, "manual", "")
 	wantErr(t, err, 400, oauth2.InvalidRequest, "Invalid or expired identification session")
-	_, err = f.svc.RejectIdentification("nope")
+	_, _, err = f.svc.RejectIdentification(context.Background(), "nope")
 	wantErr(t, err, 400, oauth2.InvalidRequest, "Invalid or expired identification session")
 
 	noURI := f.store.StorePendingAuth(map[string]string{"scope": "urn:eudi:pid:1"})
@@ -239,7 +253,7 @@ func TestIdentificationErrors(t *testing.T) {
 	wantErr(t, err, 400, oauth2.InvalidRequest, "Missing scope")
 
 	badRedirect := f.store.StorePendingAuth(map[string]string{"redirect_uri": "http://[::1"})
-	_, err = f.svc.RejectIdentification(badRedirect)
+	_, _, err = f.svc.RejectIdentification(context.Background(), badRedirect)
 	wantErr(t, err, 400, oauth2.InvalidRequest, "Invalid redirect_uri")
 }
 
@@ -268,11 +282,11 @@ func TestIdentificationIsReplaySafe(t *testing.T) {
 	f.store.StoreParRequest(uri2, parParams(nil))
 	second, _ := f.svc.HandleAuthorize(ctx, uri2, "wallet-1", "")
 	token2 := mustSession(t, second.IdentifyRedirect)
-	denied, err := f.svc.RejectIdentification(token2)
+	denied, _, err := f.svc.RejectIdentification(context.Background(), token2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replay, err := f.svc.RejectIdentification(token2); err != nil || replay != denied {
+	if replay, _, err := f.svc.RejectIdentification(context.Background(), token2); err != nil || replay != denied {
 		t.Fatalf("reject replay = %q, %v", replay, err)
 	}
 	if replay, _, err := f.svc.CompleteIdentification(ctx, token2, nil, "manual", ""); err != nil || replay != denied {
@@ -283,7 +297,7 @@ func TestIdentificationIsReplaySafe(t *testing.T) {
 func TestRejectOmitsStateWhenThereIsNone(t *testing.T) {
 	f := newFixture(t)
 	token := f.store.StorePendingAuth(map[string]string{"redirect_uri": "https://wallet.test/cb"})
-	redirect, err := f.svc.RejectIdentification(token)
+	redirect, _, err := f.svc.RejectIdentification(context.Background(), token)
 	if err != nil {
 		t.Fatal(err)
 	}

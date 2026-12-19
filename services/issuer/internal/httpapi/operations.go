@@ -13,6 +13,8 @@ import (
 const (
 	opOfferCreate            = "offer.create"            // the portal triggers an issuance
 	opIdentificationComplete = "identification.complete" // a person submits the identification form
+	opOfferAccept            = "offer.accept"            // a person accepts a credential offer
+	opOfferReject            = "offer.reject"            // a person rejects a credential offer
 	opIdentificationReject   = "identification.reject"   // a person denies access
 	opTokenIssue             = "token.issue"             // the authorization server issues an access token
 	opCredentialIssue        = "credential.issue"        // the wallet receives a credential
