@@ -3,7 +3,7 @@
 # will replace this file later; the service reads it into model.ListDef.
 #
 # The name and the organization_identifier of every entity must be the
-# organizationName and the organizationIdentifier of its service certificate:
+# organizationName and the organizationIdentifier of every service certificate:
 # the service refuses to start otherwise.
 
 scheme_operator:
@@ -35,9 +35,14 @@ lists:
         phone: "tel:+34000000000"
         information_urls:
           - https://fikua.com/
-        service:
-          name: Sandbox PID issuance (TEST)
-          certificate: certs/pid-provider-seal.pem
+        services:
+          - type: issuance
+            name: Sandbox PID issuance (TEST)
+            certificate: certs/pid-provider-seal.pem
+          # The issuer signs the status list of its credentials with the same seal.
+          - type: revocation
+            name: Sandbox PID status list (TEST)
+            certificate: certs/pid-provider-seal.pem
 
   - name: pub-eaa-providers
     profile: pub-eaa-providers
@@ -52,10 +57,11 @@ lists:
         information_urls:
           - https://fikua.com/
         law_reference: "OJ:ES:SANDBOX-SIMULATION"
-        service:
-          name: Sandbox PuB-EAA issuance (TEST)
-          certificate: certs/pub-eaa-provider-seal.pem
-          status_starting_time: 2026-12-11T00:00:00Z
+        services:
+          - type: issuance
+            name: Sandbox PuB-EAA issuance (TEST)
+            certificate: certs/pub-eaa-provider-seal.pem
+            status_starting_time: 2026-12-11T00:00:00Z
 
   - name: wallet-providers
     profile: wallet-providers
@@ -69,9 +75,10 @@ lists:
         phone: "tel:+34000000000"
         information_urls:
           - https://fikua.com/
-        service:
-          name: Sandbox Wallet Solution (TEST)
-          certificate: certs/wallet-provider-wallet.pem
+        services:
+          - type: issuance
+            name: Sandbox Wallet Solution (TEST)
+            certificate: certs/wallet-provider-wallet.pem
 
   - name: access-certificate-providers
     profile: access-certificate-providers
@@ -84,9 +91,14 @@ lists:
         phone: "tel:+34000000000"
         information_urls:
           - https://fikua.com/
-        service:
-          name: Sandbox Access CA OHVEA (TEST)
-          certificate: certs/access-ca.pem
+        services:
+          - type: issuance
+            name: Sandbox Access CA OHVEA (TEST)
+            certificate: certs/access-ca.pem
+          # The CA signs its own CRL (Fikua CA, every day).
+          - type: revocation
+            name: Sandbox Access CA OHVEA CRL (TEST)
+            certificate: certs/access-ca.pem
 
   - name: registration-certificate-providers
     profile: registration-certificate-providers
@@ -100,9 +112,10 @@ lists:
         phone: "tel:+34000000000"
         information_urls:
           - https://fikua.com/
-        service:
-          name: Sandbox registration certificate issuance (TEST)
-          certificate: certs/registration-certificate-provider-seal.pem
+        services:
+          - type: issuance
+            name: Sandbox registration certificate issuance (TEST)
+            certificate: certs/registration-certificate-provider-seal.pem
 
   - name: lists
     profile: list-of-lists

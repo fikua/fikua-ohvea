@@ -113,7 +113,7 @@ func TestChangedEntityIssuesTheNextSequence(t *testing.T) {
 	if _, err := f.iss.Once(ctx); err != nil {
 		t.Fatal(err)
 	}
-	f.cat.Lists[0].Entities[0].Service.Name = "Renamed service"
+	f.cat.Lists[0].Entities[0].Services[0].Name = "Renamed service"
 	f.rebuild(t)
 	f.now = t0.Add(time.Hour)
 	results, err := f.iss.Once(ctx)

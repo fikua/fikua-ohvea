@@ -42,7 +42,7 @@ type ListDef struct {
 	Entities []EntityDef
 }
 
-// EntityDef is one trusted entity with its single service.
+// EntityDef is one trusted entity with its services.
 type EntityDef struct {
 	Name                   string
 	OrganizationIdentifier string // empty when the certificate has none
@@ -52,11 +52,26 @@ type EntityDef struct {
 	Phone                  string
 	InformationURLs        []string // policies and additional information
 	LawReference           string   // OJ:... (public sector bodies only)
-	Service                ServiceDef
+	Services               []ServiceDef
 }
 
-// ServiceDef is the service of an entity.
+// ServiceKind says what a service does: it selects the ServiceTypeIdentifier
+// of the profile (TS 119 602 Annexes D to H).
+type ServiceKind string
+
+const (
+	// ServiceIssuance signs what the entity issues: credentials, WIAs or
+	// certificates.
+	ServiceIssuance ServiceKind = "issuance"
+	// ServiceRevocation signs the validity status information of what the
+	// entity issues: a status list or a CRL (ARF 3.0 PPNot_03a, WPNot_03a,
+	// PuBPNot_05, RPACANot_03b).
+	ServiceRevocation ServiceKind = "revocation"
+)
+
+// ServiceDef is one service of an entity.
 type ServiceDef struct {
+	Kind               ServiceKind
 	Name               string
 	Certificate        *x509.Certificate
 	StatusStartingTime time.Time // zero when the profile has no service status

@@ -1,6 +1,7 @@
 package build_test
 
 import (
+	"crypto/x509"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -110,14 +111,20 @@ func TestAnnexFixedValues(t *testing.T) {
 				p.LoTEQualifiers[0].MimeType != "application/jose" {
 				t.Errorf("self pointer = %+v", p)
 			}
-			// Exactly one entity with one service without status.
-			if len(l.TrustedEntitiesList) != 1 || len(l.TrustedEntitiesList[0].TrustedEntityServices) != 1 {
+			// Exactly one entity. Its first service issues; no service has a status.
+			if len(l.TrustedEntitiesList) != 1 || len(l.TrustedEntitiesList[0].TrustedEntityServices) == 0 {
 				t.Fatalf("entities = %+v", l.TrustedEntitiesList)
 			}
 			te := l.TrustedEntitiesList[0].TrustedEntityInformation
-			svc := l.TrustedEntitiesList[0].TrustedEntityServices[0].ServiceInformation
-			if svc.ServiceTypeIdentifier != tc.service || svc.ServiceStatus != "" || svc.StatusStartingTime != nil {
-				t.Errorf("service = %+v", svc)
+			for i, s := range l.TrustedEntitiesList[0].TrustedEntityServices {
+				svc := s.ServiceInformation
+				want := tc.service
+				if i > 0 {
+					want = strings.TrimSuffix(tc.service, "/Issuance") + "/Revocation"
+				}
+				if svc.ServiceTypeIdentifier != want || svc.ServiceStatus != "" || svc.StatusStartingTime != nil {
+					t.Errorf("service %d = %+v", i, svc)
+				}
 			}
 			if len(te.TETradeName) != 1 || !strings.HasPrefix(te.TETradeName[0].Value, "NTRES-") {
 				// The access CA has no organizationIdentifier.
@@ -237,7 +244,7 @@ func TestEntityMustMatchItsCertificate(t *testing.T) {
 		"name":                    func(d *model.ListDef) { d.Entities[0].Name = "Somebody Else (TEST)" },
 		"organization identifier": func(d *model.ListDef) { d.Entities[0].OrganizationIdentifier = "NTRES-OTHER" },
 		"missing identifier":      func(d *model.ListDef) { d.Entities[0].OrganizationIdentifier = "" },
-		"no certificate":          func(d *model.ListDef) { d.Entities[0].Service.Certificate = nil },
+		"no certificate":          func(d *model.ListDef) { d.Entities[0].Services[0].Certificate = nil },
 		"country":                 func(d *model.ListDef) { d.Entities[0].Country = "ESP" },
 	}
 	for name, mutate := range tests {
@@ -251,10 +258,97 @@ func TestEntityMustMatchItsCertificate(t *testing.T) {
 	}
 }
 
+// TestRevocationServices: the lists say which certificate signs the validity
+// status information (ARF 3.0 PPNot_03a, RPACANot_03b). The PID provider signs
+// its status list with its seal; the access CA signs its own CRL.
+func TestRevocationServices(t *testing.T) {
+	const etsi = "http://uri.etsi.org/19602/SvcType/"
+	b := builder(t)
+	for list, kind := range map[string]string{"pid-providers": "PID", "access-certificate-providers": "WRPAC"} {
+		l, err := b.Build(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svcs := l.TrustedEntitiesList[0].TrustedEntityServices
+		if len(svcs) != 2 {
+			t.Fatalf("%s: %d services, want issuance and revocation", list, len(svcs))
+		}
+		iss, rev := svcs[0].ServiceInformation, svcs[1].ServiceInformation
+		if iss.ServiceTypeIdentifier != etsi+kind+"/Issuance" || rev.ServiceTypeIdentifier != etsi+kind+"/Revocation" {
+			t.Errorf("%s: types %q, %q", list, iss.ServiceTypeIdentifier, rev.ServiceTypeIdentifier)
+		}
+		if rev.ServiceDigitalIdentity.X509Certificates[0].Val != iss.ServiceDigitalIdentity.X509Certificates[0].Val {
+			t.Errorf("%s: the revocation service has another certificate", list)
+		}
+	}
+}
+
+func TestServicesAreChecked(t *testing.T) {
+	second := func(e *model.EntityDef) model.ServiceDef { s := e.Services[0]; s.Name = "Other"; return s }
+	tests := map[string]struct {
+		list   string
+		mutate func(e *model.EntityDef)
+	}{
+		"no issuance": {"pid-providers", func(e *model.EntityDef) { e.Services = e.Services[1:] }},
+		"two issuance": {"wallet-providers", func(e *model.EntityDef) {
+			e.Services = append(e.Services, second(e))
+		}},
+		"unknown kind": {"wallet-providers", func(e *model.EntityDef) {
+			s := second(e)
+			s.Kind = "validation"
+			e.Services = append(e.Services, s)
+		}},
+		"other organization": {"pid-providers", func(e *model.EntityDef) {
+			e.Services[1].Certificate = e.Services[0].Certificate
+			e.Services[0].Certificate = mustCatalogCert(t, "wallet-providers")
+		}},
+		"no services": {"pid-providers", func(e *model.EntityDef) { e.Services = nil }},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cat := catalog(t)
+			for i := range cat.Lists {
+				if cat.Lists[i].Name == tc.list {
+					tc.mutate(&cat.Lists[i].Entities[0])
+				}
+			}
+			if _, err := build.New(base, cat.Operator, cat.Lists); err == nil {
+				t.Error("accepted")
+			}
+		})
+	}
+	t.Run("revocation in a profile without it", func(t *testing.T) {
+		p, err := profile.Get("rulebook-eaa-providers")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cat := catalog(t)
+		e := cat.Lists[0].Entities[0]
+		e.Services = []model.ServiceDef{e.Services[1]}
+		e.Services[0].Kind = model.ServiceIssuance
+		e.Services = append(e.Services, model.ServiceDef{Kind: model.ServiceRevocation, Name: "CRL", Certificate: e.Services[0].Certificate})
+		if err := build.CheckEntity(p, e); err == nil {
+			t.Error("accepted")
+		}
+	})
+}
+
+// mustCatalogCert is the issuance certificate of the first entity of list.
+func mustCatalogCert(t *testing.T, list string) *x509.Certificate {
+	t.Helper()
+	for _, l := range catalog(t).Lists {
+		if l.Name == list {
+			return l.Entities[0].Services[0].Certificate
+		}
+	}
+	t.Fatalf("no list %q", list)
+	return nil
+}
+
 func TestPubEAAEntityNeedsLawAndStatusTime(t *testing.T) {
 	for name, mutate := range map[string]func(e *model.EntityDef){
 		"law":  func(e *model.EntityDef) { e.LawReference = "ES:law" },
-		"time": func(e *model.EntityDef) { e.Service.StatusStartingTime = time.Time{} },
+		"time": func(e *model.EntityDef) { e.Services[0].StatusStartingTime = time.Time{} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			cat := catalog(t)
