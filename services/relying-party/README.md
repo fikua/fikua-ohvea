@@ -57,6 +57,13 @@ and browsable in the Ohvea explorer (`ohvea-explorer.fikua.com`).
 - `GET /oid4vp/v1/result/{id}` — verification result, polled by the verification frontend. The session id is in the QR code, so the claims come only with `Authorization: Bearer <result_token>` (the token from the session creation); without it the result has the status only.
 - A session takes one response. A second response for a completed session is refused, and the first outcome stays.
 
+### Checks on an SD-JWT VC
+
+- **Validity period.** A credential with a past `exp` or a future `nbf` is refused. The clock skew is 5 minutes, the same as for an mdoc. Both claims are optional.
+- **Status list.** The Verifier downloads the status list that the credential names, also when the presentation is not valid (HAIP §7), and refuses a status that is not `VALID`. The download has these limits:
+  - The URI must be `https`, and the host must have a public address. The Verifier checks the address when it connects, and again on each redirect (3 at most). A status list on `localhost` or on a private network is refused, so a conformance suite that runs locally does not work with this check.
+  - The response can have 4 MiB, and the decompressed list 16 MiB.
+
 ### OpenID Connect Core (`/oidc/v1/*`, when `OIDC_CLIENTS_PATH` is set)
 
 A separate OpenID Connect Core 1.0 surface for classic web Relying
