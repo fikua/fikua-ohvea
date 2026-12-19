@@ -10,8 +10,8 @@
     ],
     "documentUri": "https://github.com/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog/blob/main/rulebooks/pid/pid-rulebook.md",
     "revocation": "attestation_status_list",
-    "revocationListUrl": "https://ec.europa.eu/tools/lotl/eu-lotl.xml",
-    "trustAnchorDescription": "PID trust anchors are public keys and associated information, needed by Relying Parties to verify the authenticity of any PID attributes they obtain from Wallet Units. Member States notify each PID Provider to the Commission per CIR 2024/2980; the Commission publishes notified PID Providers' trust anchors in a publicly available Trusted List (see trustedAuthorities), from which Relying Parties retrieve them."
+    "revocationListUrl": "https://ohvea-issuer.fikua.com/oid4vci/v1/status-list/pid",
+    "trustAnchorDescription": "Sandbox scheme of the PID: the attributes are those of the official PID Rulebook, the trust anchors are those of Fikua Ohvea, a lab. Relying Parties validate the PID Provider's seal against the List of Trusted Entities of PID Providers (ETSI TS 119 602 Annex D; see trustedAuthorities). In the real ecosystem, Member States notify each PID Provider to the Commission per CIR 2024/2980, and the Commission publishes that list. Here the provider is the simulated Sandbox PID Provider (TEST) and the list is the Ohvea sandbox list."
   },
   "scheme": {
     "id": "urn:eudi:pid:1",
@@ -21,8 +21,8 @@
     "trustedAuthorities": [
       {
         "frameworkType": "etsi_tl",
-        "value": "https://ec.europa.eu/tools/lotl/eu-lotl.xml",
-        "isLoTE": false
+        "value": "https://ohvea-trust.fikua.com/lote/pid-providers",
+        "isLoTE": true
       }
     ],
     "attestationLoS": "iso_18045_high",

@@ -25,16 +25,22 @@ const ContentTypeJOSE = "application/jose"
 type Handler struct {
 	builder *build.Builder
 	store   store.Store
+	infoURL string
 }
 
-// New returns the handler of the lists of builder, read from st.
-func New(b *build.Builder, st store.Store) *Handler { return &Handler{builder: b, store: st} }
+// New returns the handler of the lists of builder, read from st. infoURL is
+// the page that shows the lists to people.
+func New(b *build.Builder, st store.Store, infoURL string) *Handler {
+	return &Handler{builder: b, store: st, infoURL: infoURL}
+}
 
 // Routes registers the routes on mux. health answers GET /health.
 // The service has no pages: the Ohvea explorer (web/explorer) shows the
-// lists from GET /lote.
+// lists from GET /lote, and GET / goes there. Every list publishes that
+// address as its SchemeInformationURI (ETSI TS 119 602, clause 6.3.7).
 func (h *Handler) Routes(mux *http.ServeMux, health http.HandlerFunc) {
 	mux.HandleFunc("GET /health", health)
+	mux.Handle("GET /{$}", http.RedirectHandler(h.infoURL, http.StatusFound))
 	mux.HandleFunc("GET /lote", h.index)
 	mux.HandleFunc("GET /lote/{name}", h.current)
 	mux.HandleFunc("GET /lote/{name}/history", h.history)

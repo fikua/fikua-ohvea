@@ -19,6 +19,9 @@ import (
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/store"
 )
 
+// infoURL is the page that shows the lists to people.
+const infoURL = "https://explorer.example/trust-lists"
+
 func server(t *testing.T, issue bool) (*httptest.Server, *issuer.Issuer, *build.Catalog) {
 	t.Helper()
 	cat, err := build.LoadYAML(data.FS, data.ListsFile)
@@ -42,7 +45,7 @@ func server(t *testing.T, issue bool) (*httptest.Server, *issuer.Issuer, *build.
 		}
 	}
 	mux := http.NewServeMux()
-	httpapi.New(b, st).Routes(mux, health.Handler("", map[string]health.Check{"store:connection": st.Ping}))
+	httpapi.New(b, st, infoURL).Routes(mux, health.Handler("", map[string]health.Check{"store:connection": st.Ping}))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, iss, &cat
@@ -169,9 +172,54 @@ func TestIndex(t *testing.T) {
 			t.Errorf("the index lacks %q", want)
 		}
 	}
-	// The service has no pages.
-	if resp, _ := get(t, srv.URL+"/"); resp.StatusCode != 404 {
-		t.Errorf("/ = %d, want 404", resp.StatusCode)
+}
+
+// TestPublishedInformationURIsAnswer: every address that a list gives as
+// SchemeInformationURI works. The base URL goes to the page for people.
+func TestPublishedInformationURIsAnswer(t *testing.T) {
+	srv, _, cat := server(t, true)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, l := range cat.Lists {
+		_, body := get(t, srv.URL+"/lote/"+l.Name+".json")
+		var doc struct {
+			LoTE struct {
+				ListAndSchemeInformation struct {
+					SchemeInformationURI []struct {
+						URIValue string `json:"uriValue"`
+					}
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &doc); err != nil {
+			t.Fatal(err)
+		}
+		uris := doc.LoTE.ListAndSchemeInformation.SchemeInformationURI
+		if len(uris) == 0 {
+			t.Errorf("%s: no SchemeInformationURI", l.Name)
+		}
+		for _, u := range uris {
+			path, ok := strings.CutPrefix(u.URIValue, "https://ohvea-trust.example")
+			if !ok {
+				t.Errorf("%s: %s is not under the base URL", l.Name, u.URIValue)
+				continue
+			}
+			resp, err := client.Get(srv.URL + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			toPage := resp.StatusCode == http.StatusFound && resp.Header.Get("Location") == infoURL
+			if path == "/" && !toPage || path != "/" && resp.StatusCode != http.StatusOK {
+				t.Errorf("%s: %s = %d %s", l.Name, u.URIValue, resp.StatusCode, resp.Header.Get("Location"))
+			}
+		}
+	}
+}
+
+func TestUnknownPathIsStill404(t *testing.T) {
+	srv, _, _ := server(t, true)
+	if resp, _ := get(t, srv.URL+"/nothing"); resp.StatusCode != 404 {
+		t.Errorf("/nothing = %d, want 404", resp.StatusCode)
 	}
 }
 

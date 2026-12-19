@@ -64,9 +64,10 @@ At start and then every 24 h (`TRUST_LISTS_INTERVAL`; after a failed pass, every
 | `GET /lote/{name}.json` | current unsigned JSON, indented, for humans |
 | `GET /lote/{name}/history` | versions of the list (JSON) |
 | `GET /lote/{name}/{sequence}` | a past signed version |
+| `GET /` | redirects to the page that shows the lists (`TRUST_LISTS_INFO_URL`): the `SchemeInformationURI` of every list |
 | `GET /health` | `application/health+json` |
 
-Every response allows any origin (CORS): the lists are public and read-only. The service has no pages.
+Every response allows any origin (CORS): the lists are public and read-only. The service has no pages: `GET /` goes to the Ohvea explorer.
 
 ## Configuration
 
@@ -74,6 +75,7 @@ Every response allows any origin (CORS): the lists are public and read-only. The
 | --- | --- | --- |
 | `ADDR` | `:8080` | |
 | `TRUST_LISTS_BASE_URL` | `https://ohvea-trust.fikua.com` | base of the URLs inside the lists |
+| `TRUST_LISTS_INFO_URL` | `https://ohvea-explorer.fikua.com/trust-lists` | page that shows the lists to people |
 | `DATABASE_URL` | empty | PostgreSQL (schema `trust_lists`, created at start); empty keeps the versions in memory |
 | `TRUST_LISTS_INTERVAL` | `24h` | |
 | `FIKUA_DSS_URL`, `FIKUA_DSS_CLIENT_ID`, `FIKUA_DSS_CLIENT_SECRET` | | Fikua Sign (CSC v2) and its OAuth2 client |

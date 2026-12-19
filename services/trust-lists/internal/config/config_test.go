@@ -18,7 +18,7 @@ func TestDefaultsNeedASigner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.BaseURL != "https://ohvea-trust.fikua.com" || c.Addr != ":8080" || c.Interval != 24*time.Hour ||
+	if c.BaseURL != "https://ohvea-trust.fikua.com" || c.InfoURL != "https://ohvea-explorer.fikua.com/trust-lists" || c.Addr != ":8080" || c.Interval != 24*time.Hour ||
 		c.DatabaseURL != "" || c.CredentialID != "sandbox-eu-scheme-operator-ohvea-002" || !c.UsesDevSigner() {
 		t.Errorf("%+v", c)
 	}
@@ -45,7 +45,7 @@ func TestFikuaSign(t *testing.T) {
 }
 
 func TestBadValues(t *testing.T) {
-	for k, v := range map[string]string{"TRUST_LISTS_BASE_URL": "ftp://x", "TRUST_LISTS_INTERVAL": "soon"} {
+	for k, v := range map[string]string{"TRUST_LISTS_BASE_URL": "ftp://x", "TRUST_LISTS_INFO_URL": "ftp://x", "TRUST_LISTS_INTERVAL": "soon"} {
 		if _, err := config.Load(env(map[string]string{"TRUST_LISTS_DEV_SIGNER": "1", k: v})); err == nil {
 			t.Errorf("%s=%s accepted", k, v)
 		}

@@ -13,6 +13,10 @@ import (
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/web"
 )
 
+// testBaseURL is not the address of the test server: the published URIs must
+// not depend on the request.
+const testBaseURL = "https://registry.example/"
+
 func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	cat, err := catalogue.LoadFS(attestations.FS, ".")
@@ -20,7 +24,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 		t.Fatalf("LoadFS: %v", err)
 	}
 	mux := http.NewServeMux()
-	httpapi.NewHandler(cat, web.OpenAPISpec).Routes(mux)
+	httpapi.NewHandler(cat, testBaseURL, web.OpenAPISpec).Routes(mux)
 	return httptest.NewServer(mux)
 }
 
@@ -117,7 +121,7 @@ func TestGetSchemeIncludesSchemaURIs(t *testing.T) {
 		byFormat[u.FormatIdentifier] = u.URI
 	}
 
-	wantPrefix := srv.URL + "/api/v1/schemes/urn:eudi:pid:1/1.7/type-metadata#integrity=sha256-"
+	wantPrefix := "https://registry.example/api/v1/schemes/urn:eudi:pid:1/1.7/type-metadata#integrity=sha256-"
 	if got := byFormat["dc+sd-jwt"]; !strings.HasPrefix(got, wantPrefix) {
 		t.Errorf("dc+sd-jwt uri = %q, want prefix %q", got, wantPrefix)
 	}
@@ -201,7 +205,7 @@ func TestWithCORSLetsAnyOriginRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	httpapi.NewHandler(cat, web.OpenAPISpec).Routes(mux)
+	httpapi.NewHandler(cat, testBaseURL, web.OpenAPISpec).Routes(mux)
 	srv := httptest.NewServer(httpapi.WithCORS(mux))
 	defer srv.Close()
 

@@ -219,7 +219,7 @@ components:
             the format-native schema document for each supported format
             (SD-JWT VC Type Metadata for dc+sd-jwt; mso_mdoc has no
             generator yet, so its uri is empty). Computed per-request from
-            the request's host/basePath, not stored. Content lives at uri,
+            the service's public address (FIKUA_BASE_URL), not stored. Content lives at uri,
             not here — contrast with `schemas` below, this registry's own
             richer internal representation.
           items:
