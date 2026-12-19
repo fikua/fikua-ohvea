@@ -1,6 +1,9 @@
 package session
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestRandomTokensAreUnique(t *testing.T) {
 	if a, b := RandomToken(16), RandomToken(16); a == "" || a == b {
@@ -47,5 +50,14 @@ func TestCredentialOffersAreReadableRepeatedly(t *testing.T) {
 	}
 	if _, ok := s.GetCredentialOffer("unknown"); ok {
 		t.Error("an unknown offer must not be found")
+	}
+}
+
+func TestCredentialOffersExpire(t *testing.T) {
+	s := NewStore()
+	id := s.StoreCredentialOffer("{}")
+	s.credentialOffers[id] = credentialOffer{json: "{}", createdAt: time.Now().Add(-CredentialOfferTTL - time.Second)}
+	if _, ok := s.GetCredentialOffer(id); ok {
+		t.Error("an expired offer must not be found")
 	}
 }

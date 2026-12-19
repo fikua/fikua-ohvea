@@ -13,20 +13,31 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"sync"
+	"time"
 )
 
 // Store is the in-memory session store.
 type Store struct {
 	mu               sync.Mutex
 	nonces           map[string]struct{}
-	credentialOffers map[string]string
+	credentialOffers map[string]credentialOffer
+}
+
+// CredentialOfferTTL is how long a credential offer can be read and
+// accepted: enough to scan it, short enough that a copy of it soon has no
+// use.
+const CredentialOfferTTL = 15 * time.Minute
+
+type credentialOffer struct {
+	json      string
+	createdAt time.Time
 }
 
 // NewStore builds an empty Store.
 func NewStore() *Store {
 	return &Store{
 		nonces:           make(map[string]struct{}),
-		credentialOffers: make(map[string]string),
+		credentialOffers: make(map[string]credentialOffer),
 	}
 }
 
@@ -77,17 +88,22 @@ func (s *Store) InvalidateNonce(nonce string) {
 func (s *Store) StoreCredentialOffer(offerJSON string) string {
 	id := RandomToken(16)
 	s.mu.Lock()
-	s.credentialOffers[id] = offerJSON
+	s.credentialOffers[id] = credentialOffer{json: offerJSON, createdAt: time.Now()}
 	s.mu.Unlock()
 	return id
 }
 
 // GetCredentialOffer is a non-destructive lookup of a stored offer's JSON
 // — non-destructive because a wallet may legitimately retry the GET
-// (e.g. after a network hiccup) before ever using the offer.
+// (e.g. after a network hiccup) before ever using the offer. An offer
+// older than CredentialOfferTTL is dropped.
 func (s *Store) GetCredentialOffer(id string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	offerJSON, ok := s.credentialOffers[id]
-	return offerJSON, ok
+	offer, ok := s.credentialOffers[id]
+	if ok && time.Since(offer.createdAt) > CredentialOfferTTL {
+		delete(s.credentialOffers, id)
+		return "", false
+	}
+	return offer.json, ok
 }

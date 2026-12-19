@@ -4,20 +4,63 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
+
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
 )
 
-func TestAuthServerRecordsFindsByIssuerState(t *testing.T) {
+func TestAuthServerRecordsOfferHasOneAnswer(t *testing.T) {
+	ctx := context.Background()
+	for _, accepted := range []bool{true, false} {
+		store := NewStore()
+		rec := store.Create("urn:eudi:pid:1", "{}", "manual", "")
+		store.UpdateIssuerState(rec.ID, "state-1")
+		store.UpdateStatus(rec.ID, statusOfferCreated)
+		adapter := NewAuthServerRecords(store)
+
+		offer, found, err := adapter.FindOffer(ctx, "state-1")
+		if err != nil || !found || !offer.Open || offer.RecordID != rec.ID || offer.CredentialType != "urn:eudi:pid:1" {
+			t.Fatalf("= %+v, %v, %v", offer, found, err)
+		}
+		if ok, err := adapter.CloseOffer(ctx, rec.ID, accepted); err != nil || !ok {
+			t.Fatalf("first answer = %v, %v", ok, err)
+		}
+		if ok, err := adapter.CloseOffer(ctx, rec.ID, true); err != nil || ok {
+			t.Fatalf("second answer = %v, %v", ok, err)
+		}
+		if offer, _, _ := adapter.FindOffer(ctx, "state-1"); offer.Open {
+			t.Error("an answered offer must not be open")
+		}
+		want := map[bool]string{true: statusOfferAccepted, false: statusOfferRejected}[accepted]
+		if got, _ := store.FindByID(rec.ID); got.Status != want {
+			t.Errorf("status = %q, want %q", got.Status, want)
+		}
+	}
+}
+
+func TestAuthServerRecordsOfferExpires(t *testing.T) {
+	ctx := context.Background()
 	store := NewStore()
 	rec := store.Create("urn:eudi:pid:1", "{}", "manual", "")
 	store.UpdateIssuerState(rec.ID, "state-1")
+	store.UpdateStatus(rec.ID, statusOfferCreated)
+	aged := store.records[rec.ID]
+	aged.CreatedAt = time.Now().Add(-session.CredentialOfferTTL - time.Second)
+	store.records[rec.ID] = aged
 	adapter := NewAuthServerRecords(store)
 
-	id, found, err := adapter.FindByIssuerState(context.Background(), "state-1")
-	if err != nil || !found || id != rec.ID {
-		t.Fatalf("= %q, %v, %v", id, found, err)
+	if offer, found, err := adapter.FindOffer(ctx, "state-1"); err != nil || !found || offer.Open {
+		t.Fatalf("expired offer = %+v, %v, %v", offer, found, err)
 	}
-	if id, found, err := adapter.FindByIssuerState(context.Background(), "stale"); err != nil || found || id != "" {
-		t.Fatalf("an unknown issuer_state is an ordinary miss, got %q, %v, %v", id, found, err)
+	if ok, _ := adapter.CloseOffer(ctx, rec.ID, true); ok {
+		t.Error("an expired offer must not be accepted")
+	}
+}
+
+func TestAuthServerRecordsUnknownIssuerState(t *testing.T) {
+	adapter := NewAuthServerRecords(NewStore())
+	if offer, found, err := adapter.FindOffer(context.Background(), "stale"); err != nil || found || offer.RecordID != "" {
+		t.Fatalf("an unknown issuer_state is an ordinary miss, got %+v, %v, %v", offer, found, err)
 	}
 }
 

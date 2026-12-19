@@ -3,6 +3,8 @@ package issuance
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
 )
 
 // AuthServerRecords adapts the issuance-record store to the port the
@@ -17,14 +19,23 @@ func NewAuthServerRecords(records RecordStore) *AuthServerRecords {
 	return &AuthServerRecords{records: records}
 }
 
-// FindByIssuerState resolves the record a credential offer's issuer_state
-// was minted for (see Service.TriggerIssuance).
-func (a *AuthServerRecords) FindByIssuerState(_ context.Context, issuerState string) (string, bool, error) {
+// FindOffer resolves the offer an issuer_state was minted for (see
+// Service.TriggerIssuance).
+func (a *AuthServerRecords) FindOffer(_ context.Context, issuerState string) (authserver.Offer, bool, error) {
 	rec, ok := a.records.FindByIssuerState(issuerState)
 	if !ok {
-		return "", false, nil
+		return authserver.Offer{}, false, nil
 	}
-	return rec.ID, true, nil
+	return authserver.Offer{RecordID: rec.ID, CredentialType: rec.CredentialType, Open: offerOpen(rec)}, true, nil
+}
+
+// CloseOffer records the person's answer to an offer.
+func (a *AuthServerRecords) CloseOffer(_ context.Context, recordID string, accepted bool) (bool, error) {
+	status := statusOfferRejected
+	if accepted {
+		status = statusOfferAccepted
+	}
+	return a.records.CloseOffer(recordID, status)
 }
 
 // CreateRecord stores a new issuance record holding the credential data

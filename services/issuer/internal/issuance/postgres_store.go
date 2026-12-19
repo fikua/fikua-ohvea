@@ -75,6 +75,21 @@ func (s *PostgresStore) UpdateStatus(id, status string) {
 		`UPDATE issuance_records SET status = $1, updated_at = now() WHERE id = $2`, status, id)
 }
 
+// CloseOffer implements RecordStore. The status in the WHERE clause makes
+// the offer single-use: the row lock lets one of two concurrent updates
+// match.
+func (s *PostgresStore) CloseOffer(id, status string) (bool, error) {
+	res, err := s.db.ExecContext(context.Background(), `
+		UPDATE issuance_records SET status = $1, updated_at = now()
+		WHERE id = $2 AND status = $3 AND created_at >= $4`,
+		status, id, statusOfferCreated, time.Now().Add(-session.CredentialOfferTTL))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // UpdateIssuerState sets a record's linked issuer_state.
 func (s *PostgresStore) UpdateIssuerState(id, issuerState string) {
 	_, _ = s.db.ExecContext(context.Background(),

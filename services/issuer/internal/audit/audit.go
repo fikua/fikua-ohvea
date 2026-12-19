@@ -5,6 +5,8 @@
 //
 //	event.name          when                                   attributes
 //	issuance.created    an issuance record and its offer exist   issuance.id, scheme.id, operator.id
+//	offer.accepted      a person accepted a credential offer      issuance.id
+//	offer.rejected      a person rejected a credential offer      issuance.id
 //	credential.issued   a credential was signed for the wallet    issuance.id, scheme.id, format
 //	credential.revoked  an issued credential was revoked         issuance.id, operator.id
 //	auth.rejected       a credential or token request was refused reason (the OAuth2 error code)
@@ -41,6 +43,17 @@ func IssuanceCreated(ctx context.Context, issuanceID, schemeID, operatorID strin
 	Emit(ctx, "issuance.created", attribute.String(attrIssuanceID, issuanceID), attribute.String("scheme.id", schemeID),
 		attribute.String("operator.id", operatorID))
 	Count(ctx, "issuance.create", "success", "")
+}
+
+// OfferAnswered records a person's answer to a credential offer. It does
+// not say who the person is: the issuer does not check it.
+func OfferAnswered(ctx context.Context, issuanceID string, accepted bool) {
+	answer := "rejected"
+	if accepted {
+		answer = "accepted"
+	}
+	Emit(ctx, "offer."+answer, attribute.String(attrIssuanceID, issuanceID))
+	Count(ctx, "offer.answer", answer, "")
 }
 
 func CredentialIssued(ctx context.Context, issuanceID, schemeID, format string) {

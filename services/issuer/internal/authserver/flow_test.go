@@ -4,18 +4,36 @@ import (
 	"context"
 	"net/url"
 	"testing"
+	"time"
+
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 )
 
 // fakeRecords is an in-memory IssuanceRecords: byState maps issuer_state to
-// a record id, created collects what CreateRecord was asked to store.
+// a record id, closed has the offers that were answered, created collects what CreateRecord was asked to store.
 type fakeRecords struct {
 	byState map[string]string
+	closed  map[string]bool
 	created []string
 }
 
-func (f *fakeRecords) FindByIssuerState(_ context.Context, issuerState string) (string, bool, error) {
+func (f *fakeRecords) FindOffer(_ context.Context, issuerState string) (Offer, bool, error) {
 	id, ok := f.byState[issuerState]
-	return id, ok, nil
+	if !ok {
+		return Offer{}, false, nil
+	}
+	return Offer{RecordID: id, CredentialType: "urn:eudi:pid:1", Open: !f.closed[id]}, true, nil
+}
+
+func (f *fakeRecords) CloseOffer(_ context.Context, recordID string, _ bool) (bool, error) {
+	if f.closed[recordID] {
+		return false, nil
+	}
+	if f.closed == nil {
+		f.closed = map[string]bool{}
+	}
+	f.closed[recordID] = true
+	return true, nil
 }
 
 func (f *fakeRecords) CreateRecord(_ context.Context, credentialType string, _ map[string]any, _, _ string) (string, error) {
@@ -38,20 +56,119 @@ func storePar(store *Store, extra map[string]string) string {
 	return uri
 }
 
-func TestAuthorize_IssuerStateResolvesRecordAndMintsCodeImmediately(t *testing.T) {
-	svc, store := newTestService(&fakeRecords{byState: map[string]string{"st": "rec-1"}})
-	uri := storePar(store, map[string]string{"issuer_state": "st"})
-
+// openOffer starts an authorization with the issuer_state of rec-1's offer
+// and returns its request_uri and the session of the page.
+func openOffer(t *testing.T, svc *Service, store *Store, name string) (uri, session string) {
+	t.Helper()
+	uri = requestURIPrefix + name
+	store.StoreParRequest(uri, parParams(map[string]string{"issuer_state": "st"}))
 	res, err := svc.HandleAuthorize(context.Background(), uri, "wallet-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Code == "" || res.IdentifyRedirect != "" || res.RedirectURI != "https://wallet.test/cb" || res.State != "s1" {
-		t.Fatalf("unexpected result %+v", res)
+	if res.Code != "" {
+		t.Fatalf("an offer must not mint a code without the person's decision: %+v", res)
 	}
-	data, ok, _ := store.ConsumeAuthCode(res.Code)
-	if !ok || data.Metadata["issuanceRecordId"] != "rec-1" {
-		t.Fatalf("code not bound to the resolved record: %+v ok=%v", data, ok)
+	return uri, mustSession(t, res.IdentifyRedirect)
+}
+
+func TestOffer_AcceptedOnceMintsACodeForItsRecord(t *testing.T) {
+	ctx := context.Background()
+	svc, store := newTestService(&fakeRecords{byState: map[string]string{"st": "rec-1"}})
+	uri, session := openOffer(t, svc, store, "a")
+	_, rival := openOffer(t, svc, store, "b")
+
+	if credentialType, isOffer, err := svc.PendingOffer(session); err != nil || !isOffer || credentialType != "urn:eudi:pid:1" {
+		t.Fatalf("pending offer = %q, %v, %v", credentialType, isOffer, err)
+	}
+	_, _, err := svc.CompleteIdentification(ctx, session, map[string]any{"given_name": "Eve"}, "manual", "")
+	wantErr(t, err, 400, oauth2.InvalidRequest, "accept or reject")
+
+	redirect, cookie, recordID, err := svc.AcceptOffer(ctx, session)
+	if err != nil || cookie == "" || recordID != "rec-1" {
+		t.Fatalf("accept = %q, %q, %q, %v", redirect, cookie, recordID, err)
+	}
+	if replay, cookie, _, err := svc.AcceptOffer(ctx, session); err != nil || replay != redirect || cookie != "" {
+		t.Fatalf("a second click must replay without a new cookie: %q, %q, %v", replay, cookie, err)
+	}
+
+	// A page that was already open for the same offer cannot use it.
+	_, _, _, err = svc.AcceptOffer(ctx, rival)
+	wantErr(t, err, 400, oauth2.InvalidRequest, "already used")
+	// Nor can a new authorization.
+	late := requestURIPrefix + "c"
+	store.StoreParRequest(late, parParams(map[string]string{"issuer_state": "st"}))
+	_, err = svc.HandleAuthorize(ctx, late, "wallet-1", "")
+	wantErr(t, err, 400, oauth2.InvalidRequest, "already used")
+
+	res, err := svc.HandleAuthorize(ctx, uri, "wallet-1", cookie)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, ok, _ := store.ConsumeAuthCode(res.Code); !ok || data.Metadata["issuanceRecordId"] != "rec-1" {
+		t.Fatalf("code not bound to the offer's record: %+v ok=%v", data, ok)
+	}
+}
+
+func TestOffer_RejectedIsClosed(t *testing.T) {
+	ctx := context.Background()
+	svc, store := newTestService(&fakeRecords{byState: map[string]string{"st": "rec-1"}})
+	_, session := openOffer(t, svc, store, "a")
+	_, rival := openOffer(t, svc, store, "b")
+
+	redirect, recordID, err := svc.RejectIdentification(ctx, session)
+	if err != nil || recordID != "rec-1" {
+		t.Fatalf("reject = %q, %q, %v", redirect, recordID, err)
+	}
+	if u, _ := url.Parse(redirect); u.Query().Get("error") != "access_denied" {
+		t.Errorf("redirect = %q", redirect)
+	}
+	_, _, _, err = svc.AcceptOffer(ctx, rival)
+	wantErr(t, err, 400, oauth2.InvalidRequest, "already used")
+	_, rejectedTwice, err := svc.RejectIdentification(ctx, rival)
+	if err == nil || rejectedTwice != "" {
+		t.Errorf("the rival session was consumed: %q, %v", rejectedTwice, err)
+	}
+}
+
+func TestAcceptOffer_NeedsAnOffer(t *testing.T) {
+	ctx := context.Background()
+	svc, store := newTestService(&fakeRecords{})
+	_, _, _, err := svc.AcceptOffer(ctx, "nope")
+	wantErr(t, err, 400, oauth2.InvalidRequest, "expired identification session")
+
+	// A client cannot push the server's own keys to skip identification.
+	uri := storePar(store, map[string]string{pendingOfferKey: "rec-of-someone", pendingOfferTypeKey: "x"})
+	res, err := svc.HandleAuthorize(ctx, uri, "wallet-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := mustSession(t, res.IdentifyRedirect)
+	_, _, _, err = svc.AcceptOffer(ctx, session)
+	wantErr(t, err, 400, oauth2.InvalidRequest, "no credential offer")
+	// The refusal leaves the session usable.
+	if _, _, err := svc.CompleteIdentification(ctx, session, map[string]any{"given_name": "Ada"}, "manual", ""); err != nil {
+		t.Error(err)
+	}
+}
+
+// The person may take longer on the page than the request_uri lives.
+func TestAuthorize_SecondVisitOutlivesTheRequestURI(t *testing.T) {
+	ctx := context.Background()
+	svc, store := newTestService(&fakeRecords{byState: map[string]string{"st": "rec-1"}})
+	uri, session := openOffer(t, svc, store, "a")
+	_, cookie, _, err := svc.AcceptOffer(ctx, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired := store.parRequests[uri]
+	expired.CreatedAt = time.Now().Add(-2 * parRequestTTL)
+	store.parRequests[uri] = expired
+
+	_, err = svc.HandleAuthorize(ctx, uri, "someone-else", cookie)
+	wantErr(t, err, 400, oauth2.InvalidRequest, "different client")
+	if res, err := svc.HandleAuthorize(ctx, uri, "wallet-1", cookie); err != nil || res.Code == "" {
+		t.Fatalf("second visit = %+v, %v", res, err)
 	}
 }
 
@@ -118,7 +235,7 @@ func TestRejectIdentification_RedirectsWithAccessDenied(t *testing.T) {
 	first, _ := svc.HandleAuthorize(context.Background(), uri, "wallet-1", "")
 	token := mustSession(t, first.IdentifyRedirect)
 
-	redirect, err := svc.RejectIdentification(token)
+	redirect, _, err := svc.RejectIdentification(context.Background(), token)
 	if err != nil {
 		t.Fatal(err)
 	}

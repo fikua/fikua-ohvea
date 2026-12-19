@@ -52,12 +52,26 @@ func (pidRegistry) ListSchemes(context.Context) ([]registryclient.Definition, er
 	}}, nil
 }
 
-// offerRecords resolves the issuer_state of a credential offer.
-type offerRecords struct{ byState map[string]string }
+// offerRecords resolves the issuer_state of a credential offer. With a nil
+// closed map, an offer stays open after its answer.
+type offerRecords struct {
+	byState map[string]string
+	closed  map[string]bool
+}
 
-func (r offerRecords) FindByIssuerState(_ context.Context, s string) (string, bool, error) {
+func (r offerRecords) FindOffer(_ context.Context, s string) (authserver.Offer, bool, error) {
 	id, ok := r.byState[s]
-	return id, ok, nil
+	return authserver.Offer{RecordID: id, CredentialType: "urn:eudi:pid:1", Open: !r.closed[id]}, ok, nil
+}
+
+func (r offerRecords) CloseOffer(_ context.Context, id string, _ bool) (bool, error) {
+	if r.closed[id] {
+		return false, nil
+	}
+	if r.closed != nil {
+		r.closed[id] = true
+	}
+	return true, nil
 }
 
 func (offerRecords) CreateRecord(context.Context, string, map[string]any, string, string) (string, error) {
@@ -307,13 +321,6 @@ func TestAuthorize(t *testing.T) {
 		}
 	})
 
-	t.Run("a credential offer's issuer_state completes at once", func(t *testing.T) {
-		uri := e.par(t, w, map[string]string{"issuer_state": "offer-1"})
-		if code := codeFrom(t, e.get(t, authorizePath(uri), "")); code == "" {
-			t.Error("no code in the redirect")
-		}
-	})
-
 	t.Run("not yet identified redirects to the identification page", func(t *testing.T) {
 		uri := e.par(t, w, nil)
 		r := e.get(t, authorizePath(uri), "")
@@ -349,6 +356,62 @@ type capturingRecords struct {
 func (c *capturingRecords) CreateRecord(_ context.Context, _ string, data map[string]any, _, _ string) (string, error) {
 	c.data = data
 	return "rec-created", nil
+}
+
+func TestCredentialOfferPage(t *testing.T) {
+	e := newEnv(t, pidRegistry{}, offerRecords{
+		byState: map[string]string{"offer-1": "rec-1", "offer-2": "rec-2"},
+		closed:  map[string]bool{},
+	})
+	w := newWallet(t, "wallet-1")
+
+	t.Run("the page asks for a decision and the accepted offer works once", func(t *testing.T) {
+		uri, session := e.openOffer(t, w, "offer-1")
+		page := e.get(t, "/identify/?session="+url.QueryEscape(session), "")
+		html(t, page, 200)
+		for _, want := range []string{"PID", "urn:eudi:pid:1", `action="/identify/accept"`, `formaction="/identify/reject"`, `value="` + session + `"`} {
+			if !strings.Contains(page.body, want) {
+				t.Errorf("page has no %s", want)
+			}
+		}
+		if strings.Contains(page.body, "<script") || strings.Contains(page.body, "given_name") {
+			t.Error("the offer page must have no JavaScript and no claims")
+		}
+		html(t, e.postForm(t, "/identify/complete", identifyForm(session, map[string]string{"given_name": "Eve"}), nil), 400)
+
+		accepted := e.postForm(t, "/identify/accept", identifyForm(session, nil), nil)
+		if accepted.status != http.StatusSeeOther {
+			t.Fatalf("accept = %d %s", accepted.status, accepted.body)
+		}
+		cookie := setCookie(t, accepted)
+		if code := codeFrom(t, e.get(t, authorizePath(uri), cookie.Name+"="+cookie.Value)); code == "" {
+			t.Error("no code after the offer was accepted")
+		}
+
+		again := e.get(t, authorizePath(e.par(t, w, map[string]string{"issuer_state": "offer-1"})), "")
+		html(t, again, 400)
+		if !strings.Contains(again.body, "already used") {
+			t.Errorf("page does not explain the closed offer: %s", again.body)
+		}
+	})
+
+	t.Run("reject redirects with access_denied and closes the offer", func(t *testing.T) {
+		_, session := e.openOffer(t, w, "offer-2")
+		r := e.postForm(t, "/identify/reject", identifyForm(session, nil), nil)
+		u, _ := url.Parse(r.header.Get("Location"))
+		if r.status != http.StatusSeeOther || u.Query().Get("error") != "access_denied" {
+			t.Fatalf("reject = %d %s", r.status, u)
+		}
+		html(t, e.get(t, authorizePath(e.par(t, w, map[string]string{"issuer_state": "offer-2"})), ""), 400)
+	})
+
+	t.Run("accept needs an offer and a readable form", func(t *testing.T) {
+		_, session := e.identify(t, w)
+		html(t, e.postForm(t, "/identify/accept", identifyForm(session, nil), nil), 400)
+		req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/identify/accept", strings.NewReader("a=%zz"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		html(t, do(t, req), 400)
+	})
 }
 
 func identifyForm(session string, values map[string]string) url.Values {
@@ -477,12 +540,25 @@ func setCookie(t *testing.T, r reply) *http.Cookie {
 	return cookies[0]
 }
 
-// tokenFlow runs PAR and the issuer_state /authorize shortcut for a wallet
-// and returns the code.
+// openOffer runs PAR with an offer's issuer_state and the first /authorize
+// visit, and returns the session of the offer page.
+func (e *env) openOffer(t *testing.T, w *wallet, issuerState string) (requestURI, session string) {
+	t.Helper()
+	requestURI = e.par(t, w, map[string]string{"issuer_state": issuerState})
+	r := e.get(t, authorizePath(requestURI), "")
+	u, err := url.Parse(r.header.Get("Location"))
+	if err != nil || u.Path != "/identify/" || u.Query().Get("session") == "" {
+		t.Fatalf("an offer must lead to its page, got %d %q", r.status, r.header.Get("Location"))
+	}
+	return requestURI, u.Query().Get("session")
+}
+
+// code accepts offer-1 for a wallet and returns the authorization code.
 func (e *env) code(t *testing.T, w *wallet) string {
 	t.Helper()
-	uri := e.par(t, w, map[string]string{"issuer_state": "offer-1"})
-	return codeFrom(t, e.get(t, authorizePath(uri), ""))
+	uri, session := e.openOffer(t, w, "offer-1")
+	cookie := setCookie(t, e.postForm(t, "/identify/accept", identifyForm(session, nil), nil))
+	return codeFrom(t, e.get(t, authorizePath(uri), cookie.Name+"="+cookie.Value))
 }
 
 func (e *env) token(t *testing.T, w *wallet, form url.Values) reply {

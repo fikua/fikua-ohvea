@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Credential offer — Fikua Ohvea</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <link rel="stylesheet" href="/static/identify.css">
+</head>
+<body>
+    <nav class="nav">
+        <div class="nav-inner">
+            <span class="nav-brand">
+                <span class="nav-logo">F</span>
+                <span class="nav-name">Fikua Ohvea</span>
+            </span>
+            <div class="nav-links">
+                <span class="nav-label">Credential offer</span>
+            </div>
+        </div>
+    </nav>
+
+    <main>
+        <div class="id-container phase">
+            <div class="id-icon">
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            </div>
+            <h1>Credential offer</h1>
+            <p class="id-sub">This issuer offers you a credential. Accept it only if it was made for you. This is a test environment: credentials hold fictitious data only.</p>
+
+            <form method="post" action="/identify/accept" class="form-card">
+                <input type="hidden" name="session" value="{{.Session}}">
+                <div class="form-group">
+                    <p class="form-label">{{.CredentialName}}</p>
+                    <p class="form-hint">{{.CredentialType}}</p>
+                </div>
+                <p class="form-hint">The offer works once. If you reject it, ask the issuer for a new one.</p>
+                <div class="id-actions">
+                    <button type="submit" class="btn btn-accent">Accept</button>
+                    <button type="submit" class="btn" formaction="/identify/reject">Reject</button>
+                </div>
+            </form>
+        </div>
+    </main>
+</body>
+</html>

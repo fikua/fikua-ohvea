@@ -167,7 +167,7 @@ func (s *Service) TriggerIssuance(req TriggerIssuanceRequest) (TriggerIssuanceRe
 		return TriggerIssuanceResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to trigger issuance: "+err.Error())
 	}
 	offerID := s.sessions.StoreCredentialOffer(string(offerJSON))
-	s.issuances.UpdateStatus(rec.ID, "offer_created")
+	s.issuances.UpdateStatus(rec.ID, statusOfferCreated)
 
 	offerURI := s.baseURL + "/oid4vci/v1/credential-offer/" + offerID
 	return TriggerIssuanceResult{IssuanceID: rec.ID, CredentialOfferURI: offerURI}, nil

@@ -89,6 +89,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	// form posts back to the same origin.
 	mux.HandleFunc("GET /identify/", h.identifyPage)
 	mux.HandleFunc("POST /identify/complete", h.identifyComplete)
+	mux.HandleFunc("POST /identify/accept", h.offerAccept)
 	mux.HandleFunc("POST /identify/reject", h.identifyReject)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(staticFS)))
 }

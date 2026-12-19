@@ -206,6 +206,8 @@ main {
 .badge-format { background: var(--primary-subtle); color: var(--primary); }
 .badge-pending { background: var(--warning-subtle); color: var(--warning); }
 .badge-offer_created { background: var(--primary-subtle); color: var(--primary); }
+.badge-offer_accepted { background: var(--primary-subtle); color: var(--primary); }
+.badge-offer_rejected { background: var(--danger-subtle); color: var(--danger); }
 .badge-issued { background: var(--success-subtle); color: var(--success); }
 .badge-credential_issued { background: var(--success-subtle); color: var(--success); }
 .badge-failed { background: var(--danger-subtle); color: var(--danger); }
