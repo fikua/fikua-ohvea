@@ -33,6 +33,10 @@ import (
 // else.
 const kbIATSkew = 5 * time.Minute
 
+// validitySkew is the tolerated clock skew on the issuer JWT's nbf and exp,
+// the same as mdocverify's on the MSO's validityInfo.
+const validitySkew = 5 * time.Minute
+
 // Error is a presentation verification failure. Distinct from a plumbing
 // error: the Verifier maps it to a 4xx rejection of the presentation
 // (OID4VP 1.0 Final §8.2), never to a 500.
@@ -51,12 +55,14 @@ func failf(format string, args ...any) error {
 //
 //  1. the issuer JWT's signature, against the public key of its own x5c
 //     leaf certificate;
-//  2. every disclosure's digest is present in the issuer JWT's `_sd` array
+//  2. the issuer JWT's validity period: nbf and exp, when present, within
+//     validitySkew;
+//  3. every disclosure's digest is present in the issuer JWT's `_sd` array
 //     (catching a tampered salt, name or value, and any disclosure the
 //     issuer never committed to);
-//  3. the KB-JWT's signature, against the holder key in the issuer JWT's
+//  4. the KB-JWT's signature, against the holder key in the issuer JWT's
 //     `cnf.jwk`;
-//  4. the KB-JWT's aud (= this Verifier's client_id), nonce (= the request
+//  5. the KB-JWT's aud (= this Verifier's client_id), nonce (= the request
 //     nonce), sd_hash (= SHA-256 over the presentation up to and including
 //     the final `~`), and iat freshness.
 //
@@ -117,6 +123,9 @@ func VerifyWithStatus(presentation, expectedAud, expectedNonce string) (Result, 
 
 	issuerClaims, err := verifyIssuerSignature(parsed.issuerJWT)
 	if err != nil {
+		return Result{Status: status}, err
+	}
+	if err := verifyValidity(issuerClaims); err != nil {
 		return Result{Status: status}, err
 	}
 	if err := verifyDisclosureDigests(parsed.disclosures, issuerClaims); err != nil {
@@ -279,6 +288,45 @@ func verifyIssuerSignature(issuerJWT string) (map[string]any, error) {
 		return nil, failf("issuer JWT payload is not a JSON object: %v", err)
 	}
 	return claims, nil
+}
+
+// verifyValidity refuses a credential outside the validity period its issuer
+// signed. Both claims are optional (draft-ietf-oauth-sd-jwt-vc-28).
+func verifyValidity(issuerClaims map[string]any) error {
+	now := time.Now()
+	nbf, ok, err := numericDate(issuerClaims, "nbf")
+	if err != nil {
+		return err
+	}
+	if ok && now.Add(validitySkew).Before(nbf) {
+		return failf("credential is not yet valid (nbf %s)", nbf.Format(time.RFC3339))
+	}
+	exp, ok, err := numericDate(issuerClaims, "exp")
+	if err != nil {
+		return err
+	}
+	if ok && !now.Add(-validitySkew).Before(exp) {
+		return failf("credential is expired (exp %s)", exp.Format(time.RFC3339))
+	}
+	return nil
+}
+
+// maxNumericDate is 9999-12-31T23:59:59Z, the last second RFC 3339 can show.
+const maxNumericDate = 253402300799
+
+// numericDate reads a NumericDate claim (RFC 7519 §2). ok is false when the
+// claim is absent; a claim that is present but is not a date is an error,
+// never the same as no limit.
+func numericDate(claims map[string]any, name string) (date time.Time, ok bool, err error) {
+	value, ok := claims[name]
+	if !ok {
+		return time.Time{}, false, nil
+	}
+	seconds, isNumber := value.(float64)
+	if !isNumber || seconds < 0 || seconds > maxNumericDate {
+		return time.Time{}, false, failf("%s is not a NumericDate", name)
+	}
+	return time.Unix(int64(seconds), 0).UTC(), true, nil
 }
 
 // verifyDisclosureDigests requires every presented disclosure's digest to

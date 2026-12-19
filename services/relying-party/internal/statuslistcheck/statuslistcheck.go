@@ -14,12 +14,10 @@ import (
 	"compress/zlib"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
-	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
-	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/lestrrat-go/jwx/v3/jwt"
 )
@@ -45,14 +43,30 @@ const bitsPerEntry = 2
 // mdoc issuer-signature posture (see sdjwtverify.Verify's doc comment):
 // conformance testing today, a real Issuer trust anchor is future work
 // (see docs/issuer-trust-validation.md).
+//
+// uri comes from a presentation that may not be accepted, so the download
+// is restricted: see newHTTPClient for where it can go, and
+// maxResponseBytes and maxListBytes for how much it can read.
 func Fetch(ctx context.Context, uri string, idx int64) (uint8, error) {
+	return fetch(ctx, httpClient, uri, idx)
+}
+
+func fetch(ctx context.Context, client *http.Client, uri string, idx int64) (uint8, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
 	if err != nil {
 		return 0, fmt.Errorf("statuslistcheck: building request for %s: %w", uri, err)
 	}
+	if err := checkURI(req.URL); err != nil {
+		return 0, fmt.Errorf("statuslistcheck: fetching %s: %w", uri, err)
+	}
 	req.Header.Set("Accept", "application/statuslist+jwt")
 
-	resp, err := httpClient.Do(req)
+	resp, err := client.Do(req)
+	if errors.Is(err, errAddressNotPublic) {
+		// Without the dialer's own text, which has the resolved address:
+		// this error is part of the answer to the wallet.
+		err = errAddressNotPublic
+	}
 	if err != nil {
 		return 0, fmt.Errorf("statuslistcheck: fetching %s: %w", uri, err)
 	}
@@ -60,7 +74,7 @@ func Fetch(ctx context.Context, uri string, idx int64) (uint8, error) {
 	if resp.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("statuslistcheck: fetching %s: unexpected status %d", uri, resp.StatusCode)
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := readLimited(resp.Body, maxResponseBytes)
 	if err != nil {
 		return 0, fmt.Errorf("statuslistcheck: reading %s: %w", uri, err)
 	}
@@ -116,7 +130,7 @@ func decompressLST(lst string) ([]byte, error) {
 		return nil, fmt.Errorf("statuslistcheck: lst is not a valid zlib stream: %w", err)
 	}
 	defer r.Close()
-	raw, err := io.ReadAll(r)
+	raw, err := readLimited(r, maxListBytes)
 	if err != nil {
 		return nil, fmt.Errorf("statuslistcheck: inflating lst: %w", err)
 	}
@@ -185,7 +199,3 @@ func CheckValid(ctx context.Context, ref StatusListRef) error {
 	}
 	return nil
 }
-
-// httpClient fetches status lists; its calls are child spans of the
-// verification that needs them.
-var httpClient = telemetry.HTTPClient(10 * time.Second)
