@@ -4,7 +4,7 @@ import {
     ISSUER_BASE, WALLET_BASE, PASSKEY_KEY, SESSION_KEY, USER_KEY,
     PRIVACY_KEY, AUTH_FLOW_KEY, PENDING_OFFER_KEY, PENDING_PRESENTATION_KEY, PRE_AUTH_GRANT,
 } from './constants';
-import { esc, formatTime, formatDate, generateRandomString } from './utils';
+import { esc, formatTime, formatDate, generateRandomString, isHttpUrl } from './utils';
 import {
     generateHolderKeyPair, generateExtractableKeyPair, generatePkce,
     exportKeyPair, importKeyPair,
@@ -701,15 +701,6 @@ async function executeAuthCodeFlow(
     window.location.href = authorizeUrl;
 }
 
-function isHttpUrl(value: string): boolean {
-    try {
-        const protocol = new URL(value).protocol;
-        return protocol === 'https:' || protocol === 'http:';
-    } catch {
-        return false;
-    }
-}
-
 async function handleAuthCallback(params: URLSearchParams): Promise<boolean> {
     const code = params.get('code');
     const state = params.get('state');
@@ -1140,6 +1131,13 @@ async function handlePresentationRequest(uri: string): Promise<void> {
         updateFlowStatus('Presentation complete!');
 
         if (redirectUri) {
+            // The verifier controls this value: never navigate to a
+            // non-http(s) URL (javascript:, data:), which would run script
+            // in the wallet's origin.
+            if (!isHttpUrl(redirectUri)) {
+                showFlowError('The data was sent, but the verifier returned an invalid address to continue');
+                return;
+            }
             plog('ok', 'Verifier returned redirect_uri, navigating there');
             window.location.assign(redirectUri);
             return;

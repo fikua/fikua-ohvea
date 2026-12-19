@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
     base64urlEncode, base64urlDecode, base64urlDecodeJson, base64urlEncodeJson,
-    esc, formatTime, formatDate, generateRandomString,
+    esc, formatTime, formatDate, generateRandomString, isHttpUrl,
 } from './utils';
 
 describe('base64urlEncode / base64urlDecode', () => {
@@ -107,5 +107,28 @@ describe('generateRandomString', () => {
     it('produces URL-safe characters only', () => {
         const str = generateRandomString(64);
         expect(str).toMatch(/^[A-Za-z0-9_-]+$/);
+    });
+});
+
+describe('isHttpUrl', () => {
+    it.each(['https://rp.example/cb?code=1', 'http://localhost:3004/'])('accepts %s', (url) => {
+        expect(isHttpUrl(url)).toBe(true);
+    });
+
+    it.each([
+        'javascript:alert(1)',
+        ' JaVaScRiPt:alert(1)',
+        'java\nscript:alert(1)',
+        'data:text/html,<script>alert(1)</script>',
+        'blob:https://rp.example/1',
+        'openid4vp://?x=1',
+        '/relative',
+        '',
+    ])('rejects %j', (url) => {
+        expect(isHttpUrl(url)).toBe(false);
+    });
+
+    it('rejects a value that is not a string', () => {
+        expect(isHttpUrl(['javascript:alert(1)'] as unknown as string)).toBe(false);
     });
 });

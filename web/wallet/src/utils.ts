@@ -40,3 +40,13 @@ export function formatDate(ts: number): string {
 export function generateRandomString(length: number): string {
     return base64urlEncode(crypto.getRandomValues(new Uint8Array(length)));
 }
+
+/** True for an absolute http(s) URL: the only kind the wallet navigates to. */
+export function isHttpUrl(value: string): boolean {
+    try {
+        const protocol = new URL(value).protocol;
+        return protocol === 'https:' || protocol === 'http:';
+    } catch {
+        return false;
+    }
+}
