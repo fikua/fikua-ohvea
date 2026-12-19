@@ -330,8 +330,8 @@ description of a valid SD-JWT VC token.
   `not_applicable_short_lived` with no `maxValiditySeconds`, or one
   exceeding 24h).
 - **Trust anchors** (Rulebook template §5, ARB_26 SHOULD for non-qualified
-  EAA): PID relies on the LoTL mechanism (already modeled via
-  `Scheme.TrustedAuthorities`); the padró documents, in prose, what a
+  EAA): PID relies on the Ohvea LoTE of PID Providers (ETSI TS 119 602
+  Annex D, `Scheme.TrustedAuthorities`); the padró documents, in prose, what a
   production issuer would need to do (ARB_21/ARB_26 — publish a List of
   Trusted Entities per ETSI TS 119 602) since it has no real trust anchor
   infrastructure.

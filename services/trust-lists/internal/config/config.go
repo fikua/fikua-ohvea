@@ -13,6 +13,9 @@ import (
 // DefaultBaseURL is where the lists are published.
 const DefaultBaseURL = "https://ohvea-trust.fikua.com"
 
+// DefaultInfoURL is the page that shows the lists to people.
+const DefaultInfoURL = "https://ohvea-explorer.fikua.com/trust-lists"
+
 // DefaultCredentialID is the Fikua Sign credential of the EU Scheme Operator.
 const DefaultCredentialID = "sandbox-eu-scheme-operator-ohvea-002"
 
@@ -20,6 +23,9 @@ const DefaultCredentialID = "sandbox-eu-scheme-operator-ohvea-002"
 type Config struct {
 	Addr    string
 	BaseURL string
+	// InfoURL is where BaseURL sends a person: the lists publish BaseURL as
+	// their SchemeInformationURI, and this service has no pages.
+	InfoURL string
 	// DatabaseURL selects PostgreSQL; empty keeps the versions in memory.
 	DatabaseURL string
 	// Interval between two checks of the lists.
@@ -47,6 +53,7 @@ func Load(getenv func(string) string) (Config, error) {
 	c := Config{
 		Addr:               get("ADDR", ":8080"),
 		BaseURL:            strings.TrimRight(get("TRUST_LISTS_BASE_URL", DefaultBaseURL), "/"),
+		InfoURL:            get("TRUST_LISTS_INFO_URL", DefaultInfoURL),
 		DatabaseURL:        get("DATABASE_URL", ""),
 		Interval:           24 * time.Hour,
 		SignURL:            get("FIKUA_DSS_URL", ""),
@@ -66,9 +73,16 @@ func Load(getenv func(string) string) (Config, error) {
 	return c, c.validate()
 }
 
+func isHTTP(u string) bool {
+	return strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")
+}
+
 func (c Config) validate() error {
-	if !strings.HasPrefix(c.BaseURL, "http://") && !strings.HasPrefix(c.BaseURL, "https://") {
+	if !isHTTP(c.BaseURL) {
 		return fmt.Errorf("config: TRUST_LISTS_BASE_URL %q is not an http(s) URL", c.BaseURL)
+	}
+	if !isHTTP(c.InfoURL) {
+		return fmt.Errorf("config: TRUST_LISTS_INFO_URL %q is not an http(s) URL", c.InfoURL)
 	}
 	if c.SignURL == "" {
 		if c.DevSigner {

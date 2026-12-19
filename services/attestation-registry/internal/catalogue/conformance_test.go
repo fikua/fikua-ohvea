@@ -1,6 +1,7 @@
 package catalogue_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
@@ -21,6 +22,32 @@ func TestAllBundledDefinitionsAreConformant(t *testing.T) {
 	for _, def := range all {
 		if violations := catalogue.ValidateConformance(def, ids); len(violations) != 0 {
 			t.Errorf("%s: conformance violations: %v", def.Scheme.ID, violations)
+		}
+	}
+}
+
+// TestBundledDefinitionsUseTheSandboxTrust: this catalogue describes the
+// attestations of the Ohvea sandbox. A Relying Party that follows a scheme
+// must reach the list that has the sandbox provider, not a list of the real
+// ecosystem.
+func TestBundledDefinitionsUseTheSandboxTrust(t *testing.T) {
+	for _, def := range loadBundled(t).All() {
+		id := def.Scheme.ID
+		if len(def.Scheme.TrustedAuthorities) == 0 {
+			t.Errorf("%s: no trusted authority", id)
+		}
+		for _, a := range def.Scheme.TrustedAuthorities {
+			if !strings.HasPrefix(a.Value, "https://ohvea-trust.fikua.com/lote/") || a.IsLoTE == nil || !*a.IsLoTE {
+				t.Errorf("%s: trusted authority %q is not a LoTE of Ohvea", id, a.Value)
+			}
+		}
+		url := def.Rulebook.RevocationListURL
+		if def.Rulebook.Revocation == model.RevocationNotApplicableShortLived {
+			if url != "" {
+				t.Errorf("%s: short-lived, but has a revocation list %q", id, url)
+			}
+		} else if !strings.HasPrefix(url, "https://ohvea-issuer.fikua.com/") {
+			t.Errorf("%s: revocation list %q is not of the Ohvea issuer (ARB_24a)", id, url)
 		}
 	}
 }

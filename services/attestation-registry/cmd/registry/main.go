@@ -26,6 +26,15 @@ func listenAddr() string {
 	return ":8080"
 }
 
+// baseURL is the public address of this service (FIKUA_BASE_URL). Traefik
+// ends TLS, so a request cannot tell it.
+func baseURL() string {
+	if u := os.Getenv("FIKUA_BASE_URL"); u != "" {
+		return u
+	}
+	return "https://ohvea-attestation-registry.fikua.com"
+}
+
 func main() {
 	if health.IsHealthcheck() {
 		os.Exit(health.Probe(listenAddr()))
@@ -44,7 +53,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	httpapi.NewHandler(cat, web.OpenAPISpec).Routes(mux)
+	httpapi.NewHandler(cat, baseURL(), web.OpenAPISpec).Routes(mux)
 
 	slog.Info("listening", "addr", addr, "definitions", len(cat.All()))
 	if err := http.ListenAndServe(addr, telemetry.HTTPHandler(httpapi.WithCORS(mux))); err != nil {

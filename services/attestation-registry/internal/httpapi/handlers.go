@@ -7,6 +7,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
@@ -17,13 +18,15 @@ import (
 // Handler serves the attestation catalogue over HTTP.
 type Handler struct {
 	catalogue *catalogue.Catalogue
+	baseURL   string
 	spec      []byte
 }
 
-// NewHandler builds an httpapi Handler. spec is the embedded OpenAPI
-// document served at /openapi.yaml.
-func NewHandler(c *catalogue.Catalogue, spec []byte) *Handler {
-	return &Handler{catalogue: c, spec: spec}
+// NewHandler builds an httpapi Handler. baseURL is the public address of
+// this service: schemaURIs start with it, whatever the request says. spec is
+// the embedded OpenAPI document served at /openapi.yaml.
+func NewHandler(c *catalogue.Catalogue, baseURL string, spec []byte) *Handler {
+	return &Handler{catalogue: c, baseURL: strings.TrimRight(baseURL, "/"), spec: spec}
 }
 
 // WithCORS lets any origin read the catalogue: it is public, read-only and
@@ -54,11 +57,11 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /openapi.yaml", h.openAPISpec)
 }
 
-func (h *Handler) listSchemes(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) listSchemes(w http.ResponseWriter, _ *http.Request) {
 	all := h.catalogue.All()
 	out := make([]definitionDTO, len(all))
 	for i, d := range all {
-		out[i] = h.toDTO(r, d)
+		out[i] = h.toDTO(d)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -70,7 +73,7 @@ func (h *Handler) getScheme(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, h.toDTO(r, definition))
+	writeJSON(w, http.StatusOK, h.toDTO(definition))
 }
 
 // schemaURI is the TS11 §4.3.2 Schema sub-class: a pointer, not a container.
@@ -90,7 +93,7 @@ type schemaURI struct {
 }
 
 // schemeDTO is AttestationScheme as served over HTTP: SchemaMeta's own
-// fields, plus schemaURIs computed from the request's host (the
+// fields, plus schemaURIs under the service's public address (the
 // model package does no I/O and doesn't know its own deployed address).
 // Schemas (this registry's internal claim content, keyed by format) rides
 // along too — TS11 doesn't require it inline, but issuer/verifier consume
@@ -114,12 +117,12 @@ type definitionDTO struct {
 	Scheme   schemeDTO                 `json:"scheme"`
 }
 
-func (h *Handler) toDTO(r *http.Request, def model.Definition) definitionDTO {
+func (h *Handler) toDTO(def model.Definition) definitionDTO {
 	uris := make([]schemaURI, 0, len(def.Scheme.Schemas))
 	for _, s := range def.Scheme.Schemas {
 		uris = append(uris, schemaURI{
 			FormatIdentifier: s.Format,
-			URI:              h.formatDocumentURI(r, def, s.Format),
+			URI:              h.formatDocumentURI(def, s.Format),
 		})
 	}
 	return definitionDTO{
@@ -146,7 +149,7 @@ func (h *Handler) toDTO(r *http.Request, def model.Definition) definitionDTO {
 // is not built yet (see docs/compliance/*.md "Open gap: mdoc DocType
 // document"), so mdoc formats get an empty uri until that endpoint exists
 // rather than a link to nothing.
-func (h *Handler) formatDocumentURI(r *http.Request, def model.Definition, format model.CredentialFormat) string {
+func (h *Handler) formatDocumentURI(def model.Definition, format model.CredentialFormat) string {
 	if format != model.FormatSDJWTVC {
 		return ""
 	}
@@ -159,11 +162,7 @@ func (h *Handler) formatDocumentURI(r *http.Request, def model.Definition, forma
 		return ""
 	}
 
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	base := scheme + "://" + r.Host + "/api/v1/schemes/" + def.Scheme.ID + "/" + def.Scheme.Version + "/type-metadata"
+	base := h.baseURL + "/api/v1/schemes/" + def.Scheme.ID + "/" + def.Scheme.Version + "/type-metadata"
 	return base + "#integrity=" + integrity
 }
 

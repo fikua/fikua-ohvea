@@ -51,6 +51,17 @@ The service has no pages. The Ohvea explorer (`web/explorer`,
 `ohvea-explorer.fikua.com`) lists the rulebooks and shows each one in full,
 from `/api/v1/schemes`. It also shows this API's OpenAPI spec.
 
+## Configuration
+
+| Variable | Default | |
+| --- | --- | --- |
+| `ADDR` | `:8080` | |
+| `FIKUA_BASE_URL` | `https://ohvea-attestation-registry.fikua.com` | public address of the service; every `schemaURIs` entry starts with it |
+
+## Sandbox trust
+
+The PID has the attributes of the official PID Rulebook, but its trust anchor (`trustedAuthorities`) and its status list (`revocationListUrl`) are those of Ohvea. `attestationLoS` stays `iso_18045_high`: it is the level that the PID type asks for, not a claim that the Ohvea wallet meets it.
+
 ## Build
 
 ```sh
