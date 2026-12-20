@@ -4,7 +4,8 @@ Catalogue of EUDI Wallet use cases, each with what it gives an organisation
 and a way to try it with the Ohvea wallet. Served at
 **<https://ohvea-demo.fikua.com>** from Cloudflare Workers (static assets
 only, no Worker code). Catalan, Spanish and English: the page starts in the
-browser's language and the selector keeps a choice.
+browser's language and the selector keeps a choice. A link can ask for one with
+`?lang=ca`.
 
 | Use case | State |
 | --- | --- |

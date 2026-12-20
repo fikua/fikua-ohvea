@@ -15,8 +15,17 @@
         { id: 'scim-onboarding', live: false },
     ];
 
-    // --- Language: the saved choice, else the browser's, else English.
+    // --- Language: the one of the link (?lang=), else the saved choice, else
+    // the browser's, else English.
     function initialLang() {
+        const url = new URL(location.href);
+        const asked = url.searchParams.get('lang');
+        if (LANGS.includes(asked)) {
+            localStorage.setItem(LANG_KEY, asked);
+            url.searchParams.delete('lang'); // else a reload would undo the selector
+            history.replaceState(null, '', url);
+            return asked;
+        }
         const saved = localStorage.getItem(LANG_KEY);
         if (LANGS.includes(saved)) return saved;
         for (const tag of navigator.languages || [navigator.language]) {
@@ -33,6 +42,7 @@
         document.documentElement.lang = lang;
         document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
         document.title = 'Fikua Ohvea — ' + t('hero.title');
+        document.querySelector('a[href^="https://ohvea.fikua.com"]').href = 'https://ohvea.fikua.com/?lang=' + encodeURIComponent(lang);
     }
 
     const select = document.getElementById('lang');

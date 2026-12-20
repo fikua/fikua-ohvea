@@ -1,5 +1,5 @@
 /* ============================================
-   Fikua Lab — Landing Page
+   Fikua Ohvea — Landing Page
    Color system: Joan Miró — vermilion #E1241A, cobalt #1A4C9C,
    cadmium yellow #F6C915, black #1A1A1A on warm paper #FCFCFC.
    Shared neutrals with oriolcanades.com
@@ -354,16 +354,19 @@ section h2 {
 
 .arch-label {
     font-family: var(--font);
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 600;
     fill: var(--heading);
 }
 
 .arch-sublabel {
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: 9px;
     fill: var(--text-muted);
 }
+
+/* The x of these texts is the centre of their box. */
+.arch-label, .arch-sublabel { text-anchor: middle; }
 
 .arch-edge {
     fill: none;
@@ -780,4 +783,15 @@ section h2 {
 @media (max-width: 480px) {
     .hero-actions { flex-direction: column; align-items: center; }
     .hero-actions .btn { width: 100%; justify-content: center; }
+}
+
+/* Language menu of the header */
+.lang-select {
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 0.3rem 0.4rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
 }
