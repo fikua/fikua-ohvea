@@ -3,6 +3,13 @@
 // Protocol logs and the errors of protocol.ts stay in English.
 
 const ca = {
+    'Sandbox: every credential is a test and has no legal value. Use invented data only.': 'Sandbox: totes les credencials són de prova i no tenen cap valor legal. Fes servir només dades inventades.',
+    'Legal texts': 'Textos legals',
+    'Privacy': 'Privacitat',
+    'Terms of use': 'Condicions d\'ús',
+    'Cookies and storage': 'Galetes i dades desades',
+    'Licences': 'Llicències',
+    'Legal notice': 'Avís legal',
     'Your Digital Wallet': 'La teva cartera digital',
     'Wallet': 'Cartera',
     'Manage your verifiable credentials securely. Authenticate with biometrics to access your wallet.': 'Guarda les teves credencials verificables amb seguretat. Entra a la cartera amb biometria.',
@@ -128,6 +135,13 @@ const ca = {
 export type Msg = keyof typeof ca;
 
 const es: Record<Msg, string> = {
+    'Sandbox: every credential is a test and has no legal value. Use invented data only.': 'Sandbox: todas las credenciales son de prueba y no tienen ningún valor legal. Usa solo datos inventados.',
+    'Legal texts': 'Textos legales',
+    'Privacy': 'Privacidad',
+    'Terms of use': 'Condiciones de uso',
+    'Cookies and storage': 'Cookies y datos guardados',
+    'Licences': 'Licencias',
+    'Legal notice': 'Aviso legal',
     'Your Digital Wallet': 'Tu cartera digital',
     'Wallet': 'Cartera',
     'Manage your verifiable credentials securely. Authenticate with biometrics to access your wallet.': 'Guarda tus credenciales verificables con seguridad. Entra en la cartera con biometría.',
@@ -299,10 +313,22 @@ export function translateDom(root: HTMLElement): void {
     }
 }
 
+const LEGAL_NOTICE: Record<Lang, string> = { ca: 'avis-legal', es: 'aviso-legal', en: 'legal-notice' };
+
+/** Points the legal links of the page to the texts in its language (web/landing/legal.js). */
+function linkLegalTexts(): void {
+    document.querySelectorAll<HTMLAnchorElement>('[data-legal]').forEach(a => {
+        a.href = a.dataset.legal === 'notice'
+            ? `https://fikua.com/${lang}/${LEGAL_NOTICE[lang]}/`
+            : `https://ohvea.fikua.com/${lang}/legal/${a.dataset.legal}/`;
+    });
+}
+
 /** Picks the language, translates the page and connects the language menus. */
 export function initI18n(): void {
     setLang(pickLang(location.search, localStorage.getItem(LANG_KEY), navigator.languages ?? [navigator.language]));
     translateDom(document.body);
+    linkLegalTexts();
     document.querySelectorAll<HTMLSelectElement>('.lang-select').forEach(select => {
         select.value = lang;
         select.addEventListener('change', () => {

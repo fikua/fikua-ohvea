@@ -7,6 +7,7 @@ const DIST = path.join(ROOT, 'dist');
 const SITE_URL = 'https://ohvea.fikua.com';
 const LANGS = { ca: 'Català', es: 'Español', en: 'English' };
 const { TEXTS, CONFORMANCE } = require('./content.js');
+const { LEGAL } = require('./legal.js');
 
 // No inline script or style: the policy needs no hashes.
 const HEADERS = `/*
@@ -21,33 +22,27 @@ const LOGO = '<svg width="28" height="28" viewBox="0 0 500 500" aria-hidden="tru
 const card = ([name, text]) => `<li><h3>${name}</h3><p>${text}</p></li>`;
 const items = list => list.map(i => `<li>${i}</li>`).join('\n          ');
 
-function page(lang) {
+// The header and the footer around a page. meta.path: what follows /<lang>/.
+function shell(lang, meta, main) {
   const t = TEXTS[lang];
-  const video = ([id, title]) => `
-          <li><figure>
-            <video controls muted playsinline preload="none" width="1280" height="800" poster="/assets/video/${id}.webp">
-              <source src="/assets/video/${id}.mp4" type="video/mp4">
-              <track kind="captions" src="/assets/video/${id}.${lang}.vtt" srclang="${lang}" label="${LANGS[lang]}" default>
-            </video>
-            <figcaption>${title}</figcaption>
-          </figure></li>`;
+  const home = meta.path ? `/${lang}/` : '';
   const languages = Object.entries(LANGS)
-    .map(([l, name]) => `<a href="/${l}/" lang="${l}" hreflang="${l}"${l === lang ? ' aria-current="true"' : ''}>${name}</a>`).join('');
+    .map(([l, name]) => `<a href="/${l}/${meta.path}" lang="${l}" hreflang="${l}"${l === lang ? ' aria-current="true"' : ''}>${name}</a>`).join('');
   return `<!DOCTYPE html>
 <html lang="${lang}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${t.title}</title>
-  <meta name="description" content="${t.description}">
+  <title>${meta.title}</title>
+  <meta name="description" content="${meta.description}">
   <meta name="theme-color" content="#FFFFFF">
-  <link rel="canonical" href="${SITE_URL}/${lang}/">
-  ${Object.keys(LANGS).map(l => `<link rel="alternate" hreflang="${l}" href="${SITE_URL}/${l}/">`).join('\n  ')}
-  <link rel="alternate" hreflang="x-default" href="${SITE_URL}/">
-  <meta property="og:title" content="${t.title}">
-  <meta property="og:description" content="${t.description}">
+  <link rel="canonical" href="${SITE_URL}/${lang}/${meta.path}">
+  ${Object.keys(LANGS).map(l => `<link rel="alternate" hreflang="${l}" href="${SITE_URL}/${l}/${meta.path}">`).join('\n  ')}
+  <link rel="alternate" hreflang="x-default" href="${SITE_URL}/${meta.path && `en/${meta.path}`}">
+  <meta property="og:title" content="${meta.title}">
+  <meta property="og:description" content="${meta.description}">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="${SITE_URL}/${lang}/">
+  <meta property="og:url" content="${SITE_URL}/${lang}/${meta.path}">
   <meta property="og:image" content="https://fikua.com/assets/img/og-default.png">
   <link rel="icon" type="image/svg+xml" href="/assets/img/favicon.svg">
   <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png">
@@ -60,16 +55,42 @@ function page(lang) {
     <div class="in">
       <a class="brand" href="/${lang}/">${LOGO} Fikua Ohvea</a>
       <nav aria-label="${t.nav.label}">
-        <a href="#que">${t.nav.what}</a>
-        <a href="#com">${t.nav.how}</a>
-        <a href="#prova">${t.nav.trying}</a>
-        <a href="#estat">${t.nav.state}</a>
+        <a href="${home}#que">${t.nav.what}</a>
+        <a href="${home}#com">${t.nav.how}</a>
+        <a href="${home}#prova">${t.nav.trying}</a>
+        <a href="${home}#estat">${t.nav.state}</a>
         <a class="btn" href="https://ohvea-demo.fikua.com/?lang=${lang}">${t.demo}</a>
       </nav>
     </div>
   </header>
 
-  <main id="main">
+${main}  <footer class="foot">
+    <div class="in">
+      <span>${t.foot.by} <a href="https://fikua.com/${lang}/${t.foot.projectsPath}/">Fikua</a></span>
+      <nav aria-label="${t.foot.legal}">
+        <a href="${LEGAL[lang].notice[1]}">${LEGAL[lang].notice[0]}</a>
+        ${Object.entries(LEGAL[lang].docs).map(([id, [name]]) => `<a href="/${lang}/legal/${id}/">${name}</a>`).join('\n        ')}
+        <a href="mailto:hola@fikua.com">hola@fikua.com</a>
+      </nav>
+      <nav aria-label="${t.foot.language}">${languages}</nav>
+    </div>
+  </footer>
+</body>
+</html>
+`;
+}
+
+function page(lang) {
+  const t = TEXTS[lang];
+  const video = ([id, title]) => `
+          <li><figure>
+            <video controls muted playsinline preload="none" width="1280" height="800" poster="/assets/video/${id}.webp">
+              <source src="/assets/video/${id}.mp4" type="video/mp4">
+              <track kind="captions" src="/assets/video/${id}.${lang}.vtt" srclang="${lang}" label="${LANGS[lang]}" default>
+            </video>
+            <figcaption>${title}</figcaption>
+          </figure></li>`;
+  return shell(lang, { title: t.title, description: t.description, path: '' }, `  <main id="main">
     <section class="hero" aria-labelledby="t-hero">
       <div class="in">
         <div>
@@ -158,20 +179,20 @@ function page(lang) {
     </section>
   </main>
 
-  <footer class="foot">
-    <div class="in">
-      <span>${t.foot.by} <a href="https://fikua.com/${lang}/${t.foot.projectsPath}/">Fikua</a></span>
-      <nav aria-label="${t.foot.legal}">
-        <a href="https://fikua.com/${lang}/${t.foot.noticePath}/">${t.foot.notice}</a>
-        <a href="https://fikua.com/${lang}/${t.foot.privacyPath}/">${t.foot.privacy}</a>
-        <a href="mailto:hola@fikua.com">hola@fikua.com</a>
-      </nav>
-      <nav aria-label="${t.foot.language}">${languages}</nav>
-    </div>
-  </footer>
-</body>
-</html>
-`;
+`);
+}
+
+function legalPage(lang, id) {
+  const { docs, updated, back } = LEGAL[lang];
+  const [title, body] = docs[id];
+  return shell(lang, { title: `${title} | Fikua Ohvea`, description: `Fikua Ohvea: ${title.toLowerCase()}`, path: `legal/${id}/` }, `  <main id="main" class="page legal">
+    <p><a href="/${lang}/">← ${back}</a></p>
+    <h1>${title}</h1>
+${body}
+    <p class="small">${updated}</p>
+  </main>
+
+`);
 }
 
 fs.rmSync(DIST, { recursive: true, force: true });
@@ -182,6 +203,11 @@ for (const [from, to] of [['style.css', 'assets/style.css'], ['root.js', 'assets
 for (const lang of Object.keys(LANGS)) {
   fs.mkdirSync(path.join(DIST, lang), { recursive: true });
   fs.writeFileSync(path.join(DIST, lang, 'index.html'), page(lang));
+  for (const id of Object.keys(LEGAL[lang].docs)) {
+    const dir = path.join(DIST, lang, 'legal', id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'index.html'), legalPage(lang, id));
+  }
 }
 fs.writeFileSync(path.join(DIST, '_headers'), HEADERS);
 fs.writeFileSync(path.join(DIST, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${SITE_URL}/sitemap.xml\n`);
