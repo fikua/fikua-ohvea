@@ -33,9 +33,8 @@ import (
 )
 
 // WIAType is the JWS "typ" header value a Wallet Instance Attestation
-// carries, matching the Java service's wire format so existing wallet
-// clients need no change.
-const WIAType = "wallet-attestation+jwt"
+// carries (OpenID4VCI 1.0, Appendix E).
+const WIAType = "oauth-client-attestation+jwt"
 
 // Service issues Wallet Instance Attestations.
 type Service struct {

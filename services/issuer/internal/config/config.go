@@ -31,10 +31,16 @@ type Config struct {
 	//   - as-key.pem, the EC P-256 key the in-process authorization server
 	//     signs access tokens with (always required, never DSS-held; see
 	//     internal/crypto.LoadAuthServerKey).
-	//   - root-ca.crt (optional), the Wallet Provider trust anchor client
-	//     attestations are verified against; absent means any
-	//     self-consistent attestation is accepted.
 	CertsDir string
+	// WalletProvidersListURL is the trusted list (LoTE) of the Wallet
+	// Providers whose attestations (WIA) authenticate a wallet.
+	WalletProvidersListURL string
+	// ListSignerFile is a PEM certificate, the signer of the trusted lists.
+	// Empty: the signer of the Ohvea sandbox lists.
+	ListSignerFile string
+	// TestWalletProvidersFile is a PEM file of Wallet Providers accepted
+	// besides the list, for conformance tests and local development.
+	TestWalletProvidersFile string
 	// DSSURL, if non-empty, switches this issuer to remote signing via
 	// Fikua Sign (CSC v2.1) at this base URL
 	// (e.g. "https://dss.fikua.com"), instead of the local
@@ -115,6 +121,9 @@ func Load() Config {
 		RegistryRefreshInterval: 5 * time.Minute,
 		IssuableSchemes:         splitCSV(getenv("FIKUA_ISSUABLE_SCHEMES", "urn:eudi:pid:1,urn:fikua:padro:barcelona:1")),
 		CertsDir:                getenv("FIKUA_CERTS_DIR", "./certs"),
+		WalletProvidersListURL:  getenv("FIKUA_WALLET_PROVIDERS_LIST_URL", "https://ohvea-trust.fikua.com/lote/wallet-providers"),
+		ListSignerFile:          getenv("FIKUA_LIST_SIGNER_FILE", ""),
+		TestWalletProvidersFile: getenv("FIKUA_TEST_WALLET_PROVIDERS_FILE", ""),
 		DSSURL:                  getenv("FIKUA_DSS_URL", ""),
 		DSSClientID:             getenv("FIKUA_DSS_CLIENT_ID", ""),
 		DSSClientSecret:         getenv("FIKUA_DSS_CLIENT_SECRET", ""),

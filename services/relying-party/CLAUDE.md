@@ -37,7 +37,7 @@ internal/verifier/     OID4VP Verifier service (Request Objects, response handli
 internal/sdjwtverify/  SD-JWT VC presentation verification
 internal/mdocverify/   mdoc (ISO 18013-5) presentation verification
 internal/statuslistcheck/  token status list check
-internal/trust/        trusted lists (LoTE): is the credential's issuer in the list of its type
+../../internal/trust/  trusted lists (LoTE), shared with the issuer: is the signer in the list
 internal/oidcserver/   OpenID Provider (zitadel/oidc) bridge to the Verifier
 internal/oidcclients/  registry of OpenID Connect Relying Parties
 internal/httpapi/      JSON API — /oid4vp/v1/*, /health, /openapi.yaml

@@ -21,6 +21,7 @@ import (
 
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
+	"github.com/fikua/fikua-ohvea/internal/trust"
 	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/db"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/accesstoken"
@@ -92,18 +93,25 @@ func main() {
 	}
 	slog.Info("authorization server key loaded", "kid", asKey.KID())
 
-	walletProviderAnchor, err := fikuacrypto.LoadWalletProviderAnchor(cfg.CertsDir)
+	walletProviders, err := trust.New(trust.Config{
+		ListSignerFile:    cfg.ListSignerFile,
+		TestProvidersFile: cfg.TestWalletProvidersFile,
+	})
 	if err != nil {
-		telemetry.Fatal("wallet provider trust anchor not loaded", "startup.trust_anchor", err)
+		telemetry.Fatal("trusted lists not ready", "startup.trust", err)
 	}
-	if walletProviderAnchor == nil {
-		slog.Warn("no wallet provider trust anchor: any self-consistent client attestation is accepted", "file", "root-ca.crt")
+	if n := walletProviders.TestProviders(); n > 0 {
+		slog.Warn("test wallet providers are accepted besides the trusted list", "count", n, "file", cfg.TestWalletProvidersFile)
+	}
+	checkProvider := func(ctx context.Context, chain []*x509.Certificate) error {
+		_, err := walletProviders.FindProvider(ctx, cfg.WalletProvidersListURL, chain)
+		return err
 	}
 
 	// The issuer is its own authorization server: `iss` and `aud` of the
 	// access tokens are both its base URL.
 	minter := oauth2.NewMinter(asKey, cfg.BaseURL, cfg.BaseURL)
-	authServer := authserver.NewService(cfg.BaseURL, authserver.NewStore(), issuance.NewAuthServerRecords(issuances), minter, walletProviderAnchor)
+	authServer := authserver.NewService(cfg.BaseURL, authserver.NewStore(), issuance.NewAuthServerRecords(issuances), minter, checkProvider)
 
 	asKeys := jwk.NewSet()
 	if err := asKeys.AddKey(asKey.PublicJWK()); err != nil {

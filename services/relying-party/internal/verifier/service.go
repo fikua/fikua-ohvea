@@ -28,13 +28,13 @@ import (
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
+	"github.com/fikua/fikua-ohvea/internal/trust"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/mdocverify"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/sdjwtverify"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/statuslistcheck"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/trust"
 )
 
 // APIPrefix is where this Verifier's wallet- and frontend-facing endpoints
@@ -87,7 +87,7 @@ type Service struct {
 // IssuerFinder finds the provider of a presented credential in the trusted
 // list of its type (trust.Lists). An error refuses the credential.
 type IssuerFinder interface {
-	FindIssuer(ctx context.Context, credentialType string, chain []*x509.Certificate) (trust.Issuer, error)
+	FindIssuer(ctx context.Context, credentialType string, chain []*x509.Certificate) (trust.Provider, error)
 }
 
 // NewService builds a Service. baseURL is this Verifier's own externally
@@ -485,7 +485,7 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 	if verifyErr == nil {
 		verifyErr = checkVCT(cred, result.VCT)
 	}
-	var issuer trust.Issuer
+	var issuer trust.Provider
 	if verifyErr == nil {
 		issuer, verifyErr = s.issuers.FindIssuer(ctx, result.VCT, result.IssuerChain)
 	}

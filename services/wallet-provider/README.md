@@ -53,7 +53,7 @@ service:
   Body: `{"client_id": "...", "jwk": {EC P-256 public key}}`.
   Returns `{"wia": "<signed WIA JWT>", "expires_in": 86400}`. The WIA is
   signed by this Wallet Provider's DSS-held key (`typ:
-  wallet-attestation+jwt`, `x5c` chain to the Fikua DSS mock TSP root),
+  oauth-client-attestation+jwt`, `x5c` chain to the Fikua DSS mock TSP root),
   with `cnf.jwk` binding the wallet's own proof-of-possession key.
 - `GET /wallet-provider/attestation/status?id=<client_id>`
   Mock revocation status — ported faithfully from the Java service,

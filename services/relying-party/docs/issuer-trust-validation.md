@@ -1,6 +1,6 @@
 # Issuer trust validation
 
-The Verifier accepts a credential only when its issuer is in the trusted list of that credential type. The code is in `internal/trust`.
+The Verifier accepts a credential only when its issuer is in the trusted list of that credential type. The code is in [`internal/trust`](../../../internal/trust) at the root of the repository, shared with the issuer.
 
 ## How it works
 

@@ -5,6 +5,7 @@
 package oauth2test
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -158,15 +159,20 @@ func (c CA) LeafChain(t testing.TB, pub any) *cert.Chain {
 type WIA struct {
 	Provider *ecdsa.PrivateKey
 	Wallet   *ecdsa.PrivateKey
-	Chain    *cert.Chain // when set, the WIA carries x5c instead of a jwk header
+	Chain    *cert.Chain // the x5c of the WIA
 	Claims   map[string]any
+	Opts     func(*Opts) // changes the header of the WIA
 	PopOpts  func(*Opts)
 	Pop      map[string]any
 }
 
+// TrustAnyProvider accepts every Wallet Provider.
+func TrustAnyProvider(context.Context, []*x509.Certificate) error { return nil }
+
 func NewWIA(t testing.TB, clientID string) *WIA {
 	t.Helper()
 	w := &WIA{Provider: NewKey(t), Wallet: NewKey(t)}
+	w.Chain = NewCA(t).LeafChain(t, w.Provider.Public())
 	w.Claims = map[string]any{
 		"sub": clientID,
 		"exp": time.Now().Add(time.Hour).Unix(),
@@ -192,13 +198,11 @@ func JWKMap(t testing.TB, k jwk.Key) map[string]any {
 // jwts returns the WIA and PoP compact JWTs.
 func (w *WIA) JWTs(t testing.TB) (wiaJWT, popJWT string) {
 	t.Helper()
-	opts := Opts{Signer: w.Provider}
-	if w.Chain != nil {
-		opts.X5C = w.Chain
-	} else {
-		opts.JWK = PublicJWK(t, w.Provider)
+	opts := Opts{Typ: "oauth-client-attestation+jwt", Signer: w.Provider, X5C: w.Chain}
+	if w.Opts != nil {
+		w.Opts(&opts)
 	}
-	popO := Opts{Signer: w.Wallet}
+	popO := Opts{Typ: "oauth-client-attestation-pop+jwt", Signer: w.Wallet}
 	if w.PopOpts != nil {
 		w.PopOpts(&popO)
 	}

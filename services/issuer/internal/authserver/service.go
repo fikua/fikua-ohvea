@@ -10,7 +10,6 @@ package authserver
 
 import (
 	"context"
-	"crypto/x509"
 	"net/url"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
@@ -113,18 +112,16 @@ type Service struct {
 // issuer's base URL, e.g. "https://ohvea-issuer.fikua.com"), used as the
 // expected `htu` of every DPoP proof presented here and the expected
 // `aud` of every client-attestation PoP. records resolves and creates
-// issuance records. minter signs the access tokens. walletProviderAnchor optionally
-// pins client-attestation (WIA) signature verification to a single
-// trusted CA — pass nil to accept any self-consistent WIA (no
-// chain-of-trust check).
-func NewService(baseURL string, sessions *Store, records IssuanceRecords, minter *oauth2.Minter, walletProviderAnchor *x509.Certificate) *Service {
+// issuance records. minter signs the access tokens. checkProvider decides
+// which Wallet Providers may attest a client.
+func NewService(baseURL string, sessions *Store, records IssuanceRecords, minter *oauth2.Minter, checkProvider oauth2.CheckWalletProvider) *Service {
 	return &Service{
 		baseURL:      baseURL,
 		sessions:     sessions,
 		records:      records,
 		minter:       minter,
 		jtis:         oauth2.NewJTIStore(),
-		attestations: oauth2.NewClientAttestationValidator(walletProviderAnchor, baseURL),
+		attestations: oauth2.NewClientAttestationValidator(checkProvider, baseURL),
 	}
 }
 
@@ -166,7 +163,7 @@ func BuildAuthorizationRedirect(result AuthorizeResult, issuer string) (string, 
 // path it came from, is stored on the PAR params under "dpop_jkt" so
 // HandleAuthCodeToken can enforce it against the token endpoint's own
 // DPoP proof later.
-func (s *Service) HandlePar(params map[string]string, wiaHeader, popHeader, dpopHeader string) (requestURI string, expiresIn int, err error) {
+func (s *Service) HandlePar(ctx context.Context, params map[string]string, wiaHeader, popHeader, dpopHeader string) (requestURI string, expiresIn int, err error) {
 	// RFC 9126 §2.1: request_uri is the one authorization-endpoint
 	// parameter a pushed authorization request MUST NOT carry — it's
 	// what this endpoint produces, not something a client can push in.
@@ -174,7 +171,7 @@ func (s *Service) HandlePar(params map[string]string, wiaHeader, popHeader, dpop
 		return "", 0, oauth2.BadRequest(oauth2.InvalidRequest, "request_uri must not be provided in a pushed authorization request")
 	}
 
-	clientID, attErr := s.attestations.Resolve(wiaHeader, popHeader, params["client_assertion_type"], params["client_assertion"])
+	clientID, attErr := s.attestations.Resolve(ctx, wiaHeader, popHeader, params["client_assertion_type"], params["client_assertion"])
 	if attErr != nil {
 		return "", 0, attErr
 	}
@@ -542,13 +539,13 @@ func (s *Service) RejectIdentification(ctx context.Context, sessionToken string)
 // authorization code is consumed (irrecoverably — a subsequent PKCE
 // failure does not un-consume it, matching upstream), then PKCE S256 is
 // verified before minting a DPoP-bound RFC 9068 access token.
-func (s *Service) HandleAuthCodeToken(req oauth2.TokenRequest, dpopHeader, wiaHeader, popHeader string) (oauth2.TokenResponse, error) {
+func (s *Service) HandleAuthCodeToken(ctx context.Context, req oauth2.TokenRequest, dpopHeader, wiaHeader, popHeader string) (oauth2.TokenResponse, error) {
 	// Resolve tries the header transport first (wiaHeader/popHeader), then
 	// falls back to the request's own form-based assertion — mirroring
 	// HandlePar's same precedence, so a client authenticating via
 	// client_assertion/client_assertion_type at /token (instead of the
 	// OAuth-Client-Attestation headers) is no longer silently ignored.
-	clientID, attErr := s.attestations.Resolve(wiaHeader, popHeader, req.ClientAssertionType, req.ClientAssertion)
+	clientID, attErr := s.attestations.Resolve(ctx, wiaHeader, popHeader, req.ClientAssertionType, req.ClientAssertion)
 	if attErr != nil {
 		return oauth2.TokenResponse{}, attErr
 	}

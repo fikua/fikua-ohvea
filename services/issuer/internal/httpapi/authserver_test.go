@@ -21,6 +21,7 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2/oauth2test"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/web"
 )
@@ -88,7 +89,7 @@ func newEnv(t *testing.T, registry registryclient.Lister, records authserver.Iss
 	}
 	asKey := asKeyFromTempDir(t)
 	minter := oauth2.NewMinter(asKey, testBaseURL, testBaseURL)
-	as := authserver.NewService(testBaseURL, authserver.NewStore(), records, minter, nil)
+	as := authserver.NewService(testBaseURL, authserver.NewStore(), records, minter, oauth2test.TrustAnyProvider)
 	mux := http.NewServeMux()
 	NewHandler(testBaseURL, cache, []string{"urn:eudi:pid:1"}, nil, nil, as, asKey, web.OpenAPISpec).Routes(mux)
 	srv := httptest.NewServer(mux)
