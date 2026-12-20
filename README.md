@@ -25,6 +25,7 @@ web/
   landing/                landing page, ca/es/en (static, on Cloudflare Workers)
   issuer-portal/          issuer portal: issue offers, list records (static, on Cloudflare Workers)
   explorer/               read-only view: attestation catalogue, trust lists, API specs (static, on Cloudflare Workers)
+  brand/                  header, footer and font that the applications share (scripts/sync-brand.sh copies them)
   demo/                   demo portal: EUDI Wallet use cases, ca/es/en (static, on Cloudflare Workers)
 e2e/                      OpenID conformance suite runs                  — planned
 ```

@@ -27,7 +27,7 @@ jobs:
       # store test of services/trust-lists uses.
       postgres: true
       test-command: go test ./...
-      extra-checks: ./scripts/check-imports.sh
+      extra-checks: ./scripts/check-imports.sh && ./scripts/sync-brand.sh --check
 
   wallet:
     permissions:

@@ -3,6 +3,7 @@
 // Protocol logs and the errors of protocol.ts stay in English.
 
 const ca = {
+    'a project by': 'un projecte de',
     'Sandbox: every credential is a test and has no legal value. Use invented data only.': 'Sandbox: totes les credencials són de prova i no tenen cap valor legal. Fes servir només dades inventades.',
     'Legal texts': 'Textos legals',
     'Privacy': 'Privacitat',
@@ -41,7 +42,6 @@ const ca = {
     'Your credential activity will appear here': 'Aquí veuràs què has fet amb les credencials',
     'No logs yet': 'Encara no hi ha res al registre',
     'Protocol activity will appear here when you scan a QR or add a credential': 'Aquí veuràs els passos del protocol quan escanegis un QR o afegeixis una credencial',
-    'Issuance': 'Emissió',
     'Processing...': 'Processant...',
     'Review Credential': 'Revisa la credencial',
     'The following credential has been issued. Review the details before storing it.': 'S\'ha emès aquesta credencial. Revisa\'n les dades abans de guardar-la.',
@@ -135,6 +135,7 @@ const ca = {
 export type Msg = keyof typeof ca;
 
 const es: Record<Msg, string> = {
+    'a project by': 'un proyecto de',
     'Sandbox: every credential is a test and has no legal value. Use invented data only.': 'Sandbox: todas las credenciales son de prueba y no tienen ningún valor legal. Usa solo datos inventados.',
     'Legal texts': 'Textos legales',
     'Privacy': 'Privacidad',
@@ -173,7 +174,6 @@ const es: Record<Msg, string> = {
     'Your credential activity will appear here': 'Aquí verás qué has hecho con las credenciales',
     'No logs yet': 'Todavía no hay nada en el registro',
     'Protocol activity will appear here when you scan a QR or add a credential': 'Aquí verás los pasos del protocolo cuando escanees un QR o añadas una credencial',
-    'Issuance': 'Emisión',
     'Processing...': 'Procesando...',
     'Review Credential': 'Revisa la credencial',
     'The following credential has been issued. Review the details before storing it.': 'Se ha emitido esta credencial. Revisa sus datos antes de guardarla.',
@@ -313,28 +313,31 @@ export function translateDom(root: HTMLElement): void {
     }
 }
 
-const LEGAL_NOTICE: Record<Lang, string> = { ca: 'avis-legal', es: 'aviso-legal', en: 'legal-notice' };
+const FIKUA_PATHS: Record<Lang, { notice: string; projects: string }> = {
+    ca: { notice: 'avis-legal', projects: 'projectes' },
+    es: { notice: 'aviso-legal', projects: 'proyectos' },
+    en: { notice: 'legal-notice', projects: 'projects' },
+};
 
-/** Points the legal links of the page to the texts in its language (web/landing/legal.js). */
-function linkLegalTexts(): void {
-    document.querySelectorAll<HTMLAnchorElement>('[data-legal]').forEach(a => {
-        a.href = a.dataset.legal === 'notice'
-            ? `https://fikua.com/${lang}/${LEGAL_NOTICE[lang]}/`
-            : `https://ohvea.fikua.com/${lang}/legal/${a.dataset.legal}/`;
+/** Points the footer to the pages in the language of the wallet (legal texts: web/landing/legal.js). */
+function linkFooter(): void {
+    const fikua = `https://fikua.com/${lang}/`;
+    const ohvea = `https://ohvea.fikua.com/${lang}/`;
+    const urls: Record<string, string> = {
+        home: ohvea,
+        fikua: `${fikua}${FIKUA_PATHS[lang].projects}/`,
+        notice: `${fikua}${FIKUA_PATHS[lang].notice}/`,
+    };
+    document.querySelectorAll<HTMLAnchorElement>('[data-link]').forEach(a => {
+        const page = a.dataset.link!;
+        a.href = urls[page] ?? `${ohvea}legal/${page}/`;
     });
+    document.querySelector(`[data-lang="${lang}"]`)?.setAttribute('aria-current', 'true');
 }
 
-/** Picks the language, translates the page and connects the language menus. */
+/** Picks the language, translates the page and points the footer to it. */
 export function initI18n(): void {
     setLang(pickLang(location.search, localStorage.getItem(LANG_KEY), navigator.languages ?? [navigator.language]));
     translateDom(document.body);
-    linkLegalTexts();
-    document.querySelectorAll<HTMLSelectElement>('.lang-select').forEach(select => {
-        select.value = lang;
-        select.addEventListener('change', () => {
-            setLang(asLang(select.value) ?? 'en');
-            // Without ?lang=, which would win over the choice. The session stays.
-            location.replace(location.pathname);
-        });
-    });
+    linkFooter();
 }

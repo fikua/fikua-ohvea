@@ -10,3 +10,9 @@ import "embed"
 //
 //go:embed templates/*.html
 var Templates embed.FS
+
+// Static holds the font, the styles and the logo of those pages (static/brand
+// is a copy of web/brand, see scripts/sync-brand.sh).
+//
+//go:embed static
+var Static embed.FS

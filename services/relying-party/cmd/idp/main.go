@@ -18,6 +18,7 @@ import (
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/trust"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
+	"github.com/fikua/fikua-ohvea/services/relying-party/web"
 )
 
 func main() {
@@ -55,6 +56,7 @@ func main() {
 	if oidcBridge != nil {
 		slog.Info("OpenID Connect bridge ready", "path", oidcserver.BasePath, "wallet", cfg.WalletURL)
 		mux.HandleFunc("GET "+oidcserver.LoginPath, oidcBridge.Login.WithWebWallet(cfg.WalletURL).ServeHTTP)
+		mux.Handle("GET /static/", http.FileServerFS(web.Static))
 		mux.Handle(oidcserver.BasePath+"/", http.StripPrefix(oidcserver.BasePath, oidcBridge.Provider))
 	}
 

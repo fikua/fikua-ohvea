@@ -35,7 +35,7 @@ export default defineConfig({
                 ],
             },
             workbox: {
-                globPatterns: ['**/*.{js,css,html,svg}'],
+                globPatterns: ['**/*.{js,css,html,svg,woff2}'],
                 navigateFallback: '/index.html',
                 navigateFallbackDenylist: [/^\/licenses\.txt$/],
                 // No API paths to deny: the wallet calls the issuer and the

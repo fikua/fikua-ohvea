@@ -1,4 +1,5 @@
 import './style.css';
+import './brand/brand.css';
 
 import { initI18n, t, tr, type Msg } from './i18n';
 import {
