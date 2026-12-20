@@ -11,12 +11,12 @@ import (
 
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
+	"github.com/fikua/fikua-ohvea/internal/trust"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/config"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oidcserver"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/trust"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 	"github.com/fikua/fikua-ohvea/services/relying-party/web"
 )
@@ -92,14 +92,14 @@ func loadVerifier(cfg config.Config, sessions *session.Store) (*verifier.Service
 	slog.Info("verifier ready", "kid", signingKey.KID())
 
 	issuers, err := trust.New(trust.Config{
-		RegistryURL:     cfg.RegistryURL,
-		ListSignerFile:  cfg.ListSignerFile,
-		TestIssuersFile: cfg.TestIssuersFile,
+		RegistryURL:       cfg.RegistryURL,
+		ListSignerFile:    cfg.ListSignerFile,
+		TestProvidersFile: cfg.TestIssuersFile,
 	})
 	if err != nil {
 		return nil, err
 	}
-	if n := issuers.TestIssuers(); n > 0 {
+	if n := issuers.TestProviders(); n > 0 {
 		slog.Warn("test issuers are accepted besides the trusted lists", "count", n, "file", cfg.TestIssuersFile)
 	}
 

@@ -258,7 +258,7 @@ export async function obtainWia(wiaKeyPair: CryptoKeyPair, clientId: string): Pr
 
 export async function generateWia(wiaKeyPair: CryptoKeyPair, clientId: string): Promise<string> {
     const pubJwk = await exportPublicJwk(wiaKeyPair);
-    const header = { typ: 'wallet-attestation+jwt', alg: 'ES256', jwk: pubJwk };
+    const header = { typ: 'oauth-client-attestation+jwt', alg: 'ES256', jwk: pubJwk };
     const payload = {
         iss: WALLET_BASE,
         sub: clientId,
@@ -275,7 +275,7 @@ export async function generateWiaPop(
     audience: string,
 ): Promise<string> {
     const pubJwk = await exportPublicJwk(wiaKeyPair);
-    const header = { typ: 'wallet-attestation-pop+jwt', alg: 'ES256', jwk: pubJwk };
+    const header = { typ: 'oauth-client-attestation-pop+jwt', alg: 'ES256', jwk: pubJwk };
     const payload = {
         iss: clientId,
         aud: audience,

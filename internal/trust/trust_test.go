@@ -117,6 +117,7 @@ type sandbox struct {
 	lists  map[string][]byte
 	calls  map[string]int
 	clock  time.Time
+	base   string
 }
 
 func newSandbox(t *testing.T) *sandbox {
@@ -148,6 +149,7 @@ func newSandbox(t *testing.T) *sandbox {
 	}))
 	t.Cleanup(srv.Close)
 	base = srv.URL
+	s.base = base
 
 	lists, err := New(Config{RegistryURL: base + "/", ListSignerFile: pemFile(t, s.signer.cert)})
 	if err != nil {
@@ -172,7 +174,7 @@ func pemFile(t *testing.T, certs ...*x509.Certificate) string {
 	return path
 }
 
-func (s *sandbox) find(credentialType string, chain ...*x509.Certificate) (Issuer, error) {
+func (s *sandbox) find(credentialType string, chain ...*x509.Certificate) (Provider, error) {
 	return s.FindIssuer(context.Background(), credentialType, chain)
 }
 
@@ -203,6 +205,27 @@ func TestFindIssuerUsesTheListOfTheType(t *testing.T) {
 	}
 	if s.calls["/pid"] != 1 || s.calls["/api/v1/schemes"] != 1 {
 		t.Errorf("documents are not cached: %v", s.calls)
+	}
+}
+
+// The caller names the list: no catalogue is read.
+func TestFindProviderOfAList(t *testing.T) {
+	s := newSandbox(t)
+	wallet, pid := newIdentity(t, "wallet", false, nil), newIdentity(t, "pid", false, nil)
+	s.lists["/wallet"] = lote(t, s.signer, 1, s.clock.Add(time.Hour), map[string][]service{"WP": {{"WalletSolution/Issuance", "", wallet.cert}}})
+	ctx := context.Background()
+
+	if p, err := s.FindProvider(ctx, s.base+"/wallet", []*x509.Certificate{wallet.cert}); err != nil || p.Name != "WP" {
+		t.Errorf("wallet provider: %+v, %v", p, err)
+	}
+	if _, err := s.FindProvider(ctx, s.base+"/wallet", []*x509.Certificate{pid.cert}); !errors.Is(err, ErrNotTrusted) {
+		t.Errorf("a PID provider as wallet provider: %v", err)
+	}
+	if _, err := s.FindProvider(ctx, s.base+"/down", []*x509.Certificate{wallet.cert}); err == nil || errors.Is(err, ErrNotTrusted) {
+		t.Errorf("no list: %v", err)
+	}
+	if s.calls["/api/v1/schemes"] != 0 {
+		t.Error("the catalogue was read")
 	}
 }
 
@@ -339,14 +362,14 @@ func TestRefresh(t *testing.T) {
 	}
 }
 
-func TestTestIssuers(t *testing.T) {
+func TestTestProviders(t *testing.T) {
 	suite, stranger := newIdentity(t, "suite", false, nil), newIdentity(t, "stranger", false, nil)
-	lists, err := New(Config{RegistryURL: "http://registry.invalid", TestIssuersFile: pemFile(t, suite.cert)})
+	lists, err := New(Config{RegistryURL: "http://registry.invalid", TestProvidersFile: pemFile(t, suite.cert)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lists.TestIssuers() != 1 {
-		t.Errorf("TestIssuers = %d", lists.TestIssuers())
+	if lists.TestProviders() != 1 {
+		t.Errorf("TestProviders = %d", lists.TestProviders())
 	}
 	issuer, err := lists.FindIssuer(context.Background(), pidType, []*x509.Certificate{suite.cert})
 	if err != nil || issuer.CheckStatusSigner([]*x509.Certificate{suite.cert}) != nil {
@@ -367,21 +390,21 @@ func TestNewRefusesABadConfiguration(t *testing.T) {
 		"no signer file":   {ListSignerFile: "/does/not/exist"},
 		"junk signer":      {ListSignerFile: junk},
 		"two signers":      {ListSignerFile: pemFile(t, a.cert, b.cert)},
-		"no test issuers":  {TestIssuersFile: "/does/not/exist"},
-		"junk test issuer": {TestIssuersFile: junk},
+		"no test issuers":  {TestProvidersFile: "/does/not/exist"},
+		"junk test issuer": {TestProvidersFile: junk},
 	} {
 		if _, err := New(cfg); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if lists, err := New(Config{}); err != nil || lists.TestIssuers() != 0 {
+	if lists, err := New(Config{}); err != nil || lists.TestProviders() != 0 {
 		t.Errorf("defaults: %v", err)
 	}
 }
 
 // The embedded signer is the one the trust-lists service uses.
 func TestSandboxListSignerIsCurrent(t *testing.T) {
-	want, err := os.ReadFile("../../../trust-lists/data/certs/list-signer.pem")
+	want, err := os.ReadFile("../../services/trust-lists/data/certs/list-signer.pem")
 	if err != nil {
 		t.Fatal(err)
 	}

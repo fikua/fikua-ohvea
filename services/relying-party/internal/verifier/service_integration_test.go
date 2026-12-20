@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fikua/fikua-ohvea/internal/trust"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/trust"
 )
 
 // newTestService builds a Service wired to a fresh in-memory session.Store
@@ -512,9 +512,9 @@ type fakeIssuers struct {
 	chain []*x509.Certificate
 }
 
-func (f *fakeIssuers) FindIssuer(_ context.Context, credentialType string, chain []*x509.Certificate) (trust.Issuer, error) {
+func (f *fakeIssuers) FindIssuer(_ context.Context, credentialType string, chain []*x509.Certificate) (trust.Provider, error) {
 	f.asked, f.chain = credentialType, chain
-	return trust.Issuer{Name: "Test Provider"}, f.err
+	return trust.Provider{Name: "Test Provider"}, f.err
 }
 
 // presentPID answers a new PID session with a credential of issuer.

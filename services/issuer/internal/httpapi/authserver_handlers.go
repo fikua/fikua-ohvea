@@ -48,7 +48,7 @@ func (h *Handler) par(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	requestURI, expiresIn, err := h.authServer.HandlePar(form, wiaHeader, popHeader, dpopHeader)
+	requestURI, expiresIn, err := h.authServer.HandlePar(r.Context(), form, wiaHeader, popHeader, dpopHeader)
 	if err != nil {
 		writeOAuthError(w, err)
 		return
@@ -108,7 +108,7 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 	}
 	wiaHeader, popHeader := clientAttestationHeaders(r)
 
-	resp, err := h.authServer.HandleAuthCodeToken(req, dpopHeader, wiaHeader, popHeader)
+	resp, err := h.authServer.HandleAuthCodeToken(r.Context(), req, dpopHeader, wiaHeader, popHeader)
 	count(r.Context(), opTokenIssue, err)
 	if err != nil {
 		audit.TokenRejected(r.Context(), oauthErrorCode(err))

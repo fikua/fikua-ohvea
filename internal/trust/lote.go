@@ -24,7 +24,7 @@ const statusNotified = "/SvcStatus/notified"
 type list struct {
 	sequence   int
 	nextUpdate time.Time
-	issuers    []Issuer
+	providers  []Provider
 }
 
 // loteDocument declares the fields of the JSON binding of TS 119 602 (Annex
@@ -86,20 +86,20 @@ func parseList(compact []byte, signer *x509.Certificate, now time.Time) (list, e
 
 	out := list{sequence: info.LoTESequenceNumber, nextUpdate: info.NextUpdate}
 	for _, entity := range doc.LoTE.TrustedEntitiesList {
-		issuer, err := entity.issuer()
+		provider, err := entity.provider()
 		if err != nil {
 			return list{}, err
 		}
-		out.issuers = append(out.issuers, issuer)
+		out.providers = append(out.providers, provider)
 	}
 	return out, nil
 }
 
-// issuer reads an entity with the certificates of its usable services.
-func (e loteEntity) issuer() (Issuer, error) {
-	var issuer Issuer
+// provider reads an entity with the certificates of its usable services.
+func (e loteEntity) provider() (Provider, error) {
+	var provider Provider
 	if names := e.TrustedEntityInformation.TEName; len(names) > 0 {
-		issuer.Name = names[0].Value
+		provider.Name = names[0].Value
 	}
 	for _, s := range e.TrustedEntityServices {
 		service := s.ServiceInformation
@@ -108,16 +108,16 @@ func (e loteEntity) issuer() (Issuer, error) {
 		}
 		certs, err := service.certificates()
 		if err != nil {
-			return Issuer{}, fmt.Errorf("certificate of %q: %w", issuer.Name, err)
+			return Provider{}, fmt.Errorf("certificate of %q: %w", provider.Name, err)
 		}
 		switch {
 		case strings.HasSuffix(service.ServiceTypeIdentifier, "/Issuance"):
-			issuer.issuance = append(issuer.issuance, certs...)
+			provider.issuance = append(provider.issuance, certs...)
 		case strings.HasSuffix(service.ServiceTypeIdentifier, "/Revocation"):
-			issuer.revocation = append(issuer.revocation, certs...)
+			provider.revocation = append(provider.revocation, certs...)
 		}
 	}
-	return issuer, nil
+	return provider, nil
 }
 
 func (s loteService) certificates() ([]*x509.Certificate, error) {

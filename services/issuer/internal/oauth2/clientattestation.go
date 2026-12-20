@@ -1,10 +1,13 @@
 package oauth2
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +16,8 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
+
+	"github.com/fikua/fikua-ohvea/internal/trust"
 )
 
 // Client attestation transport, per ATCA draft-07.
@@ -21,40 +26,42 @@ const (
 	HeaderClientAttestationPoP = "OAuth-Client-Attestation-PoP"
 
 	ClientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-client-attestation"
+
+	typeClientAttestation    = "oauth-client-attestation+jwt"
+	typeClientAttestationPoP = "oauth-client-attestation-pop+jwt"
 )
 
 const clientAttestationIATWindow = 5 * time.Minute
+
+// CheckWalletProvider tells whether chain (leaf first) belongs to a trusted
+// Wallet Provider. The error is trust.ErrNotTrusted when it does not, and
+// another one when that cannot be known now.
+type CheckWalletProvider func(ctx context.Context, chain []*x509.Certificate) error
 
 // ClientAttestationValidator validates a Wallet Instance Attestation (WIA)
 // JWT + its Proof-of-Possession (PoP) JWT, per ATCA draft-07, returning
 // the attested client_id.
 type ClientAttestationValidator struct {
-	// walletProviderAnchor, if set, pins WIA signature verification to
-	// this single trusted CA (single-hop leaf-signature check, not full
-	// X.509 path validation) — matching the Java issuer's root-ca.crt
-	// loading. A WIA with only a header jwk is then refused. If nil, any self-consistent WIA is accepted (its x5c leaf
-	// or header jwk verifies its own signature), with no chain-of-trust
-	// check — same "no root CA configured" fallback as the Java issuer.
-	walletProviderAnchor *x509.Certificate
+	checkProvider CheckWalletProvider
 	// expectedAudience is this authorization server's own identifier
 	// (baseURL). Per ATCA draft-07 §5.2, the PoP JWT's `aud` claim MUST
 	// equal it — a PoP minted for a different server must be rejected.
 	expectedAudience string
 }
 
-// NewClientAttestationValidator builds a validator, optionally pinned to
-// anchor (pass nil for no pinning). expectedAudience is this
+// NewClientAttestationValidator builds a validator that accepts the WIAs of
+// the Wallet Providers checkProvider trusts. expectedAudience is this
 // authorization server's own identifier, checked against every PoP
 // JWT's `aud` claim.
-func NewClientAttestationValidator(anchor *x509.Certificate, expectedAudience string) *ClientAttestationValidator {
-	return &ClientAttestationValidator{walletProviderAnchor: anchor, expectedAudience: expectedAudience}
+func NewClientAttestationValidator(checkProvider CheckWalletProvider, expectedAudience string) *ClientAttestationValidator {
+	return &ClientAttestationValidator{checkProvider: checkProvider, expectedAudience: expectedAudience}
 }
 
 // ValidateHeaders validates client attestation carried in the
 // OAuth-Client-Attestation / OAuth-Client-Attestation-PoP headers.
 // Returns ("", nil) if both are absent (not an error by itself — the
 // caller decides whether attestation was required).
-func (v *ClientAttestationValidator) ValidateHeaders(wiaJWT, popJWT string) (string, error) {
+func (v *ClientAttestationValidator) ValidateHeaders(ctx context.Context, wiaJWT, popJWT string) (string, error) {
 	if wiaJWT == "" && popJWT == "" {
 		return "", nil
 	}
@@ -64,13 +71,13 @@ func (v *ClientAttestationValidator) ValidateHeaders(wiaJWT, popJWT string) (str
 	if popJWT == "" {
 		return "", Unauthorized(InvalidClient, "Missing OAuth-Client-Attestation-PoP header")
 	}
-	return v.validateWiaAndPop(wiaJWT, popJWT)
+	return v.validateWiaAndPop(ctx, wiaJWT, popJWT)
 }
 
 // ValidateForm validates client attestation carried in the
 // client_assertion_type/client_assertion form parameters
 // ("<WIA>~<PoP>"). Returns ("", nil) if both are absent.
-func (v *ClientAttestationValidator) ValidateForm(assertionType, assertion string) (string, error) {
+func (v *ClientAttestationValidator) ValidateForm(ctx context.Context, assertionType, assertion string) (string, error) {
 	if assertionType == "" && assertion == "" {
 		return "", nil
 	}
@@ -84,116 +91,135 @@ func (v *ClientAttestationValidator) ValidateForm(assertionType, assertion strin
 	if len(parts) != 2 {
 		return "", Unauthorized(InvalidClient, "client_assertion must contain WIA~PoP (two JWTs separated by ~)")
 	}
-	return v.validateWiaAndPop(parts[0], parts[1])
+	return v.validateWiaAndPop(ctx, parts[0], parts[1])
 }
 
 // Resolve tries header-based attestation first, falling back to form
 // params — matching the Java issuer's resolveClientAttestation
 // precedence.
-func (v *ClientAttestationValidator) Resolve(wiaHeader, popHeader, assertionType, assertion string) (string, error) {
-	clientID, err := v.ValidateHeaders(wiaHeader, popHeader)
+func (v *ClientAttestationValidator) Resolve(ctx context.Context, wiaHeader, popHeader, assertionType, assertion string) (string, error) {
+	clientID, err := v.ValidateHeaders(ctx, wiaHeader, popHeader)
 	if err != nil || clientID != "" {
 		return clientID, err
 	}
-	return v.ValidateForm(assertionType, assertion)
+	return v.ValidateForm(ctx, assertionType, assertion)
 }
 
-func (v *ClientAttestationValidator) validateWiaAndPop(wiaJWTString, popJWTString string) (string, error) {
-	wiaMsg, err := jws.Parse([]byte(wiaJWTString))
-	if err != nil {
-		return "", Unauthorized(InvalidClient, "Invalid client attestation: "+err.Error())
-	}
-	if len(wiaMsg.Signatures()) != 1 {
-		return "", Unauthorized(InvalidClient, "Invalid client attestation: expected exactly one signature")
-	}
-	wiaHeaders := wiaMsg.Signatures()[0].ProtectedHeaders()
-
-	wiaKey, err := v.resolveWiaKey(wiaHeaders)
+func (v *ClientAttestationValidator) validateWiaAndPop(ctx context.Context, wiaJWTString, popJWTString string) (string, error) {
+	wiaToken, err := v.validateWia(ctx, wiaJWTString)
 	if err != nil {
 		return "", err
 	}
-
-	wiaToken, err := jwt.Parse([]byte(wiaJWTString), jwt.WithKey(jwa.ES256(), wiaKey), jwt.WithValidate(false))
-	if err != nil {
-		return "", Unauthorized(InvalidClient, "Client Attestation JWT signature verification failed")
-	}
-
-	if exp, hasExp := wiaToken.Expiration(); hasExp && time.Now().After(exp) {
-		return "", Unauthorized(InvalidClient, "Client Attestation JWT has expired")
-	}
-
-	clientID, hasSub := wiaToken.Subject()
-	if !hasSub || clientID == "" {
-		var claimedClientID string
-		if err := wiaToken.Get("client_id", &claimedClientID); err == nil {
-			clientID = claimedClientID
-		}
-	}
-
 	cnfKey, err := v.resolveCnfKey(wiaToken, popJWTString)
 	if err != nil {
 		return "", err
 	}
-
-	popToken, err := jwt.Parse([]byte(popJWTString), jwt.WithKey(jwa.ES256(), cnfKey), jwt.WithValidate(false))
-	if err != nil {
-		return "", Unauthorized(InvalidClient, "PoP signature verification failed")
+	if err := v.validatePoP(popJWTString, cnfKey); err != nil {
+		return "", err
 	}
-
-	if v.expectedAudience != "" {
-		aud, _ := popToken.Audience()
-		if !slices.Contains(aud, v.expectedAudience) {
-			return "", Unauthorized(InvalidClientAttestation, "PoP JWT aud does not match this authorization server")
-		}
-	}
-
-	if iat, hasIAT := popToken.IssuedAt(); hasIAT {
-		if skew := time.Since(iat); skew > clientAttestationIATWindow || skew < -clientAttestationIATWindow {
-			return "", Unauthorized(InvalidClient, "PoP JWT expired (iat too old)")
-		}
-	}
-	if exp, hasExp := popToken.Expiration(); hasExp && time.Now().After(exp) {
-		return "", Unauthorized(InvalidClient, "PoP JWT has expired")
-	}
-
+	clientID, _ := wiaToken.Subject()
 	return clientID, nil
 }
 
-// resolveWiaKey extracts the WIA's signing key from its header (x5c
-// leaf, pinned to walletProviderAnchor if configured; else header jwk),
-// per ATCA draft-07. A header jwk is accepted only when no anchor is
-// configured.
-func (v *ClientAttestationValidator) resolveWiaKey(headers jws.Headers) (jwk.Key, error) {
-	if chain, hasX5C := headers.X509CertChain(); hasX5C && chain.Len() > 0 {
-		leafB64, _ := chain.Get(0)
-		leafDER, err := base64.StdEncoding.DecodeString(string(leafB64))
-		if err != nil {
-			return nil, Unauthorized(InvalidClient, "Invalid client attestation: malformed x5c leaf certificate")
-		}
-		leaf, err := x509.ParseCertificate(leafDER)
-		if err != nil {
-			return nil, Unauthorized(InvalidClient, "Invalid client attestation: malformed x5c leaf certificate")
-		}
-		if v.walletProviderAnchor != nil {
-			if err := leaf.CheckSignatureFrom(v.walletProviderAnchor); err != nil {
-				return nil, Unauthorized(InvalidClient, "WIA is not issued by a trusted Wallet Provider")
-			}
-		}
-		leafECDSA, ok := leaf.PublicKey.(*ecdsa.PublicKey)
-		if !ok {
-			return nil, Unauthorized(InvalidClient, "Cannot verify WIA signature: leaf certificate is not an EC key")
-		}
-		return jwk.Import(leafECDSA)
+// validateWia checks the WIA: its type, its signature by a trusted Wallet
+// Provider, and its sub and exp, both required (ATCA).
+func (v *ClientAttestationValidator) validateWia(ctx context.Context, wiaJWT string) (jwt.Token, error) {
+	headers, err := attestationHeaders(wiaJWT, typeClientAttestation)
+	if err != nil {
+		return nil, err
 	}
-	if headerJWK, hasJWK := headers.JWK(); hasJWK {
-		if v.walletProviderAnchor != nil {
-			// A header jwk proves nothing about who issued the WIA: with
-			// an anchor set, only an x5c chain to it is trusted.
-			return nil, Unauthorized(InvalidClient, "WIA must carry an x5c chain to a trusted Wallet Provider")
-		}
-		return headerJWK, nil
+	chain, err := wiaChain(headers)
+	if err != nil {
+		return nil, err
 	}
-	return nil, Unauthorized(InvalidClient, "Cannot verify WIA signature: no x5c or jwk in header")
+	key, ok := chain[0].PublicKey.(*ecdsa.PublicKey)
+	if !ok {
+		return nil, Unauthorized(InvalidClient, "Cannot verify WIA signature: leaf certificate is not an EC key")
+	}
+	token, err := jwt.Parse([]byte(wiaJWT), jwt.WithKey(jwa.ES256(), key), jwt.WithValidate(false))
+	if err != nil {
+		return nil, Unauthorized(InvalidClient, "Client Attestation JWT signature verification failed")
+	}
+	if err := v.checkProvider(ctx, chain); errors.Is(err, trust.ErrNotTrusted) {
+		return nil, Unauthorized(InvalidClient, "WIA is not issued by a trusted Wallet Provider")
+	} else if err != nil {
+		slog.ErrorContext(ctx, "wallet provider not checked", "error.type", "wallet_provider.list", "error", err)
+		return nil, ServiceUnavailable(ServerError, "The trusted list of Wallet Providers is not available")
+	}
+
+	exp, hasExp := token.Expiration()
+	if !hasExp {
+		return nil, Unauthorized(InvalidClient, "Client Attestation JWT has no exp")
+	}
+	if time.Now().After(exp) {
+		return nil, Unauthorized(InvalidClient, "Client Attestation JWT has expired")
+	}
+	if sub, _ := token.Subject(); sub == "" {
+		return nil, Unauthorized(InvalidClient, "Client Attestation JWT has no sub")
+	}
+	return token, nil
+}
+
+// validatePoP checks the proof of possession of key, the key the WIA is
+// bound to: its type, its signature, its aud and its iat, all required.
+func (v *ClientAttestationValidator) validatePoP(popJWT string, key jwk.Key) error {
+	if _, err := attestationHeaders(popJWT, typeClientAttestationPoP); err != nil {
+		return err
+	}
+	token, err := jwt.Parse([]byte(popJWT), jwt.WithKey(jwa.ES256(), key), jwt.WithValidate(false))
+	if err != nil {
+		return Unauthorized(InvalidClient, "PoP signature verification failed")
+	}
+	if aud, _ := token.Audience(); !slices.Contains(aud, v.expectedAudience) {
+		return Unauthorized(InvalidClientAttestation, "PoP JWT aud does not match this authorization server")
+	}
+	iat, hasIAT := token.IssuedAt()
+	if !hasIAT {
+		return Unauthorized(InvalidClient, "PoP JWT has no iat")
+	}
+	if skew := time.Since(iat); skew > clientAttestationIATWindow || skew < -clientAttestationIATWindow {
+		return Unauthorized(InvalidClient, "PoP JWT expired (iat too old)")
+	}
+	if exp, hasExp := token.Expiration(); hasExp && time.Now().After(exp) {
+		return Unauthorized(InvalidClient, "PoP JWT has expired")
+	}
+	return nil
+}
+
+// attestationHeaders returns the protected headers of a compact JWS with one
+// signature, whose typ must be typ: one kind of JWT is never taken for
+// another (RFC 8725 §3.11).
+func attestationHeaders(compact, typ string) (jws.Headers, error) {
+	msg, err := jws.Parse([]byte(compact))
+	if err != nil || len(msg.Signatures()) != 1 {
+		return nil, Unauthorized(InvalidClient, "Invalid client attestation: not a JWT with one signature")
+	}
+	headers := msg.Signatures()[0].ProtectedHeaders()
+	if got, _ := headers.Type(); got != typ {
+		return nil, Unauthorized(InvalidClient, "Invalid client attestation: typ must be "+typ)
+	}
+	return headers, nil
+}
+
+// wiaChain is the certificate chain (leaf first) of the WIA's signer. A
+// header jwk alone proves nothing about who issued the WIA.
+func wiaChain(headers jws.Headers) ([]*x509.Certificate, error) {
+	x5c, ok := headers.X509CertChain()
+	if !ok || x5c.Len() == 0 {
+		return nil, Unauthorized(InvalidClient, "WIA must carry the x5c chain of its Wallet Provider")
+	}
+	chain := make([]*x509.Certificate, x5c.Len())
+	for i := range chain {
+		raw, _ := x5c.Get(i)
+		der, err := base64.StdEncoding.DecodeString(string(raw))
+		if err == nil {
+			chain[i], err = x509.ParseCertificate(der)
+		}
+		if err != nil {
+			return nil, Unauthorized(InvalidClient, "Invalid client attestation: malformed x5c certificate")
+		}
+	}
+	return chain, nil
 }
 
 // resolveCnfKey resolves the PoP-binding public key declared in the WIA's
