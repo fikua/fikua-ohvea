@@ -84,7 +84,7 @@ make run          # http://localhost:8080
 - `POST /oid4vci/v1/par` — Pushed Authorization Request.
 - `GET /oid4vci/v1/authorize` — resolves a PAR `request_uri` into an authorization code, or redirects to identification.
 - `POST /oid4vci/v1/token` — authorization_code grant, DPoP-bound RFC 9068 JWT.
-- `POST /oid4vci/v1/issuance/{id}/revoke` — *operator* — revoke an issued credential (status list entry INVALID).
+- `POST /oid4vci/v1/issuance/{id}/revoke` — *operator* — revoke an issued credential (status list entry INVALID). A short-lived credential (Rulebook `revocation: not_applicable_short_lived`, such as the padró) has no status list entry and cannot be revoked.
 - `GET /operator/login`, `GET /operator/callback` — the portal's sign-in (code flow with PKCE against the realm, then `303` back to the portal).
 - `GET /operator/session` — `{"name"}` of the signed-in operator, or `401`.
 - `POST /operator/logout` — ends the session and revokes the refresh token; returns the Keycloak `logout_url` for the browser.

@@ -114,6 +114,22 @@ type AttestationRulebook struct {
 	// MaxValiditySeconds caps the validity of an issued attestation; 0
 	// when the rulebook sets no limit.
 	MaxValiditySeconds int64 `json:"maxValiditySeconds,omitempty"`
+	// Revocation is how a Relying Party checks the attestation's status
+	// (Rulebook template §6).
+	Revocation RevocationMethod `json:"revocation,omitempty"`
+}
+
+// RevocationMethod is a Rulebook's revocation method.
+type RevocationMethod string
+
+// RevocationShortLived is the method of an attestation valid 24 hours at
+// most: it is never revoked (ARF 3.0 VCR_01b).
+const RevocationShortLived RevocationMethod = "not_applicable_short_lived"
+
+// Revocable tells whether an attestation of this type can be revoked, so
+// whether it needs a status list entry.
+func (r AttestationRulebook) Revocable() bool {
+	return r.Revocation != RevocationShortLived
 }
 
 // Definition is one catalogue entry, as served by GET /api/v1/schemes and

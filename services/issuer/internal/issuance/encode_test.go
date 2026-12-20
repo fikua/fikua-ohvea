@@ -136,7 +136,7 @@ func TestTriggerIssuanceChecksTheData(t *testing.T) {
 func TestSDJWTFollowsTheScheme(t *testing.T) {
 	s := testService(t)
 	def := pidScheme()
-	sdjwtCred, err := s.buildSDJWTCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), 24*time.Hour, statusRef{0, "https://issuer.test/status"})
+	sdjwtCred, err := s.buildSDJWTCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), 24*time.Hour, &statusRef{0, "https://issuer.test/status"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestSDJWTFollowsTheScheme(t *testing.T) {
 func TestMdocFollowsTheScheme(t *testing.T) {
 	s := testService(t)
 	def := pidScheme()
-	cred, err := s.buildMdocCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), 24*time.Hour, statusRef{0, "https://issuer.test/status"})
+	cred, err := s.buildMdocCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), 24*time.Hour, &statusRef{0, "https://issuer.test/status"})
 	if err != nil {
 		t.Fatal(err)
 	}
