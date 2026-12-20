@@ -22,7 +22,7 @@ services/
 web/
   wallet/                 Wallet Instance (web, Vite + PWA, on Cloudflare Workers)
   cert/                   certificate enrolment page (mTLS)
-  landing/                landing page (static, on Cloudflare Workers)
+  landing/                landing page, ca/es/en (static, on Cloudflare Workers)
   issuer-portal/          issuer portal: issue offers, list records (static, on Cloudflare Workers)
   explorer/               read-only view: attestation catalogue, trust lists, API specs (static, on Cloudflare Workers)
   demo/                   demo portal: EUDI Wallet use cases, ca/es/en (static, on Cloudflare Workers)
@@ -36,7 +36,7 @@ e2e/                      OpenID conformance suite runs                  — pla
 - **A service has no frontend app.** A user interface that stands on its own (a portal, a viewer, a wallet) is a folder in `web/` and calls the services cross-origin. A service serves only the pages that are steps of its own protocol flow (for example the identification page of the issuer's authorization server, or the login page of the OpenID Provider). It renders them on the server with `html/template`, with no JavaScript app.
 - **One Go module** (`go.mod` at the root) for every service. Every service has its own `cmd/`, `internal/`, `Dockerfile` and image.
 - **No coupling between services.** A service imports only its own packages, `pkg/...` and `internal/...`; `pkg/...` never imports a service. `scripts/check-imports.sh` checks it in CI.
-- **One web app, one Node project.** A `web/*` folder that needs a build has its own `package.json`. A static site (`web/landing`, `web/issuer-portal`, `web/explorer`, `web/demo`) has none.
+- **One web app, one Node project.** A `web/*` folder that needs a build has its own `package.json`. `web/landing` has one with a build and no dependencies. A static site (`web/issuer-portal`, `web/explorer`, `web/demo`) has none.
 - Not multi-tenant. All the components deploy together.
 
 ## Development

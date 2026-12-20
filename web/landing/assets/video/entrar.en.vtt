@@ -1,0 +1,13 @@
+WEBVTT
+
+00:00.000 --> 00:06.350
+A service lets you sign in with the PID.
+
+00:06.350 --> 00:11.419
+The verifier shows a QR code. You open it with the wallet.
+
+00:11.419 --> 00:18.672
+The wallet shows which fields it asks for. You share only three.
+
+00:18.672 --> 00:23.765
+You are in, with no password. The service receives only this data.
