@@ -15,10 +15,10 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jws"
 )
 
-// statusNotified is the only service status of the list of PuB-EAA providers
-// that makes a service usable (TS 119 602, Annex H). The other lists have no
-// service status.
-const statusNotified = "http://uri.etsi.org/19602/PubEAAProvidersList/SvcStatus/notified"
+// statusNotified ends the only service status of the list of PuB-EAA
+// providers that makes a service usable (TS 119 602, Annex H). The other
+// lists have no service status.
+const statusNotified = "/SvcStatus/notified"
 
 // list is what this package uses of a LoTE.
 type list struct {
@@ -35,25 +35,29 @@ type loteDocument struct {
 			LoTESequenceNumber int       `json:"LoTESequenceNumber"`
 			NextUpdate         time.Time `json:"NextUpdate"`
 		} `json:"ListAndSchemeInformation"`
-		TrustedEntitiesList []struct {
-			TrustedEntityInformation struct {
-				TEName []struct {
-					Value string `json:"value"`
-				} `json:"TEName"`
-			} `json:"TrustedEntityInformation"`
-			TrustedEntityServices []struct {
-				ServiceInformation struct {
-					ServiceTypeIdentifier  string `json:"ServiceTypeIdentifier"`
-					ServiceStatus          string `json:"ServiceStatus"`
-					ServiceDigitalIdentity struct {
-						X509Certificates []struct {
-							Val string `json:"val"`
-						} `json:"X509Certificates"`
-					} `json:"ServiceDigitalIdentity"`
-				} `json:"ServiceInformation"`
-			} `json:"TrustedEntityServices"`
-		} `json:"TrustedEntitiesList"`
+		TrustedEntitiesList []loteEntity `json:"TrustedEntitiesList"`
 	} `json:"LoTE"`
+}
+
+type loteEntity struct {
+	TrustedEntityInformation struct {
+		TEName []struct {
+			Value string `json:"value"`
+		} `json:"TEName"`
+	} `json:"TrustedEntityInformation"`
+	TrustedEntityServices []struct {
+		ServiceInformation loteService `json:"ServiceInformation"`
+	} `json:"TrustedEntityServices"`
+}
+
+type loteService struct {
+	ServiceTypeIdentifier  string `json:"ServiceTypeIdentifier"`
+	ServiceStatus          string `json:"ServiceStatus"`
+	ServiceDigitalIdentity struct {
+		X509Certificates []struct {
+			Val string `json:"val"`
+		} `json:"X509Certificates"`
+	} `json:"ServiceDigitalIdentity"`
 }
 
 // parseList checks the signature of a LoTE (compact JAdES) with the key of
@@ -82,35 +86,52 @@ func parseList(compact []byte, signer *x509.Certificate, now time.Time) (list, e
 
 	out := list{sequence: info.LoTESequenceNumber, nextUpdate: info.NextUpdate}
 	for _, entity := range doc.LoTE.TrustedEntitiesList {
-		var issuer Issuer
-		if names := entity.TrustedEntityInformation.TEName; len(names) > 0 {
-			issuer.Name = names[0].Value
-		}
-		for _, s := range entity.TrustedEntityServices {
-			service := s.ServiceInformation
-			if service.ServiceStatus != "" && service.ServiceStatus != statusNotified {
-				continue
-			}
-			var certs []*x509.Certificate
-			for _, c := range service.ServiceDigitalIdentity.X509Certificates {
-				der, err := base64.StdEncoding.DecodeString(c.Val)
-				if err != nil {
-					return list{}, fmt.Errorf("certificate of %q: %w", issuer.Name, err)
-				}
-				cert, err := x509.ParseCertificate(der)
-				if err != nil {
-					return list{}, fmt.Errorf("certificate of %q: %w", issuer.Name, err)
-				}
-				certs = append(certs, cert)
-			}
-			switch {
-			case strings.HasSuffix(service.ServiceTypeIdentifier, "/Issuance"):
-				issuer.issuance = append(issuer.issuance, certs...)
-			case strings.HasSuffix(service.ServiceTypeIdentifier, "/Revocation"):
-				issuer.revocation = append(issuer.revocation, certs...)
-			}
+		issuer, err := entity.issuer()
+		if err != nil {
+			return list{}, err
 		}
 		out.issuers = append(out.issuers, issuer)
 	}
 	return out, nil
+}
+
+// issuer reads an entity with the certificates of its usable services.
+func (e loteEntity) issuer() (Issuer, error) {
+	var issuer Issuer
+	if names := e.TrustedEntityInformation.TEName; len(names) > 0 {
+		issuer.Name = names[0].Value
+	}
+	for _, s := range e.TrustedEntityServices {
+		service := s.ServiceInformation
+		if service.ServiceStatus != "" && !strings.HasSuffix(service.ServiceStatus, statusNotified) {
+			continue
+		}
+		certs, err := service.certificates()
+		if err != nil {
+			return Issuer{}, fmt.Errorf("certificate of %q: %w", issuer.Name, err)
+		}
+		switch {
+		case strings.HasSuffix(service.ServiceTypeIdentifier, "/Issuance"):
+			issuer.issuance = append(issuer.issuance, certs...)
+		case strings.HasSuffix(service.ServiceTypeIdentifier, "/Revocation"):
+			issuer.revocation = append(issuer.revocation, certs...)
+		}
+	}
+	return issuer, nil
+}
+
+func (s loteService) certificates() ([]*x509.Certificate, error) {
+	var certs []*x509.Certificate
+	for _, c := range s.ServiceDigitalIdentity.X509Certificates {
+		der, err := base64.StdEncoding.DecodeString(c.Val)
+		if err != nil {
+			return nil, err
+		}
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, err
+		}
+		certs = append(certs, cert)
+	}
+	return certs, nil
 }

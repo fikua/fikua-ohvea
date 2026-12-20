@@ -181,7 +181,7 @@ func TestFindIssuerUsesTheListOfTheType(t *testing.T) {
 	pid, padro := newIdentity(t, "pid", false, nil), newIdentity(t, "padro", false, nil)
 	next := s.clock.Add(24 * time.Hour)
 	s.lists["/pid"] = lote(t, s.signer, 1, next, map[string][]service{"PID Provider": {{"PID/Issuance", "", pid.cert}}})
-	s.lists["/pub-eaa"] = lote(t, s.signer, 1, next, map[string][]service{"City": {{"PubEAA/Issuance", statusNotified, padro.cert}}})
+	s.lists["/pub-eaa"] = lote(t, s.signer, 1, next, map[string][]service{"City": {{"PubEAA/Issuance", "http://uri.etsi.org/19602/PubEAAProvidersList/SvcStatus/notified", padro.cert}}})
 
 	for _, typ := range []string{pidType, "eu.europa.ec.eudi.pid.1"} {
 		if issuer, err := s.find(typ, pid.cert); err != nil || issuer.Name != "PID Provider" {
@@ -316,7 +316,12 @@ func TestRefresh(t *testing.T) {
 	delete(s.lists, "/pid")
 	s.clock = s.clock.Add(retryAfter)
 	calls := s.calls["/pid"]
-	if !trusted(first) || !trusted(first) || s.calls["/pid"] != calls+1 {
+	for range 2 {
+		if !trusted(first) {
+			t.Error("down: the current version is not used")
+		}
+	}
+	if s.calls["/pid"] != calls+1 {
 		t.Errorf("down: %d calls", s.calls["/pid"]-calls)
 	}
 
