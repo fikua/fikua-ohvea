@@ -10,6 +10,10 @@ the issuer's own: the wallet discovers it from the issuer metadata
 (`authorization_servers`), and it asks `ohvea-wallet-provider.fikua.com` for
 its Wallet Instance Attestation.
 
+The wallet is in Catalan, Spanish and English. The language is the one of the
+link (`?lang=ca`), else the saved one, else the browser's, else English.
+The texts are in `src/i18n.ts`. Protocol logs stay in English.
+
 ## Stack
 
 - TypeScript + Vite

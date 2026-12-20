@@ -11,13 +11,18 @@ ecosystem. Served at **<https://ohvea.fikua.com>** from Cloudflare Workers
 ├── public/         the site, published as is
 │   ├── index.html
 │   ├── style.css
-│   ├── app.js      Theme toggle
+│   ├── app.js      Theme and language
+│   ├── i18n.js     Catalan and Spanish texts
 │   ├── favicon.svg
 │   └── shared/     404.html, 50x.html, favicon
 └── wrangler.toml   Cloudflare Workers configuration (custom domain ohvea.fikua.com)
 ```
 
 The site is **fully static** — no build step.
+
+The page is in Catalan, Spanish and English. The language is the one of the
+link (`?lang=ca`), else the saved one, else the browser's, else English. The English
+texts are in `index.html`; the others, in `i18n.js`.
 
 ## Hosting
 

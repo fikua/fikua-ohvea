@@ -1,6 +1,6 @@
 /* ============================================
-   Fikua Lab — Wallet
-   Light/Dark theme with Fikua Lab design system
+   Fikua Ohvea — Wallet
+   Light/Dark theme with Fikua design system
    ============================================ */
 
 :root {
@@ -1064,4 +1064,15 @@ h1, h2, h3 { color: var(--heading); line-height: 1.3; }
         width: 100%;
         justify-content: center;
     }
+}
+
+/* Language menu of the header */
+.lang-select {
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 0.3rem 0.4rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
 }

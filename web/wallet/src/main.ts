@@ -1,5 +1,6 @@
 import './style.css';
 
+import { initI18n, t, tr, type Msg } from './i18n';
 import {
     ISSUER_BASE, WALLET_BASE, PASSKEY_KEY, SESSION_KEY, USER_KEY,
     PRIVACY_KEY, AUTH_FLOW_KEY, PENDING_OFFER_KEY, PENDING_PRESENTATION_KEY, PRE_AUTH_GRANT,
@@ -34,6 +35,9 @@ import type {
 // DOM References
 // =========================================================================
 
+// Before anything else reads or writes the page.
+initI18n();
+
 const $ = (id: string) => document.getElementById(id)!;
 
 const screenLogin = $('screen-login');
@@ -66,15 +70,16 @@ function showFlowPhase(phase: 'processing' | 'consent' | 'done' | 'error'): void
     $('flow-error').classList.toggle('hidden', phase !== 'error');
 }
 
-function updateFlowStatus(msg: string): void {
-    $('flow-status').textContent = msg;
+function updateFlowStatus(msg: Msg): void {
+    $('flow-status').textContent = t(msg);
     plog('step', msg);
 }
 
-function showFlowError(msg: string): void {
+// detail: the part that is not translated, such as a credential type.
+function showFlowError(msg: string, detail = ''): void {
     showFlowPhase('error');
-    $('flow-error-msg').textContent = msg;
-    plog('error', msg);
+    $('flow-error-msg').textContent = (tr(msg) + ' ' + detail).trim();
+    plog('error', (msg + ' ' + detail).trim());
 }
 
 // =========================================================================
@@ -172,14 +177,14 @@ function endSession(): void { sessionStorage.removeItem(SESSION_KEY); }
 
 async function createPasskey(): Promise<void> {
     showLoginPhase('loading');
-    (document.querySelector('.login-status') as HTMLElement).textContent = 'Setting up passkey...';
+    (document.querySelector('.login-status') as HTMLElement).textContent = t('Setting up passkey...');
     try {
         if (window.PublicKeyCredential) {
             const challenge = crypto.getRandomValues(new Uint8Array(32));
             const credential = await navigator.credentials.create({
                 publicKey: {
                     challenge,
-                    rp: { name: 'Fikua Lab Wallet', id: window.location.hostname },
+                    rp: { name: 'Fikua Ohvea Wallet', id: window.location.hostname },
                     user: {
                         id: crypto.getRandomValues(new Uint8Array(16)),
                         name: 'wallet@fikua.com',
@@ -218,7 +223,7 @@ async function createPasskey(): Promise<void> {
 
 async function authenticatePasskey(): Promise<void> {
     showLoginPhase('loading');
-    (document.querySelector('.login-status') as HTMLElement).textContent = 'Authenticating...';
+    (document.querySelector('.login-status') as HTMLElement).textContent = t('Authenticating...');
     try {
         if (window.PublicKeyCredential) {
             const challenge = crypto.getRandomValues(new Uint8Array(32));
@@ -258,7 +263,7 @@ $('btn-logout').addEventListener('click', () => {
 // Credential Display Helpers
 // =========================================================================
 
-const CLAIM_LABELS: Record<string, string> = {
+const CLAIM_LABELS: Record<string, Msg> = {
     given_name: 'Given Name',
     family_name: 'Family Name',
     birth_date: 'Date of Birth',
@@ -282,11 +287,11 @@ function getCredentialDisplayName(cred: StoredCredential): string {
         if (last === '1' && parts.length > 1) return parts[parts.length - 2].toUpperCase();
         return last;
     }
-    return cred.vct || 'Credential';
+    return cred.vct || t('Credential');
 }
 
 function getClaimLabel(key: string): string {
-    return CLAIM_LABELS[key] || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    return CLAIM_LABELS[key] ? t(CLAIM_LABELS[key]) : key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
 
 function formatClaimValue(key: string, value: unknown): string {
@@ -308,8 +313,8 @@ async function renderCredentials(): Promise<void> {
     if (credentials.length === 0) {
         list.innerHTML = `<div class="empty-state">
             <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
-            <p>No credentials yet</p>
-            <span>Tap "Add Credential" to receive your first credential</span>
+            <p>${t('No credentials yet')}</p>
+            <span>${t('Tap "Add Credential" to receive your first credential')}</span>
         </div>`;
         return;
     }
@@ -337,12 +342,12 @@ async function renderCredentials(): Promise<void> {
                     <strong>${esc(name)}</strong>
                     <span>${esc(cred.issuerName || cred.issuer)}</span>
                 </div>
-                <span class="credential-status status--valid">VALID</span>
+                <span class="credential-status status--valid">${t('VALID')}</span>
             </div>
             <div class="credential-details">
                 <span>${esc(cred.format || 'dc+sd-jwt')}</span>
                 <span>${esc(cred.metadata?.alg || 'ES256')}</span>
-                ${issuedDate ? '<span>Issued: ' + esc(issuedDate) + '</span>' : ''}
+                ${issuedDate ? '<span>' + t('Issued:') + ' ' + esc(issuedDate) + '</span>' : ''}
             </div>
             ${previewClaims ? '<div class="credential-claims-preview">' + previewClaims + '</div>' : ''}`;
         card.addEventListener('click', () => showCredentialDetail(cred.id));
@@ -361,8 +366,8 @@ async function renderActivity(): Promise<void> {
     if (activities.length === 0) {
         list.innerHTML = `<div class="empty-state">
             <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-            <p>No activity yet</p>
-            <span>Your credential activity will appear here</span>
+            <p>${t('No activity yet')}</p>
+            <span>${t('Your credential activity will appear here')}</span>
         </div>`;
         return;
     }
@@ -375,7 +380,7 @@ async function renderActivity(): Promise<void> {
         item.innerHTML = `
             <span class="activity-dot activity-dot--${esc(act.type)}"></span>
             <div class="activity-info">
-                <strong>${esc(act.action)}</strong>
+                <strong>${esc(tr(act.action))}</strong>
                 <span>${esc(act.credentialName)}${act.issuerOrVerifier ? ' — ' + esc(act.issuerOrVerifier) : ''}</span>
             </div>
             <span class="activity-time">${esc(formatTime(act.timestamp))}</span>`;
@@ -395,7 +400,7 @@ async function showCredentialDetail(credId: string): Promise<void> {
     currentDetailId = credId;
 
     const name = getCredentialDisplayName(cred);
-    const issuedDate = cred.metadata?.issuedAt ? formatDate(new Date(cred.metadata.issuedAt).getTime()) : 'Unknown';
+    const issuedDate = cred.metadata?.issuedAt ? formatDate(new Date(cred.metadata.issuedAt).getTime()) : t('Unknown');
 
     $('detail-header').innerHTML = `
         <div class="detail-card">
@@ -404,11 +409,11 @@ async function showCredentialDetail(credId: string): Promise<void> {
             </div>
             <h2>${esc(name)}</h2>
             <p class="detail-issuer">${esc(cred.issuerName || cred.issuer)}</p>
-            <span class="credential-status status--valid">VALID</span>
+            <span class="credential-status status--valid">${t('VALID')}</span>
         </div>`;
 
     const skipKeys = new Set(['iss', 'sub', 'iat', 'exp', 'vct']);
-    let claimsHtml = '<h3>Claims</h3><div class="claims-list">';
+    let claimsHtml = '<h3>' + t('Claims') + '</h3><div class="claims-list">';
     for (const [key, value] of Object.entries(cred.claims)) {
         if (skipKeys.has(key)) continue;
         claimsHtml += `<div class="claim-row">
@@ -419,14 +424,14 @@ async function showCredentialDetail(credId: string): Promise<void> {
     claimsHtml += '</div>';
     $('detail-claims').innerHTML = claimsHtml;
 
-    let metaHtml = '<h3>Metadata</h3><div class="claims-list">';
+    let metaHtml = '<h3>' + t('Metadata') + '</h3><div class="claims-list">';
     const metaItems: [string, string][] = [
-        ['Format', cred.format || 'dc+sd-jwt'],
-        ['Algorithm', cred.metadata?.alg || 'ES256'],
-        ['Credential Type', cred.vct || cred.credentialConfigId || ''],
-        ['Issuer URL', cred.issuer || ''],
-        ['Issued', issuedDate],
-        ['Expires', cred.metadata?.expiresAt ? formatDate(new Date(cred.metadata.expiresAt).getTime()) : 'No expiry'],
+        [t('Format'), cred.format || 'dc+sd-jwt'],
+        [t('Algorithm'), cred.metadata?.alg || 'ES256'],
+        [t('Credential Type'), cred.vct || cred.credentialConfigId || ''],
+        [t('Issuer URL'), cred.issuer || ''],
+        [t('Issued'), issuedDate],
+        [t('Expires'), cred.metadata?.expiresAt ? formatDate(new Date(cred.metadata.expiresAt).getTime()) : t('No expiry')],
     ];
     for (const [label, value] of metaItems) {
         if (!value) continue;
@@ -461,7 +466,7 @@ async function deleteCredential(credId: string): Promise<void> {
 
 $('btn-back-detail').addEventListener('click', () => showScreen('wallet'));
 $('btn-delete-credential').addEventListener('click', () => {
-    if (currentDetailId && confirm('Delete this credential? This cannot be undone.')) {
+    if (currentDetailId && confirm(t('Delete this credential? This cannot be undone.'))) {
         deleteCredential(currentDetailId);
     }
 });
@@ -472,7 +477,7 @@ $('btn-delete-credential').addEventListener('click', () => {
 
 document.querySelectorAll('.tab').forEach(tab => {
     tab.addEventListener('click', () => {
-        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.tab').forEach(other => other.classList.remove('active'));
         document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
         (tab as HTMLElement).classList.add('active');
         $('tab-' + (tab as HTMLElement).dataset.tab!).classList.remove('hidden');
@@ -485,12 +490,20 @@ document.querySelectorAll('.tab').forEach(tab => {
 
 let consentResolve: ((accepted: boolean) => void) | null = null;
 
+// The same screen asks to store a credential and to share one.
+function setConsentTexts(title: Msg, sub: Msg, accept: Msg): void {
+    document.querySelector('#flow-consent h2')!.textContent = t(title);
+    document.querySelector('#flow-consent .flow-sub')!.textContent = t(sub);
+    $('btn-consent-accept').textContent = t(accept);
+}
+
 function showCredentialConsent(
     claims: Record<string, unknown>, issuerUrl: string, issuerMeta: CredentialIssuerMetadata,
 ): Promise<boolean> {
     return new Promise((resolve) => {
         consentResolve = resolve;
         showFlowPhase('consent');
+        setConsentTexts('Review Credential', 'The following credential has been issued. Review the details before storing it.', 'Accept & Store');
 
         const issuerDisplay = issuerMeta.display?.[0]?.name ?? issuerUrl;
         $('consent-issuer').innerHTML = `
@@ -906,7 +919,7 @@ async function showAddCredentialModal(): Promise<void> {
     } catch (err) {
         loading.classList.add('hidden');
         errorEl.classList.remove('hidden');
-        $('add-credential-error-msg').textContent = (err as Error).message;
+        $('add-credential-error-msg').textContent = tr((err as Error).message);
     }
 }
 
@@ -953,7 +966,7 @@ function startCamera(): void {
     const status = document.querySelector('.qr-scan-status') as HTMLElement;
 
     if (fallback) fallback.classList.add('hidden');
-    if (status) { status.textContent = 'Scanning...'; status.classList.remove('hidden'); }
+    if (status) { status.textContent = t('Scanning...'); status.classList.remove('hidden'); }
 
     scanController = startScanning(qrVideo, {
         onResult: (result) => {
@@ -1066,7 +1079,7 @@ async function handlePresentationRequest(uri: string): Promise<void> {
         );
 
         if (!matching) {
-            showFlowError('No matching credential found for type: ' + typeValues.join(', '));
+            showFlowError('No matching credential found for type:', typeValues.join(', '));
             return;
         }
         plog('ok', 'Found matching credential: ' + getCredentialDisplayName(matching));
@@ -1187,11 +1200,7 @@ function showPresentationConsent(
         consentResolve = resolve;
         showFlowPhase('consent');
 
-        // Update consent title for presentation context
-        const consentTitle = document.querySelector('#flow-consent h2');
-        if (consentTitle) consentTitle.textContent = 'Share Credential';
-        const consentSub = document.querySelector('#flow-consent .flow-sub');
-        if (consentSub) consentSub.textContent = 'A verifier is requesting the following claims from your credential.';
+        setConsentTexts('Share Credential', 'A verifier is requesting the following claims from your credential.', 'Share');
 
         // Show verifier info
         $('consent-issuer').innerHTML = `
@@ -1211,10 +1220,6 @@ function showPresentationConsent(
             </div>`;
         }
         $('consent-claims').innerHTML = html;
-
-        // Update button text
-        $('btn-consent-accept').textContent = 'Share';
-        $('btn-consent-reject').textContent = 'Decline';
     });
 }
 
@@ -1290,7 +1295,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 // iOS Safari: show instructions instead of install button (both in banner and login phase)
 if (isIosSafari() && !isStandalone()) {
-    $('install-banner-text').textContent = 'Tap the Share button, then "Add to Home Screen"';
+    $('install-banner-text').textContent = t('Tap the Share button, then "Add to Home Screen"');
     $('btn-install').classList.add('hidden');
     showInstallBanner();
     // Login install phase: show iOS instructions, hide install button
@@ -1334,7 +1339,7 @@ $('btn-skip-install').addEventListener('click', () => {
 // =========================================================================
 
 async function onSessionStart(): Promise<void> {
-    $('greeting').textContent = 'Hello,';
+    $('greeting').textContent = t('Hello,');
     await renderCredentials();
     await renderActivity();
 

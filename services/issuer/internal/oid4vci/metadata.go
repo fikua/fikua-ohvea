@@ -42,6 +42,6 @@ func BuildCredentialIssuerMetadata(baseURL string, credentialConfigs map[string]
 		NonceEndpoint:                     baseURL + "/oid4vci/v1/nonce",
 		NotificationEndpoint:              baseURL + "/oid4vci/v1/notification",
 		CredentialConfigurationsSupported: credentialConfigs,
-		Display:                           []Display{{Name: "Fikua Lab Issuer", Locale: "en"}},
+		Display:                           []Display{{Name: "Fikua Ohvea Issuer", Locale: "en"}},
 	}
 }

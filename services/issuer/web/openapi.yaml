@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
-  title: Fikua Lab Issuer
+  title: Fikua Ohvea Issuer
   description: >
-    HAIP-only OID4VCI credential issuer for the Fikua Lab EUDI Wallet
+    HAIP-only OID4VCI credential issuer for the Fikua Ohvea EUDI Wallet
     ecosystem. Issues EUDI PID (SD-JWT VC and mdoc); Student ID is not
     supported.
 
