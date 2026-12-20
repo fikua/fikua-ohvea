@@ -18,6 +18,7 @@ import (
 	"crypto"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -33,6 +34,7 @@ import (
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/sdjwtverify"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/statuslistcheck"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/trust"
 )
 
 // APIPrefix is where this Verifier's wallet- and frontend-facing endpoints
@@ -79,6 +81,13 @@ type Service struct {
 	// value; plain direct_post stays reachable for interop debugging
 	// against wallets that cannot encrypt yet.
 	responseMode string
+	issuers      IssuerFinder
+}
+
+// IssuerFinder finds the provider of a presented credential in the trusted
+// list of its type (trust.Lists). An error refuses the credential.
+type IssuerFinder interface {
+	FindIssuer(ctx context.Context, credentialType string, chain []*x509.Certificate) (trust.Issuer, error)
 }
 
 // NewService builds a Service. baseURL is this Verifier's own externally
@@ -91,8 +100,9 @@ type Service struct {
 // CreateSession generates one per session instead (see
 // session.VerificationSession.EncryptionKey) — a single key reused across
 // every session's client_metadata failed OIDF's
-// VP1FinalCheckEncryptionKeyNotReused.
-func NewService(baseURL string, signingKey *fikuacrypto.RequestSigningKey, sessions *session.Store, responseMode string) *Service {
+// VP1FinalCheckEncryptionKeyNotReused. issuers says which credential issuers
+// are trusted.
+func NewService(baseURL string, signingKey *fikuacrypto.RequestSigningKey, sessions *session.Store, responseMode string, issuers IssuerFinder) *Service {
 	if responseMode == "" {
 		responseMode = ResponseModeDirectPostJWT
 	}
@@ -101,6 +111,7 @@ func NewService(baseURL string, signingKey *fikuacrypto.RequestSigningKey, sessi
 		signingKey:   signingKey,
 		sessions:     sessions,
 		responseMode: responseMode,
+		issuers:      issuers,
 	}
 }
 
@@ -428,8 +439,9 @@ func (s *Service) verifyPresentations(ctx context.Context, v session.Verificatio
 }
 
 // verifyPresentation dispatches to the format-specific verifier for one
-// credential, then — for a credential that carries one — checks the
-// presented credential's own Token Status List reference. HAIP §7 point
+// credential, requires its issuer to be in the trusted list of its type (ARF
+// 3.0 OIA_12 to OIA_15), then — for a credential that carries one — checks
+// the presented credential's own Token Status List reference. HAIP §7 point
 // 2.2.2.2 requires this fetch actually happen, not just that the
 // presentation's signatures check out; a revoked credential's signature is
 // still valid, that's the whole reason a separate status check exists. The
@@ -456,16 +468,27 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 		if cred.Meta != nil {
 			docType = cred.Meta.DoctypeValue
 		}
-		// mdoc status-list checking is not yet wired up here — this
-		// Verifier's OIDF coverage so far only exercises the SD-JWT VC
-		// path (docs/issuer-trust-validation.md tracks the analogous
-		// issuer-trust gap; this is the same kind of "ported the
-		// crypto, not yet every HAIP consequence of it" gap for mdoc).
-		claims, err := mdocverify.Verify(vpToken, docType, v.ClientID, v.Nonce, thumbprint, v.ResponseURI, nil)
+		// The status list of an mdoc is not checked yet
+		// (docs/issuer-trust-validation.md).
+		checkIssuer := func(chain []*x509.Certificate) error {
+			_, err := s.issuers.FindIssuer(ctx, docType, chain)
+			return err
+		}
+		claims, err := mdocverify.Verify(vpToken, docType, v.ClientID, v.Nonce, thumbprint, v.ResponseURI, checkIssuer)
 		return claims, nil, err
 	}
 
 	result, verifyErr := sdjwtverify.VerifyWithStatus(vpToken, v.ClientID, v.Nonce)
+	// The credential must be the type that was asked for (DCQL vct_values),
+	// as the mdoc path checks its docType: a valid credential of another
+	// type is not an answer (OID4VP 1.0 §6.4.1).
+	if verifyErr == nil {
+		verifyErr = checkVCT(cred, result.VCT)
+	}
+	var issuer trust.Issuer
+	if verifyErr == nil {
+		issuer, verifyErr = s.issuers.FindIssuer(ctx, result.VCT, result.IssuerChain)
+	}
 	// The status list fetch runs even when verifyErr is set: HAIP §7 point
 	// 2.2.2.2 requires the Verifier check revocation status regardless of
 	// whether the presentation is otherwise accepted (confirmed against
@@ -473,19 +496,17 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 	// tests, which all still require the fetch). status itself is read
 	// off the issuer JWT's payload without waiting on its signature — see
 	// sdjwtverify.unverifiedStatusClaim's doc comment on why that's safe.
+	// Without a trusted issuer, issuer names no signer and the answer is
+	// not used.
 	if ref, ok := statuslistcheck.ParseRef(result.Status); ok {
-		if err := statuslistcheck.CheckValid(ctx, ref); err != nil && verifyErr == nil {
+		if err := statuslistcheck.CheckValid(ctx, ref, issuer.CheckStatusSigner); err != nil && verifyErr == nil {
 			verifyErr = err
 		}
+	} else if result.Status != nil && verifyErr == nil {
+		verifyErr = fmt.Errorf("the status claim of the credential has no valid status_list")
 	}
 	if verifyErr != nil {
 		return nil, nil, verifyErr
-	}
-	// The credential must be the type that was asked for (DCQL vct_values),
-	// as the mdoc path checks its docType: a valid credential of another
-	// type is not an answer (OID4VP 1.0 §6.4.1).
-	if err := checkVCT(cred, result.VCT); err != nil {
-		return nil, nil, err
 	}
 	return result.Claims, result.HolderKey, nil
 }

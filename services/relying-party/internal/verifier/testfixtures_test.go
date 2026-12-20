@@ -93,7 +93,8 @@ type sdJWTPresentationOpts struct {
 	badKBJWTAud   string
 	badKBJWTNonce string
 	skipKBJWT     bool
-	tamperClaim   string // if set, this claim's disclosure is dropped from the presentation after signing, without removing it from _sd
+	status        map[string]any // the issuer JWT's status claim, if set
+	tamperClaim   string         // if set, this claim's disclosure is dropped from the presentation after signing, without removing it from _sd
 }
 
 // buildSDJWTPresentation assembles a full "<issuer-jwt>~<disclosure>~...~<kb-jwt>"
@@ -146,6 +147,9 @@ func buildSDJWTPresentation(t *testing.T, issuer testIssuerKey, opts sdJWTPresen
 			t.Fatal(err)
 		}
 		builder = builder.Claim("cnf", map[string]any{"jwk": holderJWKMap})
+	}
+	if opts.status != nil {
+		builder = builder.Claim("status", opts.status)
 	}
 	token, err := builder.Build()
 	if err != nil {

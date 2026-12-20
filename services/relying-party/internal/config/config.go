@@ -41,6 +41,16 @@ type Config struct {
 	// (FIKUA_WALLET_URL, e.g. https://ohvea-wallet.fikua.com). The bridge's
 	// login page links to it; empty: only the openid4vp:// link.
 	WalletURL string
+	// RegistryURL is the catalogue of attestations: it names the trusted
+	// list of every credential type (FIKUA_REGISTRY_URL).
+	RegistryURL string
+	// ListSignerFile is the certificate that signs the trusted lists
+	// (FIKUA_LIST_SIGNER_FILE). Empty: the signer of the Ohvea sandbox lists.
+	ListSignerFile string
+	// TestIssuersFile is a PEM file of credential issuers accepted besides
+	// the trusted lists (FIKUA_TEST_ISSUERS_FILE), for conformance tests
+	// where the test suite signs the credentials. Empty: none.
+	TestIssuersFile string
 }
 
 // Load reads configuration from environment variables, applying defaults
@@ -53,6 +63,9 @@ func Load() Config {
 		VerifierBaseURL: getenv("FIKUA_VERIFIER_BASE_URL", getenv("FIKUA_BASE_URL", "https://ohvea-relying-party.fikua.com")),
 		OIDCClientsPath: getenv("OIDC_CLIENTS_PATH", ""),
 		WalletURL:       getenv("FIKUA_WALLET_URL", ""),
+		RegistryURL:     getenv("FIKUA_REGISTRY_URL", "https://ohvea-attestation-registry.fikua.com"),
+		ListSignerFile:  getenv("FIKUA_LIST_SIGNER_FILE", ""),
+		TestIssuersFile: getenv("FIKUA_TEST_ISSUERS_FILE", ""),
 	}
 }
 

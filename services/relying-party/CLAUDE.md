@@ -19,8 +19,8 @@ when `access-key.pem` is in `FIKUA_CERTS_DIR` (its Request Objects are signed
 with the key of its own access certificate, `access-cert.pem`); the OpenID Provider only when `OIDC_CLIENTS_PATH` is set and
 requires the Verifier.
 
-**Not done:** issuer trust validation against LOTL/LoTE — see
-`docs/issuer-trust-validation.md`.
+A credential's issuer must be in the LoTE of its type — see
+`docs/issuer-trust-validation.md`, also for what is not done (LoTL/TL).
 
 **Deployment.** Lives only in `fikua-platform-iac/projects/fikua-lab-idp/`
 (compose file, pinned release, Renovate); this repo keeps no copy.
@@ -37,6 +37,7 @@ internal/verifier/     OID4VP Verifier service (Request Objects, response handli
 internal/sdjwtverify/  SD-JWT VC presentation verification
 internal/mdocverify/   mdoc (ISO 18013-5) presentation verification
 internal/statuslistcheck/  token status list check
+internal/trust/        trusted lists (LoTE): is the credential's issuer in the list of its type
 internal/oidcserver/   OpenID Provider (zitadel/oidc) bridge to the Verifier
 internal/oidcclients/  registry of OpenID Connect Relying Parties
 internal/httpapi/      JSON API — /oid4vp/v1/*, /health, /openapi.yaml

@@ -13,13 +13,18 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"crypto/ecdsa"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
-	"github.com/lestrrat-go/jwx/v3/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jws"
 )
 
 // Status values, per draft-ietf-oauth-status-list-21 §7.1. Only the ones
@@ -31,27 +36,31 @@ const (
 	StatusSuspended uint8 = 2
 )
 
-// bitsPerEntry matches fikua-lab-issuer/internal/statuslist.Bits — the two
-// sides of this wire format have to agree on it, but neither reads it off
-// the token itself; draft-ietf-oauth-status-list-21 §5's "bits" claim is
-// theoretically per-token but this ecosystem only ever produces 2.
-const bitsPerEntry = 2
+// tokenType is the JOSE typ of a Status List Token
+// (draft-ietf-oauth-status-list-21 §5.1).
+const tokenType = "statuslist+jwt"
 
-// Fetch retrieves and reads a Token Status List token from uri, returning
-// the status of entry idx. It does not validate the token's signature
-// against a trust anchor — matching this Verifier's existing SD-JWT VC/
-// mdoc issuer-signature posture (see sdjwtverify.Verify's doc comment):
-// conformance testing today, a real Issuer trust anchor is future work
-// (see docs/issuer-trust-validation.md).
+// clockSkew is the tolerated clock skew on iat and exp, the same as
+// sdjwtverify's on the credential.
+const clockSkew = 5 * time.Minute
+
+// SignerCheck says whether the certificate chain (leaf first) that signed a
+// status list may speak for the credential's issuer.
+type SignerCheck func(chain []*x509.Certificate) error
+
+// Fetch retrieves a Token Status List token from uri, validates it
+// (draft-ietf-oauth-status-list-21 §8.3) and returns the status of entry
+// idx. The signature must verify with the leaf of the token's own x5c, and
+// trusted must accept that chain.
 //
 // uri comes from a presentation that may not be accepted, so the download
 // is restricted: see newHTTPClient for where it can go, and
 // maxResponseBytes and maxListBytes for how much it can read.
-func Fetch(ctx context.Context, uri string, idx int64) (uint8, error) {
-	return fetch(ctx, httpClient, uri, idx)
+func Fetch(ctx context.Context, uri string, idx int64, trusted SignerCheck) (uint8, error) {
+	return fetch(ctx, httpClient, uri, idx, trusted)
 }
 
-func fetch(ctx context.Context, client *http.Client, uri string, idx int64) (uint8, error) {
+func fetch(ctx context.Context, client *http.Client, uri string, idx int64, trusted SignerCheck) (uint8, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
 	if err != nil {
 		return 0, fmt.Errorf("statuslistcheck: building request for %s: %w", uri, err)
@@ -79,42 +88,116 @@ func fetch(ctx context.Context, client *http.Client, uri string, idx int64) (uin
 		return 0, fmt.Errorf("statuslistcheck: reading %s: %w", uri, err)
 	}
 
-	return statusAt(body, idx)
+	claims, err := verifyToken(body, uri, time.Now(), trusted)
+	if err != nil {
+		return 0, err
+	}
+	return statusAt(claims, idx)
 }
 
-// statusAt parses a Status List Token JWT (unverified — see Fetch's doc
-// comment) and returns the status bits at idx.
-func statusAt(tokenBytes []byte, idx int64) (uint8, error) {
-	token, err := jwt.Parse(tokenBytes, jwt.WithVerify(false), jwt.WithValidate(false))
+// tokenClaims are the claims of a Status List Token (§5.1).
+type tokenClaims struct {
+	Subject    string   `json:"sub"`
+	IssuedAt   *float64 `json:"iat"`
+	Expiration *float64 `json:"exp"`
+	StatusList *struct {
+		Bits int    `json:"bits"`
+		List string `json:"lst"`
+	} `json:"status_list"`
+}
+
+// verifyToken checks the signature, the type, the signer and the claims of a
+// Status List Token that was asked for at uri.
+func verifyToken(token []byte, uri string, now time.Time, trusted SignerCheck) (tokenClaims, error) {
+	token = bytes.TrimSpace(token)
+	msg, err := jws.Parse(token)
 	if err != nil {
-		return 0, fmt.Errorf("statuslistcheck: parsing status list token: %w", err)
+		return tokenClaims{}, fmt.Errorf("statuslistcheck: parsing status list token: %w", err)
+	}
+	if len(msg.Signatures()) != 1 {
+		return tokenClaims{}, errors.New("statuslistcheck: the status list token must have one signature")
+	}
+	headers := msg.Signatures()[0].ProtectedHeaders()
+	if typ, _ := headers.Type(); typ != tokenType {
+		return tokenClaims{}, fmt.Errorf("statuslistcheck: status list token typ is %q, not %q", typ, tokenType)
+	}
+	chain, err := certificates(headers)
+	if err != nil {
+		return tokenClaims{}, err
+	}
+	key, ok := chain[0].PublicKey.(*ecdsa.PublicKey)
+	if !ok {
+		return tokenClaims{}, fmt.Errorf("statuslistcheck: the key of the status list signer is %T, not EC", chain[0].PublicKey)
+	}
+	payload, err := jws.Verify(token, jws.WithKey(jwa.ES256(), key))
+	if err != nil {
+		return tokenClaims{}, errors.New("statuslistcheck: the signature of the status list token is invalid")
+	}
+	if err := trusted(chain); err != nil {
+		return tokenClaims{}, fmt.Errorf("statuslistcheck: %w", err)
 	}
 
-	var statusListClaim map[string]any
-	if err := token.Get("status_list", &statusListClaim); err != nil {
-		return 0, fmt.Errorf("statuslistcheck: status list token has no status_list claim: %w", err)
+	var claims tokenClaims
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return tokenClaims{}, fmt.Errorf("statuslistcheck: parsing status list token claims: %w", err)
 	}
-	lst, ok := statusListClaim["lst"].(string)
-	if !ok || lst == "" {
-		return 0, fmt.Errorf("statuslistcheck: status_list claim has no lst field")
+	if claims.Subject != uri {
+		return tokenClaims{}, fmt.Errorf("statuslistcheck: status list token sub is %q, not %q", claims.Subject, uri)
 	}
-	bits := bitsPerEntry
-	if b, ok := statusListClaim["bits"].(float64); ok && b > 0 {
-		bits = int(b)
+	seconds := func(t time.Time) float64 { return float64(t.Unix()) }
+	if claims.IssuedAt == nil || *claims.IssuedAt > seconds(now.Add(clockSkew)) {
+		return tokenClaims{}, errors.New("statuslistcheck: status list token iat is missing or in the future")
 	}
+	if claims.Expiration != nil && *claims.Expiration <= seconds(now.Add(-clockSkew)) {
+		return tokenClaims{}, errors.New("statuslistcheck: the status list token is expired")
+	}
+	if claims.StatusList == nil || claims.StatusList.List == "" {
+		return tokenClaims{}, errors.New("statuslistcheck: status list token has no status_list with a lst")
+	}
+	switch claims.StatusList.Bits {
+	case 1, 2, 4, 8:
+	default:
+		return tokenClaims{}, fmt.Errorf("statuslistcheck: status_list bits is %d, not 1, 2, 4 or 8", claims.StatusList.Bits)
+	}
+	return claims, nil
+}
 
-	raw, err := decompressLST(lst)
+// certificates returns the x5c of a token, leaf first, never empty.
+func certificates(headers jws.Headers) ([]*x509.Certificate, error) {
+	encoded, ok := headers.X509CertChain()
+	if !ok || encoded.Len() == 0 {
+		return nil, errors.New("statuslistcheck: status list token has no x5c certificate")
+	}
+	chain := make([]*x509.Certificate, 0, encoded.Len())
+	for i := range encoded.Len() {
+		b64, _ := encoded.Get(i)
+		der, err := base64.StdEncoding.DecodeString(string(b64))
+		if err != nil {
+			return nil, fmt.Errorf("statuslistcheck: x5c certificate %d is not valid base64: %w", i, err)
+		}
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, fmt.Errorf("statuslistcheck: x5c certificate %d is not valid: %w", i, err)
+		}
+		chain = append(chain, cert)
+	}
+	return chain, nil
+}
+
+// statusAt returns the status bits at idx.
+func statusAt(claims tokenClaims, idx int64) (uint8, error) {
+	bits := int64(claims.StatusList.Bits)
+	raw, err := decompressLST(claims.StatusList.List)
 	if err != nil {
 		return 0, err
 	}
 
-	byteIndex := (idx * int64(bits)) / 8
-	bitOffset := uint((idx * int64(bits)) % 8)
-	if byteIndex < 0 || int(byteIndex) >= len(raw) {
+	entriesPerByte := 8 / bits
+	if idx < 0 || idx >= int64(len(raw))*entriesPerByte {
 		return 0, fmt.Errorf("statuslistcheck: idx %d out of range for a %d-byte bitstring", idx, len(raw))
 	}
 	mask := uint8((1 << bits) - 1)
-	return (raw[byteIndex] >> bitOffset) & mask, nil
+	return (raw[idx/entriesPerByte] >> ((idx % entriesPerByte) * bits)) & mask, nil
 }
 
 // decompressLST reverses fikua-lab-issuer/internal/statuslist.
@@ -189,8 +272,8 @@ func statusName(status uint8) string {
 // non-VALID status is reported by name, not just its numeric value, so a
 // rejected presentation's error is legible without cross-referencing the
 // spec.
-func CheckValid(ctx context.Context, ref StatusListRef) error {
-	status, err := Fetch(ctx, ref.URI, ref.Idx)
+func CheckValid(ctx context.Context, ref StatusListRef, trusted SignerCheck) error {
+	status, err := Fetch(ctx, ref.URI, ref.Idx, trusted)
 	if err != nil {
 		return fmt.Errorf("statuslistcheck: checking status list entry %d at %s: %w", ref.Idx, ref.URI, err)
 	}
