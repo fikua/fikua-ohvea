@@ -275,22 +275,17 @@ func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader s
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid issuance record: "+err.Error())
 	}
 
-	statusIdx, err := s.statusList.AllocateIdx(issuanceRecordID)
+	status, err := s.allocateStatus(def, issuanceRecordID)
 	if err != nil {
-		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to allocate status list index: "+err.Error())
+		return oid4vci.CredentialResponse{}, err
 	}
-	// The cached token covers indexes up to the highest at build time: a
-	// new index must rebuild it, or this credential's status would point
-	// past the list served for up to statusListCacheTTL.
-	s.invalidateStatusListToken()
-	statusURI := s.baseURL + "/oid4vci/v1/status-list/" + statusListID
 
 	var credential string
 	validity := claimset.Validity(def)
 	if schema.Format == registryclient.FormatMDoc {
-		credential, err = s.buildMdocCredential(signer.Key, walletKey, schema, data, validity, statusRef{statusIdx, statusURI})
+		credential, err = s.buildMdocCredential(signer.Key, walletKey, schema, data, validity, status)
 	} else {
-		credential, err = s.buildSDJWTCredential(signer.Key, walletKey, schema, data, validity, statusRef{statusIdx, statusURI})
+		credential, err = s.buildSDJWTCredential(signer.Key, walletKey, schema, data, validity, status)
 	}
 	if err != nil {
 		// The data was checked when the record was made: a failure here is
@@ -380,9 +375,10 @@ func (s *Service) GetStatusListToken(listID string) (string, error) {
 // RevokeCredential marks issuanceRecordID's credential INVALID in the
 // status list. Idempotent: revoking an already-revoked credential is a
 // no-op success. Fails if the record doesn't exist, isn't actually
-// issued yet (draft), or was issued before this feature shipped (no
-// status-list entry — a known, accepted limitation, see
-// db/schema.sql's status_list_entries doc comment).
+// issued yet (draft), or has no status-list entry: a short-lived
+// credential (allocateStatus), or one issued before this feature shipped
+// (a known, accepted limitation, see db/schema.sql's status_list_entries
+// doc comment).
 func (s *Service) RevokeCredential(issuanceRecordID string) error {
 	rec, ok := s.issuances.FindByID(issuanceRecordID)
 	if !ok {
@@ -394,7 +390,7 @@ func (s *Service) RevokeCredential(issuanceRecordID string) error {
 
 	_, _, ok = s.statusList.FindByRecordID(issuanceRecordID)
 	if !ok {
-		return oauth2.BadRequest(oauth2.InvalidRequest, "This credential has no status list entry (issued before revocation support existed) and cannot be revoked")
+		return oauth2.BadRequest(oauth2.InvalidRequest, "This credential has no status list entry and cannot be revoked (short-lived, or issued before revocation support existed)")
 	}
 
 	if _, ok := s.statusList.SetStatus(issuanceRecordID, StatusInvalid); !ok {
@@ -411,6 +407,25 @@ func (s *Service) invalidateStatusListToken() {
 	s.statusCacheMu.Lock()
 	s.statusCacheToken = ""
 	s.statusCacheMu.Unlock()
+}
+
+// allocateStatus gives a revocable credential its status list entry. A
+// short-lived one gets none: it is never revoked (ARF 3.0 VCR_01b), and
+// the list is signed with the PID seal, which a verifier of another
+// provider's attestation does not trust (ARF 3.0 PuBPNot_05).
+func (s *Service) allocateStatus(def registryclient.Definition, issuanceRecordID string) (*statusRef, error) {
+	if !def.Rulebook.Revocable() {
+		return nil, nil
+	}
+	idx, err := s.statusList.AllocateIdx(issuanceRecordID)
+	if err != nil {
+		return nil, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to allocate status list index: "+err.Error())
+	}
+	// The cached token covers indexes up to the highest at build time: a
+	// new index must rebuild it, or this credential's status would point
+	// past the list served for up to statusListCacheTTL.
+	s.invalidateStatusListToken()
+	return &statusRef{idx, s.baseURL + "/oid4vci/v1/status-list/" + statusListID}, nil
 }
 
 // statusClaim builds the IETF Token Status List "status" claim value
@@ -439,7 +454,8 @@ func (s *Service) signerFor(schemeID string) Signer {
 	return Signer{Key: s.issuerKey, Issuer: s.issuer}
 }
 
-// statusRef is the Token Status List entry of a credential.
+// statusRef is the Token Status List entry of a credential; nil when the
+// credential has none.
 type statusRef struct {
 	idx int64
 	uri string
@@ -461,7 +477,7 @@ func textValues(in map[string]any) map[string]string {
 	return out
 }
 
-func (s *Service) buildSDJWTCredential(key *fikuacrypto.SigningKey, walletKey jwk.Key, schema *registryclient.FormatSchema, data map[string]any, validity time.Duration, status statusRef) (string, error) {
+func (s *Service) buildSDJWTCredential(key *fikuacrypto.SigningKey, walletKey jwk.Key, schema *registryclient.FormatSchema, data map[string]any, validity time.Duration, status *statusRef) (string, error) {
 	builder := sdjwt.NewBuilder(key).
 		VCT(schema.TypeIdentifier).
 		Issuer(s.baseURL).
@@ -472,11 +488,13 @@ func (s *Service) buildSDJWTCredential(key *fikuacrypto.SigningKey, walletKey jw
 	if err := addSDJWTClaims(builder, schema, data); err != nil {
 		return "", err
 	}
-	builder.PlainClaim("status", statusClaim(status.idx, status.uri))
+	if status != nil {
+		builder.PlainClaim("status", statusClaim(status.idx, status.uri))
+	}
 	return builder.Build()
 }
 
-func (s *Service) buildMdocCredential(key *fikuacrypto.SigningKey, walletKey jwk.Key, schema *registryclient.FormatSchema, data map[string]any, validity time.Duration, status statusRef) (string, error) {
+func (s *Service) buildMdocCredential(key *fikuacrypto.SigningKey, walletKey jwk.Key, schema *registryclient.FormatSchema, data map[string]any, validity time.Duration, status *statusRef) (string, error) {
 	builder := mdoc.NewBuilder(key).
 		DocType(schema.TypeIdentifier).
 		Namespace(mdocNamespace(schema)).
@@ -486,7 +504,9 @@ func (s *Service) buildMdocCredential(key *fikuacrypto.SigningKey, walletKey jwk
 	if err := addMdocElements(builder, schema, data); err != nil {
 		return "", err
 	}
-	builder.Element("status", statusClaim(status.idx, status.uri))
+	if status != nil {
+		builder.Element("status", statusClaim(status.idx, status.uri))
+	}
 	return builder.BuildBase64URL()
 }
 
