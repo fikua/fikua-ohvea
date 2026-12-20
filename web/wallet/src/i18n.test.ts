@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { pickLang, setLang, t, tr, translateDom } from './i18n';
+import { initI18n, pickLang, setLang, t, tr, translateDom } from './i18n';
 
 // What is the same in every language.
 const NOT_TRANSLATED = ['F', 'Fikua Ohvea', '×', 'Català', 'Español', 'English', 'openid-credential-offer://?credential_offer=...'];
@@ -53,5 +53,18 @@ describe('texts', () => {
         expect(document.querySelector('button')!.getAttribute('aria-label')).toBe('Atrás');
         expect(document.querySelector('svg')).not.toBeNull();
         expect(document.querySelector('p')!.textContent).toBe('Other');
+    });
+});
+
+describe('initI18n', () => {
+    it('translates the page and links the legal texts in its language', () => {
+        localStorage.setItem('ohvea-lang', 'es');
+        document.body.innerHTML = '<select class="lang-select"><option value="ca"></option><option value="es"></option></select>'
+            + '<a data-legal="privacy">Privacy</a><a data-legal="notice">Legal notice</a>';
+        initI18n();
+        const [privacy, notice] = document.querySelectorAll('a');
+        expect([privacy.textContent, privacy.href]).toEqual(['Privacidad', 'https://ohvea.fikua.com/es/legal/privacy/']);
+        expect([notice.textContent, notice.href]).toEqual(['Aviso legal', 'https://fikua.com/es/aviso-legal/']);
+        expect(document.querySelector('select')!.value).toBe('es');
     });
 });
