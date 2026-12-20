@@ -108,18 +108,26 @@ func CheckSigner(cert *x509.Certificate, territory, operatorName string) error {
 	return nil
 }
 
-// CheckEntity compares an entity with its service certificate: the name must be
-// the organizationName and the organizationIdentifier the registration number.
+// CheckEntity checks an entity and its services. Every service certificate
+// must name the entity: organizationName is the entity name and
+// organizationIdentifier its registration number. An entity has one issuance
+// service, at most one service of each kind, and only kinds of its profile.
 func CheckEntity(p profile.Profile, e model.EntityDef) error {
-	cert := e.Service.Certificate
-	if e.Name == "" || cert == nil {
-		return fmt.Errorf("entity %q: name and service certificate are required", e.Name)
+	if e.Name == "" {
+		return fmt.Errorf("entity %q: a name is required", e.Name)
 	}
-	if len(cert.Subject.Organization) != 1 || cert.Subject.Organization[0] != e.Name {
-		return fmt.Errorf("entity %q: certificate organization %v does not match the entity name", e.Name, cert.Subject.Organization)
+	seen := map[model.ServiceKind]bool{}
+	for _, s := range e.Services {
+		if err := checkService(p, e, s); err != nil {
+			return err
+		}
+		if seen[s.Kind] {
+			return fmt.Errorf("entity %q: two %s services", e.Name, s.Kind)
+		}
+		seen[s.Kind] = true
 	}
-	if got := OrganizationIdentifier(cert); got != e.OrganizationIdentifier {
-		return fmt.Errorf("entity %q: certificate organizationIdentifier %q does not match %q", e.Name, got, e.OrganizationIdentifier)
+	if !seen[model.ServiceIssuance] {
+		return fmt.Errorf("entity %q: needs an issuance service", e.Name)
 	}
 	if len(e.Country) != 2 {
 		return fmt.Errorf("entity %q: country %q is not a two-letter code", e.Name, e.Country)
@@ -127,8 +135,25 @@ func CheckEntity(p profile.Profile, e model.EntityDef) error {
 	if p.TradeNameLaw && (!strings.HasPrefix(e.LawReference, "OJ:") || len(e.LawReference) < len("OJ:EU:x")) {
 		return fmt.Errorf("entity %q: law reference %q is not an OJ: URI", e.Name, e.LawReference)
 	}
-	if p.ServiceStatus != "" && e.Service.StatusStartingTime.IsZero() {
-		return fmt.Errorf("entity %q: the profile requires the service status starting time", e.Name)
+	return nil
+}
+
+func checkService(p profile.Profile, e model.EntityDef, s model.ServiceDef) error {
+	cert := s.Certificate
+	if cert == nil || s.Name == "" {
+		return fmt.Errorf("entity %q: every service needs a name and a certificate", e.Name)
+	}
+	if _, ok := p.ServiceTypes[s.Kind]; !ok {
+		return fmt.Errorf("entity %q, service %q: profile %q has no service of type %q", e.Name, s.Name, p.ID, s.Kind)
+	}
+	if len(cert.Subject.Organization) != 1 || cert.Subject.Organization[0] != e.Name {
+		return fmt.Errorf("entity %q, service %q: certificate organization %v does not match the entity name", e.Name, s.Name, cert.Subject.Organization)
+	}
+	if got := OrganizationIdentifier(cert); got != e.OrganizationIdentifier {
+		return fmt.Errorf("entity %q, service %q: certificate organizationIdentifier %q does not match %q", e.Name, s.Name, got, e.OrganizationIdentifier)
+	}
+	if p.ServiceStatus != "" && s.StatusStartingTime.IsZero() {
+		return fmt.Errorf("entity %q, service %q: the profile requires the service status starting time", e.Name, s.Name)
 	}
 	return nil
 }
@@ -269,20 +294,21 @@ func trustedEntity(p profile.Profile, e model.EntityDef) model.TrustedEntity {
 			info.TEInformationURI = append(info.TEInformationURI, u)
 		}
 	}
-	svc := model.ServiceInformation{
-		ServiceName:            []model.LangString{{Lang: lang, Value: e.Service.Name}},
-		ServiceDigitalIdentity: model.ServiceDigitalIdentity{X509Certificates: []model.PKIObject{cert(e.Service.Certificate)}},
-		ServiceTypeIdentifier:  p.ServiceTypeIdentifier,
-		ServiceStatus:          p.ServiceStatus,
+	te := model.TrustedEntity{TrustedEntityInformation: info}
+	for _, s := range e.Services {
+		svc := model.ServiceInformation{
+			ServiceName:            []model.LangString{{Lang: lang, Value: s.Name}},
+			ServiceDigitalIdentity: model.ServiceDigitalIdentity{X509Certificates: []model.PKIObject{cert(s.Certificate)}},
+			ServiceTypeIdentifier:  p.ServiceTypes[s.Kind],
+			ServiceStatus:          p.ServiceStatus,
+		}
+		if p.ServiceStatus != "" {
+			t := model.Time{Time: s.StatusStartingTime}
+			svc.StatusStartingTime = &t
+		}
+		te.TrustedEntityServices = append(te.TrustedEntityServices, model.TrustedEntityService{ServiceInformation: svc})
 	}
-	if p.ServiceStatus != "" {
-		t := model.Time{Time: e.Service.StatusStartingTime}
-		svc.StatusStartingTime = &t
-	}
-	return model.TrustedEntity{
-		TrustedEntityInformation: info,
-		TrustedEntityServices:    []model.TrustedEntityService{{ServiceInformation: svc}},
-	}
+	return te
 }
 
 func cert(c *x509.Certificate) model.PKIObject {

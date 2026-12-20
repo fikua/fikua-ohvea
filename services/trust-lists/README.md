@@ -8,12 +8,12 @@ This version publishes **JSON LoTEs signed with compact JAdES Baseline B** (Anne
 
 All lists are signed by *Sandbox EU Scheme Operator (TEST)*, scheme territory `EU`, with the credential `sandbox-eu-scheme-operator-ohvea-002` of Fikua Sign.
 
-| Name (URL id) | Profile | LoTEType | Entity (one service each) |
+| Name (URL id) | Profile | LoTEType | Entity and its services |
 | --- | --- | --- | --- |
-| `pid-providers` | Annex D | `http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList` | Sandbox PID Provider (TEST), seal certificate |
+| `pid-providers` | Annex D | `http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList` | Sandbox PID Provider (TEST): issuance and revocation, both with the seal certificate |
 | `pub-eaa-providers` | Annex H | `http://uri.etsi.org/19602/LoTEType/EUPubEAAProvidersList` | Sandbox PuB-EAA Provider (TEST), seal certificate |
 | `wallet-providers` | Annex E | `http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList` | Sandbox Wallet Provider (TEST), wallet certificate |
-| `access-certificate-providers` | Annex F | `http://uri.etsi.org/19602/LoTEType/EUWRPACProvidersList` | Sandbox Access Certificate Authority (TEST): the issuing CA `Sandbox Access CA OHVEA (TEST)`, never the root |
+| `access-certificate-providers` | Annex F | `http://uri.etsi.org/19602/LoTEType/EUWRPACProvidersList` | Sandbox Access Certificate Authority (TEST): the issuing CA `Sandbox Access CA OHVEA (TEST)`, never the root, for issuance and revocation (it signs its CRL) |
 | `registration-certificate-providers` | Annex G | `http://uri.etsi.org/19602/LoTEType/EUWRPRCProvidersList` | Sandbox Registration Certificate Provider (TEST), seal certificate |
 | `lists` | own (list of lists) | `https://ohvea-trust.fikua.com/lote-type/list-of-lotes` | none: `PointersToOtherLoTE` points to the five lists above |
 
@@ -32,7 +32,7 @@ The list of lists uses `.../lote-type/list-of-lotes`, `.../status-determination/
 
 ## What the annexes fix, and what we chose
 
-Fixed by each annex (tested): LoTEVersionIdentifier 1, the LoTEType, StatusDeterminationApproach and SchemeTypeCommunityRules URIs of Annex C, SchemeTerritory `EU`, the ServiceTypeIdentifier (`.../SvcType/<kind>/Issuance`; our services issue), no `HistoricalInformationPeriod`, a pointer to the list itself, no `ServiceStatus` nor `StatusStartingTime`, `TETradeName` = organizationIdentifier of the certificate, the `.../ListOfTrustedEntities/<kind>/ES` URI in `TEInformationURI`, a history URI in `SchemeInformationURI`, a maximum of 6 months between issue and next update.
+Fixed by each annex (tested): LoTEVersionIdentifier 1, the LoTEType, StatusDeterminationApproach and SchemeTypeCommunityRules URIs of Annex C, SchemeTerritory `EU`, the ServiceTypeIdentifier (`.../SvcType/<kind>/Issuance` or `.../Revocation`), no `HistoricalInformationPeriod`, a pointer to the list itself, no `ServiceStatus` nor `StatusStartingTime`, `TETradeName` = organizationIdentifier of the certificate, the `.../ListOfTrustedEntities/<kind>/ES` URI in `TEInformationURI`, a history URI in `SchemeInformationURI`, a maximum of 6 months between issue and next update.
 
 **Annex H (PuB-EAA) is different**, and we follow it: `HistoricalInformationPeriod` is `65535`, there is no pointer to the list itself, `ServiceStatus` is `.../PubEAAProvidersList/SvcStatus/notified` with a `StatusStartingTime`, `TETradeName` also carries a law reference (`OJ:ES:SANDBOX-SIMULATION`, a made-up one), the member state URI goes in the TE electronic address, and `SchemeInformationURI` has only the information URI. The status starting time is a fixed date in `lists.yaml`: the annex says a status time shall not be before the issue date, which a fixed date does not keep after a re-issue. A registrar will have to set it when it changes the status.
 
@@ -54,6 +54,20 @@ Open values we chose:
 At start and then every 24 h (`TRUST_LISTS_INTERVAL`; after a failed pass, every 5 min), each list is built and a new version is issued, with sequence number +1 (the first is 1) and a new `ListIssueDateTime`, only when the **content** (entities and pointers, not the dates) changed, or `NextUpdate` is less than 30 days away. Before signing, the JSON is **validated against the official ETSI JSON schema** (draft-07, embedded in `internal/schema/files` with its licence). After signing, the signature is checked against the list signer certificate (and the payload against the LoTE) before the version is stored. The signing certificate must have C = SchemeTerritory and O = SchemeOperatorName (clause 6.8.0): checked at start.
 
 `data/lists.yaml` is the source of truth, reviewed by PR; `data/certs/` holds the public certificates (named by role). At start the service parses each certificate and compares it with the entity: TE name = organizationName, `organization_identifier` = organizationIdentifier. A mismatch stops the service. A later registrar will replace the YAML: the model (`internal/model`) does not depend on it.
+
+## Revocation services
+
+A `revocation` service says which certificate signs the validity status information of what the entity issues (ARF 3.0 PPNot_03a, WPNot_03a, PuBPNot_05, RPACANot_03b). A validator takes the anchor of a status list or a CRL from it, not from the issuance service.
+
+| List | Revocation service | Why |
+| --- | --- | --- |
+| `pid-providers` | The seal of the PID provider | The issuer signs its status list with that seal |
+| `access-certificate-providers` | The access CA | The CA signs its own CRL |
+| `wallet-providers` | None | The wallet provider does not revoke WIAs yet (fikua-ohvea#94, #106) |
+| `registration-certificate-providers` | None | No registration certificate is issued yet (#56) |
+| `pub-eaa-providers` | None | The Padró is short-lived (24 h) and needs no revocation |
+
+An entity has one issuance service and at most one service of each kind. Every service certificate must name the entity (organizationName and organizationIdentifier).
 
 ## HTTP (public, read-only)
 

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/model"
 )
 
 // IdentifierBase is the root of the URIs of the profiles of our own. They are
@@ -29,7 +31,9 @@ type Profile struct {
 	LoTEType                    string
 	StatusDeterminationApproach string
 	SchemeTypeCommunityRules    string
-	ServiceTypeIdentifier       string
+	// ServiceTypes maps each kind of service that the profile allows to its
+	// service type identifier.
+	ServiceTypes map[model.ServiceKind]string
 	// ServiceStatus, when set, is present in every service together with its
 	// StatusStartingTime (Annex H only).
 	ServiceStatus string
@@ -67,6 +71,16 @@ func (p Profile) TEInformationURI(countryCode string) string {
 	return p.TEInformationCC + countryCode
 }
 
+// etsiServices are the two service types of an ETSI profile: kind is the
+// segment after SvcType, e.g. "PID" gives .../SvcType/PID/Issuance and
+// .../SvcType/PID/Revocation.
+func etsiServices(kind string) map[model.ServiceKind]string {
+	return map[model.ServiceKind]string{
+		model.ServiceIssuance:   etsiBase + "/SvcType/" + kind + "/Issuance",
+		model.ServiceRevocation: etsiBase + "/SvcType/" + kind + "/Revocation",
+	}
+}
+
 func pidProviders() Profile {
 	return Profile{
 		ID:                          "pid-providers",
@@ -74,7 +88,7 @@ func pidProviders() Profile {
 		LoTEType:                    etsiBase + "/LoTEType/EUPIDProvidersList",
 		StatusDeterminationApproach: etsiBase + "/PIDProvidersList/StatusDetn/EU",
 		SchemeTypeCommunityRules:    etsiBase + "/PIDProviders/schemerules/EU",
-		ServiceTypeIdentifier:       etsiBase + "/SvcType/PID/Issuance",
+		ServiceTypes:                etsiServices("PID"),
 		SelfPointer:                 true,
 		HistoryURI:                  true,
 		TEInformationCC:             etsiMemberCC + "PIDProvider/",
@@ -89,7 +103,7 @@ func walletProviders() Profile {
 		LoTEType:                    etsiBase + "/LoTEType/EUWalletProvidersList",
 		StatusDeterminationApproach: etsiBase + "/WalletProvidersList/StatusDetn/EU",
 		SchemeTypeCommunityRules:    etsiBase + "/WalletProvidersList/schemerules/EU",
-		ServiceTypeIdentifier:       etsiBase + "/SvcType/WalletSolution/Issuance",
+		ServiceTypes:                etsiServices("WalletSolution"),
 		SelfPointer:                 true,
 		HistoryURI:                  true,
 		TEInformationCC:             etsiMemberCC + "WalletProvider/",
@@ -104,7 +118,7 @@ func accessCertificateProviders() Profile {
 		LoTEType:                    etsiBase + "/LoTEType/EUWRPACProvidersList",
 		StatusDeterminationApproach: etsiBase + "/WRPACProvidersList/StatusDetn/EU",
 		SchemeTypeCommunityRules:    etsiBase + "/WRPACProvidersList/schemerules/EU",
-		ServiceTypeIdentifier:       etsiBase + "/SvcType/WRPAC/Issuance",
+		ServiceTypes:                etsiServices("WRPAC"),
 		SelfPointer:                 true,
 		HistoryURI:                  true,
 		TEInformationCC:             etsiMemberCC + "WRPACProvider/",
@@ -121,7 +135,7 @@ func registrationCertificateProviders() Profile {
 		// URI is used as registered.
 		StatusDeterminationApproach: etsiBase + "/WRPRCrovidersList/StatusDetn/EU",
 		SchemeTypeCommunityRules:    etsiBase + "/WRPRCProvidersList/schemerules/EU",
-		ServiceTypeIdentifier:       etsiBase + "/SvcType/WRPRC/Issuance",
+		ServiceTypes:                etsiServices("WRPRC"),
 		SelfPointer:                 true,
 		HistoryURI:                  true,
 		TEInformationCC:             etsiMemberCC + "WRPRCProvider/",
@@ -137,7 +151,7 @@ func pubEAAProviders() Profile {
 		LoTEType:                    etsiBase + "/LoTEType/EUPubEAAProvidersList",
 		StatusDeterminationApproach: etsiBase + "/PubEAAProvidersList/StatusDetn/EU",
 		SchemeTypeCommunityRules:    etsiBase + "/PubEAAProvidersList/schemerules/EU",
-		ServiceTypeIdentifier:       etsiBase + "/SvcType/PubEAA/Issuance",
+		ServiceTypes:                etsiServices("PubEAA"),
 		ServiceStatus:               etsiBase + "/PubEAAProvidersList/SvcStatus/notified",
 		HistoricalInformationPeriod: &h,
 		TEInformationCC:             etsiMemberCC + "PubEAAProvider/",
@@ -156,7 +170,7 @@ func rulebookEAAProviders() Profile {
 		LoTEType:                    IdentifierBase + "/lote-type/rulebook-eaa-providers",
 		StatusDeterminationApproach: IdentifierBase + "/status-determination/rulebook-eaa-providers",
 		SchemeTypeCommunityRules:    IdentifierBase + "/scheme-rules/rulebook-eaa-providers",
-		ServiceTypeIdentifier:       IdentifierBase + "/service-type/eaa-issuance",
+		ServiceTypes:                map[model.ServiceKind]string{model.ServiceIssuance: IdentifierBase + "/service-type/eaa-issuance"},
 		SelfPointer:                 true,
 		HistoryURI:                  true,
 		NextUpdateMonths:            6,

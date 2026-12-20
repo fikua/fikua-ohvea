@@ -94,7 +94,7 @@ func TestCurrentUnsignedJSON(t *testing.T) {
 
 func TestHistoryAndPastVersion(t *testing.T) {
 	srv, iss, cat := server(t, true)
-	cat.Lists[0].Entities[0].Service.Name = "x" // not used: the builder holds its own copy
+	cat.Lists[0].Entities[0].Services[0].Name = "x" // not used: the builder holds its own copy
 	// Force a second version through the renewal rule.
 	iss.Now = func() time.Time { return time.Now().AddDate(0, 6, -1) }
 	if _, err := iss.Once(context.Background()); err != nil {

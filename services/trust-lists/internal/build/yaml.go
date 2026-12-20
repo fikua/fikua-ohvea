@@ -50,19 +50,22 @@ type yamlList struct {
 }
 
 type yamlEntity struct {
-	Name                   string      `yaml:"name"`
-	OrganizationIdentifier string      `yaml:"organization_identifier"`
-	Country                string      `yaml:"country"`
-	Address                yamlAddress `yaml:"address"`
-	Email                  string      `yaml:"email"`
-	Phone                  string      `yaml:"phone"`
-	InformationURLs        []string    `yaml:"information_urls"`
-	LawReference           string      `yaml:"law_reference"`
-	Service                struct {
-		Name               string    `yaml:"name"`
-		Certificate        string    `yaml:"certificate"`
-		StatusStartingTime time.Time `yaml:"status_starting_time"`
-	} `yaml:"service"`
+	Name                   string        `yaml:"name"`
+	OrganizationIdentifier string        `yaml:"organization_identifier"`
+	Country                string        `yaml:"country"`
+	Address                yamlAddress   `yaml:"address"`
+	Email                  string        `yaml:"email"`
+	Phone                  string        `yaml:"phone"`
+	InformationURLs        []string      `yaml:"information_urls"`
+	LawReference           string        `yaml:"law_reference"`
+	Services               []yamlService `yaml:"services"`
+}
+
+type yamlService struct {
+	Type               string    `yaml:"type"`
+	Name               string    `yaml:"name"`
+	Certificate        string    `yaml:"certificate"`
+	StatusStartingTime time.Time `yaml:"status_starting_time"`
 }
 
 // LoadYAML reads lists.yaml (name inside fsys) and the certificate files it
@@ -99,16 +102,21 @@ func LoadYAML(fsys fs.FS, name string) (Catalog, error) {
 			def.Kind = model.KindLoTEJSON
 		}
 		for _, e := range l.Entities {
-			c, err := loadCert(e.Service.Certificate)
-			if err != nil {
-				return Catalog{}, fmt.Errorf("build: list %q, entity %q: %w", l.Name, e.Name, err)
-			}
-			def.Entities = append(def.Entities, model.EntityDef{
+			ent := model.EntityDef{
 				Name: e.Name, OrganizationIdentifier: e.OrganizationIdentifier, Country: e.Country,
 				Address: e.Address.model(), Email: e.Email, Phone: e.Phone,
 				InformationURLs: e.InformationURLs, LawReference: e.LawReference,
-				Service: model.ServiceDef{Name: e.Service.Name, Certificate: c, StatusStartingTime: e.Service.StatusStartingTime.UTC()},
-			})
+			}
+			for _, s := range e.Services {
+				c, err := loadCert(s.Certificate)
+				if err != nil {
+					return Catalog{}, fmt.Errorf("build: list %q, entity %q, service %q: %w", l.Name, e.Name, s.Name, err)
+				}
+				ent.Services = append(ent.Services, model.ServiceDef{
+					Kind: model.ServiceKind(s.Type), Name: s.Name, Certificate: c, StatusStartingTime: s.StatusStartingTime.UTC(),
+				})
+			}
+			def.Entities = append(def.Entities, ent)
 		}
 		cat.Lists = append(cat.Lists, def)
 	}
