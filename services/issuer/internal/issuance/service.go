@@ -262,7 +262,7 @@ func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader s
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "No issuance record linked to this access token. Use POST /oid4vci/v1/issuance to trigger credential issuance.")
 	}
 	rec, ok := s.issuances.FindByID(issuanceRecordID)
-	if !ok || rec.CredentialData == "" || rec.CredentialData == "{}" {
+	if !ok || rec.CredentialData == "" || rec.CredentialData == noData {
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "Issuance record has no credential data. Provide credential_data when triggering issuance.")
 	}
 	// The record is for one scheme; the wallet may ask for any format of it.
@@ -293,7 +293,7 @@ func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader s
 		return oid4vci.CredentialResponse{}, oauth2.ServiceUnavailable(oauth2.ServerError, "The credential could not be built: "+err.Error())
 	}
 
-	s.issuances.UpdateStatus(issuanceRecordID, "credential_issued")
+	s.issuances.UpdateStatus(issuanceRecordID, statusIssued)
 	s.sessions.InvalidateNonce(claims.CNonce)
 
 	audit.CredentialIssued(ctx, issuanceRecordID, req.CredentialConfigurationID, string(schema.Format))
@@ -384,7 +384,7 @@ func (s *Service) RevokeCredential(issuanceRecordID string) error {
 	if !ok {
 		return oauth2.BadRequest(oauth2.InvalidRequest, "Unknown issuance record: "+issuanceRecordID)
 	}
-	if rec.Status != "credential_issued" {
+	if rec.Status != statusIssued {
 		return oauth2.BadRequest(oauth2.InvalidRequest, "Only an issued credential can be revoked (current status: "+rec.Status+")")
 	}
 

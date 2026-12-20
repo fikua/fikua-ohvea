@@ -126,6 +126,14 @@ not part of this service. It is the frontend `web/issuer-portal`, served
 from Cloudflare (`ohvea-issuer-portal.fikua.com`), and it calls this API
 cross-origin.
 
+## Retention
+
+The issuer deletes the subject's data by itself (`internal/issuance/retention.go`):
+within an hour after a credential is issued, and within 24 hours in any other case
+(an offer nobody accepted, a failed issuance). An issued record stays without data,
+only to revoke its credential. The privacy policy of `ohvea.fikua.com` publishes the
+two limits, and a test checks that the purge keeps them.
+
 ## Persistence
 
 Issuance records persist to Postgres when `FIKUA_DB_URL` is set (a
