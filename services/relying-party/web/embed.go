@@ -4,15 +4,24 @@
 // html/template and without JavaScript.
 package web
 
-import "embed"
+import (
+	"embed"
+	"html/template"
 
-// Templates holds the html/template sources of those pages.
-//
-//go:embed templates/*.html
-var Templates embed.FS
+	"github.com/fikua/fikua-ohvea/internal/platform/staticfiles"
+)
 
-// Static holds the font, the styles and the logo of those pages (static/brand
-// is a copy of web/brand, see scripts/sync-brand.sh).
-//
 //go:embed static
-var Static embed.FS
+var staticFS embed.FS
+
+// Static serves the styles, the font and the icons of the pages at /static/.
+// static/brand is a copy of web/brand (scripts/sync-brand.sh).
+var Static = staticfiles.Must(staticfiles.New(staticFS, "static"))
+
+//go:embed templates/*.html
+var templates embed.FS
+
+// Page parses a template of templates/.
+func Page(name string) *template.Template {
+	return Static.Page(templates, name)
+}

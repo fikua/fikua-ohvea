@@ -5,17 +5,27 @@
 // frontend in web/issuer-portal of the monorepo.
 package web
 
-import "embed"
+import (
+	"embed"
+	"html/template"
 
-// Static holds the assets of the identification page, served at /static/.
-//
-//go:embed static/*
-var Static embed.FS
+	"github.com/fikua/fikua-ohvea/internal/platform/staticfiles"
+)
 
-// Templates holds the html/template sources of those pages.
-//
+//go:embed static
+var staticFS embed.FS
+
+// Static serves the styles, the font and the icons of the pages at /static/.
+// static/brand is a copy of web/brand (scripts/sync-brand.sh).
+var Static = staticfiles.Must(staticfiles.New(staticFS, "static"))
+
 //go:embed templates/*.html
-var Templates embed.FS
+var templates embed.FS
+
+// Page parses a template of templates/.
+func Page(name string) *template.Template {
+	return Static.Page(templates, name)
+}
 
 //go:embed openapi.yaml
 var OpenAPISpec []byte

@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"html/template"
 	"net/http"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
@@ -13,7 +12,7 @@ import (
 // authorizeErrorTemplate renders the HTML error page of the browser-facing
 // steps (/authorize and the identification page). The other OAuth2
 // endpoints are called machine-to-machine and answer JSON.
-var authorizeErrorTemplate = template.Must(template.ParseFS(web.Templates, "templates/authorize_error.html"))
+var authorizeErrorTemplate = web.Page("authorize_error.html")
 
 func (h *Handler) authServerMetadata(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, buildHAIPAuthServerMetadata(h.baseURL))

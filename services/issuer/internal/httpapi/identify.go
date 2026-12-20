@@ -3,7 +3,6 @@ package httpapi
 import (
 	"errors"
 	"html/template"
-	"io/fs"
 	"net/http"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
@@ -26,23 +25,14 @@ import (
 // CompleteIdentification with source_type "x509_cert".
 
 var (
-	identifyTemplate = template.Must(template.ParseFS(web.Templates, "templates/identify.html"))
-	offerTemplate    = template.Must(template.ParseFS(web.Templates, "templates/offer.html"))
-	staticFS         = mustSub(web.Static, "static")
+	identifyTemplate = web.Page("identify.html")
+	offerTemplate    = web.Page("offer.html")
 )
 
 const (
 	sourceManualForm = "manual_form"
 	sourceRefManual  = "User manual input"
 )
-
-func mustSub(fsys fs.FS, dir string) fs.FS {
-	sub, err := fs.Sub(fsys, dir)
-	if err != nil {
-		panic(err)
-	}
-	return sub
-}
 
 // identifyField is one form input group, with what the person entered.
 type identifyField struct {
