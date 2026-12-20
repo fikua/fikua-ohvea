@@ -1,15 +1,21 @@
 package issuance
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/fxamacker/cbor/v2"
+	"github.com/lestrrat-go/jwx/v3/jwk"
 
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/accesstoken"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2/oauth2test"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
 )
@@ -136,5 +142,105 @@ func TestOnlyAShortLivedRulebookIsNotRevocable(t *testing.T) {
 		if got := (registryclient.AttestationRulebook{Revocation: method}).Revocable(); got != want {
 			t.Errorf("Revocable(%q) = %v, want %v", method, got, want)
 		}
+	}
+}
+
+// revocationCatalogue issues pidScheme with the given revocation method.
+type revocationCatalogue struct {
+	method registryclient.RevocationMethod
+}
+
+func (c revocationCatalogue) Resolve(id string) (registryclient.Definition, *registryclient.FormatSchema, bool) {
+	def, schema, ok := pidCatalogue{}.Resolve(id)
+	def.Rulebook.Revocation = c.method
+	return def, schema, ok
+}
+
+// issue runs the whole credential request for one record of the
+// catalogue's scheme and returns the issued SD-JWT VC.
+func issue(t *testing.T, method registryclient.RevocationMethod) (string, *Service) {
+	t.Helper()
+	const base = oauth2test.BaseURL
+	asKey := oauth2test.LoadASKey(t)
+	keys := jwk.NewSet()
+	if err := keys.AddKey(asKey.PublicJWK()); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore()
+	s := NewService(base, newKey(t), session.NewStore(), store, store, accesstoken.New(base, base, keys, noRevocations{}),
+		Credentials{Catalogue: revocationCatalogue{method}, Issuer: claimset.Issuer{Authority: "Test PID Provider", Country: "ES"}})
+	res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dpop := oauth2test.NewKey(t)
+	tok, _, err := oauth2.NewMinter(asKey, base, base).Mint(oauth2.AccessTokenClaims{
+		IssuanceRecordID: res.IssuanceID, ClientID: "wallet-1", DPoPKey: oauth2test.PublicJWK(t, dpop),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce, err := s.GenerateNonce(context.Background(), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := oauth2test.NewKey(t)
+	proofJWT := oauth2test.SignJWT(t, oauth2test.Opts{Typ: "openid4vci-proof+jwt", JWK: oauth2test.PublicJWK(t, holder), Signer: holder},
+		map[string]any{"aud": base, "iat": time.Now().Unix(), "nonce": nonce})
+	body, _ := json.Marshal(map[string]any{
+		"credential_configuration_id": "urn:eudi:pid:1",
+		"proofs":                      map[string]any{"jwt": []string{proofJWT}},
+	})
+
+	resp, err := s.IssueCredential(context.Background(), tok, proof(t, dpop, "/oid4vci/v1/credential", tok), body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(resp)
+	var out struct {
+		Credentials []struct {
+			Credential string `json:"credential"`
+		} `json:"credentials"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || len(out.Credentials) != 1 {
+		t.Fatalf("response = %s", raw)
+	}
+	return out.Credentials[0].Credential, s
+}
+
+func TestOnlyARevocableIssuedCredentialCarriesAStatus(t *testing.T) {
+	cred, _ := issue(t, "attestation_status_list")
+	if _, ok := sdjwtPayload(t, cred)["status"]; !ok {
+		t.Error("a revocable credential was issued without a status")
+	}
+	cred, _ = issue(t, registryclient.RevocationShortLived)
+	if v, ok := sdjwtPayload(t, cred)["status"]; ok {
+		t.Errorf("a short-lived credential was issued with a status: %v", v)
+	}
+}
+
+func TestAShortLivedCredentialCannotBeRevoked(t *testing.T) {
+	s, _ := statusService(t)
+	res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.issuances.UpdateStatus(res.IssuanceID, "credential_issued")
+	if err := s.RevokeCredential(res.IssuanceID); err == nil || !strings.Contains(err.Error(), "short-lived") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+// brokenStatusList fails every allocation.
+type brokenStatusList struct{ StatusListStore }
+
+func (brokenStatusList) AllocateIdx(string) (int64, error) { return 0, errors.New("disk full") }
+
+func TestAFailedAllocationIsReported(t *testing.T) {
+	s := NewService("https://issuer.test", newKey(t), session.NewStore(), NewStore(), brokenStatusList{NewStore()}, nil,
+		Credentials{Catalogue: pidCatalogue{}, Issuer: claimset.Issuer{Authority: "Test PID Provider", Country: "ES"}})
+	if _, err := s.allocateStatus(pidScheme(), "rec-1"); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Errorf("error = %v", err)
 	}
 }
