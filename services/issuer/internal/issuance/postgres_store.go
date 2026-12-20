@@ -28,7 +28,7 @@ const recordColumns = "id, credential_type, credential_data, source_type, source
 // empty — matching the in-memory Store's behavior.
 func (s *PostgresStore) Create(credentialType, credentialData, sourceType, sourceRef string) Record {
 	if credentialData == "" {
-		credentialData = "{}"
+		credentialData = noData
 	}
 	id := session.RandomToken(16)
 	row := s.db.QueryRowContext(context.Background(), `
@@ -228,4 +228,27 @@ func (s *PostgresStore) AllEntries() (map[int64]uint8, error) {
 		out[idx] = status
 	}
 	return out, rows.Err()
+}
+
+// PurgeSubjectData implements SubjectDataPurger. A record with a status list
+// entry stays even when it was not issued (the signature failed): the entry
+// refers to it.
+func (s *PostgresStore) PurgeSubjectData(ctx context.Context, issuedBefore, createdBefore time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE issuance_records SET credential_data = '{}'
+		WHERE credential_data <> '{}' AND ((status = $1 AND updated_at < $2) OR created_at < $3)`,
+		statusIssued, issuedBefore, createdBefore)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	_, err = s.db.ExecContext(ctx, `
+		DELETE FROM issuance_records r
+		WHERE status <> $1 AND created_at < $2
+		  AND NOT EXISTS (SELECT 1 FROM status_list_entries e WHERE e.issuance_record_id = r.id)`,
+		statusIssued, createdBefore)
+	return n, err
 }

@@ -13,6 +13,12 @@ const (
 	statusOfferRejected = "offer_rejected"
 )
 
+// statusIssued: the record became a credential.
+const statusIssued = "credential_issued"
+
+// noData is the credential data of a record without any.
+const noData = "{}"
+
 // offerOpen reports whether rec's offer still waits for an answer.
 func offerOpen(rec Record) bool {
 	return rec.Status == statusOfferCreated && time.Since(rec.CreatedAt) <= session.CredentialOfferTTL
@@ -22,6 +28,7 @@ func offerOpen(rec Record) bool {
 // (dev/no-Postgres fallback) or PostgresStore (production). Service only
 // depends on this interface, never a concrete store type.
 type RecordStore interface {
+	SubjectDataPurger
 	Create(credentialType, credentialData, sourceType, sourceRef string) Record
 	FindByID(id string) (Record, bool)
 	FindByIssuerState(issuerState string) (Record, bool)
