@@ -52,7 +52,7 @@ const TEXTS = {
         '<strong>L\'emissor el signa.</strong> Lliga la credencial a una clau de la cartera. Una còpia sense la clau no serveix.',
         '<strong>Un servei demana dades.</strong> El verificador envia una petició signada, per exemple: nom, cognoms i data de naixement.',
         '<strong>La persona accepta.</strong> La cartera envia només aquests camps, xifrats.',
-        '<strong>El verificador ho comprova.</strong> Mira la signatura, la clau, la caducitat i si la credencial està revocada.',
+        '<strong>El verificador ho comprova.</strong> Mira la signatura, si l\'emissor és a la llista de confiança, la clau, la caducitat i si la credencial està revocada.',
       ],
     },
     videos: {
@@ -81,7 +81,7 @@ const TEXTS = {
     missing: {
       title: 'Què hi falta per ser com l\'ecosistema real',
       items: [
-        'El verificador no mira si l\'emissor és a la llista de confiança. Accepta qualsevol emissor amb una signatura correcta.',
+        'La cartera no mira encara si qui demana les dades és de fiar. El verificador sí que mira si l\'emissor és a la llista de confiança.',
         'Ningú no comprova la identitat: les dades s\'escriuen a mà.',
         'Les claus són al navegador, no en un element segur.',
         'Ningú no emet encara els certificats que diuen què pot demanar cada servei.',
@@ -140,7 +140,7 @@ const TEXTS = {
         '<strong>El emisor lo firma.</strong> Liga la credencial a una clave de la cartera. Una copia sin la clave no sirve.',
         '<strong>Un servicio pide datos.</strong> El verificador envía una petición firmada, por ejemplo: nombre, apellidos y fecha de nacimiento.',
         '<strong>La persona acepta.</strong> La cartera envía solo esos campos, cifrados.',
-        '<strong>El verificador lo comprueba.</strong> Mira la firma, la clave, la caducidad y si la credencial está revocada.',
+        '<strong>El verificador lo comprueba.</strong> Mira la firma, si el emisor está en la lista de confianza, la clave, la caducidad y si la credencial está revocada.',
       ],
     },
     videos: {
@@ -169,7 +169,7 @@ const TEXTS = {
     missing: {
       title: 'Qué falta para ser como el ecosistema real',
       items: [
-        'El verificador no mira si el emisor está en la lista de confianza. Acepta cualquier emisor con una firma correcta.',
+        'La cartera no mira todavía si quien pide los datos es de fiar. El verificador sí mira si el emisor está en la lista de confianza.',
         'Nadie comprueba la identidad: los datos se escriben a mano.',
         'Las claves están en el navegador, no en un elemento seguro.',
         'Nadie emite todavía los certificados que dicen qué puede pedir cada servicio.',
@@ -228,7 +228,7 @@ const TEXTS = {
         '<strong>The issuer signs it.</strong> It binds the credential to a key of the wallet. A copy without the key is useless.',
         '<strong>A service asks for data.</strong> The verifier sends a signed request, for example: given name, family name and birth date.',
         '<strong>The person accepts.</strong> The wallet sends only those fields, encrypted.',
-        '<strong>The verifier checks it.</strong> It looks at the signature, the key, the expiry date and whether the credential is revoked.',
+        '<strong>The verifier checks it.</strong> It looks at the signature, whether the issuer is in the trust list, the key, the expiry date and whether the credential is revoked.',
       ],
     },
     videos: {
@@ -257,7 +257,7 @@ const TEXTS = {
     missing: {
       title: 'What is missing to be like the real ecosystem',
       items: [
-        'The verifier does not look up the issuer in the trust list. It accepts any issuer with a correct signature.',
+        'The wallet does not check yet whether the one asking for the data can be trusted. The verifier does look up the issuer in the trust list.',
         'Nobody checks the identity: the data is written by hand.',
         'The keys are in the browser, not in a secure element.',
         'Nobody issues yet the certificates that say what each service may ask for.',
