@@ -81,6 +81,9 @@ VITE_ISSUER_BASE=https://issuer.example.org npm run build
   build`, then `wrangler deploy`). `dist/` is served from Cloudflare's edge as a
   single-page application. Every frontend is served from Cloudflare and every
   backend from the VPS (fikua-docs ADR 0008 and ADR 0019, frontend exception).
+- **Security headers:** `public/_headers`, applied by Cloudflare. The
+  Content-Security-Policy only runs scripts of the wallet's own origin; a new
+  third-party script, font or image host must be added there.
 - **No backend proxy:** the wallet calls the issuer and the wallet provider
   directly from the browser; both serve permissive CORS headers
   (`internal/httpapi/cors.go` of each service).
