@@ -249,7 +249,7 @@ func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string, re
 // asks this handler again, and it redirects once the login is done.
 const loginRefreshSeconds = 2
 
-var loginPageTemplate = template.Must(template.ParseFS(web.Templates, "templates/login.html"))
+var loginPageTemplate = web.Page("login.html")
 
 type loginView struct {
 	Refresh      int

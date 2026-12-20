@@ -20,6 +20,7 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oid4vci"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/operatorauth"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
+	"github.com/fikua/fikua-ohvea/services/issuer/web"
 )
 
 // Handler serves the issuer's JSON API.
@@ -91,7 +92,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /identify/complete", h.identifyComplete)
 	mux.HandleFunc("POST /identify/accept", h.offerAccept)
 	mux.HandleFunc("POST /identify/reject", h.identifyReject)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(staticFS)))
+	mux.Handle("GET /static/", web.Static.Handler())
 }
 
 func (h *Handler) health(w http.ResponseWriter, r *http.Request) {

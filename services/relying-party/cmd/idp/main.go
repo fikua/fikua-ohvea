@@ -56,7 +56,7 @@ func main() {
 	if oidcBridge != nil {
 		slog.Info("OpenID Connect bridge ready", "path", oidcserver.BasePath, "wallet", cfg.WalletURL)
 		mux.HandleFunc("GET "+oidcserver.LoginPath, oidcBridge.Login.WithWebWallet(cfg.WalletURL).ServeHTTP)
-		mux.Handle("GET /static/", http.FileServerFS(web.Static))
+		mux.Handle("GET /static/", web.Static.Handler())
 		mux.Handle(oidcserver.BasePath+"/", http.StripPrefix(oidcserver.BasePath, oidcBridge.Provider))
 	}
 

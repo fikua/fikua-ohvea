@@ -167,6 +167,10 @@ func TestIdentificationPageAndAssets(t *testing.T) {
 	if code, body := get("/static/identify.css"); code != 200 || !strings.Contains(body, ".form-input") {
 		t.Errorf("/static/identify.css = %d", code)
 	}
+	// A page names its styles by version: a release never meets old ones.
+	if _, body := get("/identify/?session=nope"); !strings.Contains(body, `/static/brand/brand.css?v=`) {
+		t.Error("the error page names its styles without a version")
+	}
 	// The issuer serves no portal and no API docs page: they are frontends.
 	for _, p := range []string{"/", "/swagger"} {
 		if code, _ := get(p); code != http.StatusNotFound {
