@@ -100,7 +100,7 @@ const TEXTS = {
       ],
     },
     end: { title: 'Vols saber com està fet?', lead: 'Escriu-me i digues-me per què t\'interessa. Et respon l\'Oriol.', mail: 'Escriu a hola@fikua.com' },
-    foot: { by: 'Fikua Ohvea · un projecte de', projectsPath: 'projectes', legal: 'Textos legals', notice: 'Avís legal', noticePath: 'avis-legal', privacy: 'Privacitat', privacyPath: 'privacitat', language: 'Idioma' },
+    foot: { by: 'Fikua Ohvea · un projecte de', projectsPath: 'projectes', legal: 'Textos legals', language: 'Idioma' },
   },
   es: {
     title: 'Fikua Ohvea: la cartera europea de identidad, en pequeño y completa',
@@ -188,7 +188,7 @@ const TEXTS = {
       ],
     },
     end: { title: '¿Quieres saber cómo está hecho?', lead: 'Escríbeme y dime por qué te interesa. Te responde Oriol.', mail: 'Escribe a hola@fikua.com' },
-    foot: { by: 'Fikua Ohvea · un proyecto de', projectsPath: 'proyectos', legal: 'Textos legales', notice: 'Aviso legal', noticePath: 'aviso-legal', privacy: 'Privacidad', privacyPath: 'privacidad', language: 'Idioma' },
+    foot: { by: 'Fikua Ohvea · un proyecto de', projectsPath: 'proyectos', legal: 'Textos legales', language: 'Idioma' },
   },
   en: {
     title: 'Fikua Ohvea: the European identity wallet, small and complete',
@@ -276,7 +276,7 @@ const TEXTS = {
       ],
     },
     end: { title: 'Do you want to know how it is made?', lead: 'Write to me and tell me why it interests you. Oriol will answer.', mail: 'Write to hola@fikua.com' },
-    foot: { by: 'Fikua Ohvea · a project by', projectsPath: 'projects', legal: 'Legal texts', notice: 'Legal notice', noticePath: 'legal-notice', privacy: 'Privacy', privacyPath: 'privacy', language: 'Language' },
+    foot: { by: 'Fikua Ohvea · a project by', projectsPath: 'projects', legal: 'Legal texts', language: 'Language' },
   },
 };
 

@@ -98,6 +98,15 @@ td { font-variant-numeric: tabular-nums; }
 .page .code404 { color: #C8251B; font-weight: 600; }
 .btn.btn-s { background: transparent; color: var(--ink); border-color: #7B7E76; }
 
+/* Legal texts */
+.legal h2 { font-size: 21px; letter-spacing: -.01em; margin: 36px 0 8px; }
+.legal a { color: var(--cob); text-underline-offset: 3px; }
+.legal li { color: var(--soft); margin-top: 6px; }
+.legal ul { padding-left: 20px; }
+.legal th, .legal td { font-size: 15px; color: var(--soft); }
+.legal th { color: var(--ink); font-weight: 600; }
+.legal code { font-size: 13px; overflow-wrap: anywhere; }
+
 @media (max-width: 1000px) {
   .cards.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cards, .chain, .videos, .hero .in, .end .in { grid-template-columns: 1fr; }

@@ -314,6 +314,9 @@ h1 {
     .nav-inner { padding: 0.75rem 1rem; }
 }
 
+.legal { max-width: 960px; margin: 0 auto; padding: 1.5rem; text-align: center; font-size: 0.8rem; color: var(--text-muted); }
+.legal a { color: var(--text-muted); margin-left: 0.75rem; }
+
 @media (max-width: 480px) {
     main { padding: 1.5rem 0.75rem; }
     h1 { font-size: 1.25rem; }

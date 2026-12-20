@@ -42,7 +42,13 @@
         document.documentElement.lang = lang;
         document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
         document.title = 'Fikua Ohvea — ' + t('hero.title');
-        document.querySelector('a[href^="https://ohvea.fikua.com"]').href = 'https://ohvea.fikua.com/?lang=' + encodeURIComponent(lang);
+        // The legal texts of Ohvea, in the language of the page (web/landing/legal.js).
+        const notice = { ca: 'avis-legal', es: 'aviso-legal', en: 'legal-notice' };
+        document.querySelectorAll('[data-legal]').forEach(a => {
+            const code = LANGS.find(l => l === lang) || 'en';
+            a.href = a.dataset.legal === 'notice' ? `https://fikua.com/${code}/${notice[code]}/` : `https://ohvea.fikua.com/${code}/legal/${a.dataset.legal}/`;
+        });
+        document.querySelector('[data-i18n="footer.sandbox"]').href = 'https://ohvea.fikua.com/?lang=' + encodeURIComponent(lang);
     }
 
     const select = document.getElementById('lang');

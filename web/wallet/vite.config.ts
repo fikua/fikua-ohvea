@@ -37,6 +37,7 @@ export default defineConfig({
             workbox: {
                 globPatterns: ['**/*.{js,css,html,svg}'],
                 navigateFallback: '/index.html',
+                navigateFallbackDenylist: [/^\/licenses\.txt$/],
                 // No API paths to deny: the wallet calls the issuer and the
                 // wallet provider directly (different origins), so the
                 // service worker never sees those requests.
