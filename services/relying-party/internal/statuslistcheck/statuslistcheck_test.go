@@ -8,22 +8,35 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/lestrrat-go/jwx/v3/cert"
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jws"
 )
 
-// statusListToken signs a Status List Token over the given bitstring.
-func statusListToken(t *testing.T, bitstring []byte) []byte {
+// tokenOpts changes one thing of a valid Status List Token.
+type tokenOpts struct {
+	typ     string
+	claims  map[string]any // replaces; a nil value removes
+	noX5C   bool
+	signKey *ecdsa.PrivateKey // not the key of the certificate
+}
+
+// statusListToken signs a Status List Token for uri over the given bitstring.
+func statusListToken(t *testing.T, uri string, bitstring []byte, opts tokenOpts) []byte {
 	t.Helper()
 	var lst bytes.Buffer
 	w := zlib.NewWriter(&lst)
@@ -33,9 +46,20 @@ func statusListToken(t *testing.T, bitstring []byte) []byte {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	payload, err := json.Marshal(map[string]any{
+	claims := map[string]any{
+		"sub":         uri,
+		"iat":         time.Now().Unix(),
+		"exp":         time.Now().Add(time.Hour).Unix(),
 		"status_list": map[string]any{"bits": 2, "lst": base64.RawURLEncoding.EncodeToString(lst.Bytes())},
-	})
+	}
+	for name, value := range opts.claims {
+		if value == nil {
+			delete(claims, name)
+			continue
+		}
+		claims[name] = value
+	}
+	payload, err := json.Marshal(claims)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,11 +67,42 @@ func statusListToken(t *testing.T, bitstring []byte) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signed, err := jws.Sign(payload, jws.WithKey(jwa.ES256(), key))
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "status"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := jws.NewHeaders()
+	typ := tokenType
+	if opts.typ != "" {
+		typ = opts.typ
+	}
+	_ = headers.Set(jws.TypeKey, typ)
+	if !opts.noX5C {
+		var chain cert.Chain
+		if err := chain.AddString(base64.StdEncoding.EncodeToString(der)); err != nil {
+			t.Fatal(err)
+		}
+		_ = headers.Set(jws.X509CertChainKey, &chain)
+	}
+	if opts.signKey != nil {
+		key = opts.signKey
+	}
+	signed, err := jws.Sign(payload, jws.WithKey(jwa.ES256(), key, jws.WithProtectedHeaders(headers)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return signed
+}
+
+func anySigner([]*x509.Certificate) error { return nil }
+
+// list answers with a valid token for the URI it is asked at.
+func list(t *testing.T, bitstring []byte, opts tokenOpts) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(statusListToken(t, "https://"+r.Host+r.URL.Path, bitstring, opts))
+	}
 }
 
 func respond(body []byte) http.HandlerFunc {
@@ -68,10 +123,11 @@ func serve(t *testing.T, h http.Handler) (string, *http.Client) {
 
 func TestFetchReadsTheStatusOfAnEntry(t *testing.T) {
 	// 2 bits per entry, least significant first: 0, 1, 2, 0.
-	uri, client := serve(t, respond(statusListToken(t, []byte{0b00_10_01_00})))
+	uri, client := serve(t, list(t, []byte{0b00_10_01_00}, tokenOpts{}))
+	uri += "/"
 
 	for idx, want := range []uint8{StatusValid, StatusInvalid, StatusSuspended, StatusValid} {
-		got, err := fetch(context.Background(), client, uri, int64(idx))
+		got, err := fetch(context.Background(), client, uri, int64(idx), anySigner)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,7 +135,7 @@ func TestFetchReadsTheStatusOfAnEntry(t *testing.T) {
 			t.Errorf("entry %d: got status %d, want %d", idx, got, want)
 		}
 	}
-	if _, err := fetch(context.Background(), client, uri, 4); err == nil {
+	if _, err := fetch(context.Background(), client, uri, 4, anySigner); err == nil {
 		t.Error("an entry outside the list was read")
 	}
 }
@@ -90,7 +146,7 @@ func TestFetchAcceptsOnlyHTTPS(t *testing.T) {
 	defer srv.Close()
 
 	for _, uri := range []string{srv.URL, "ftp://issuer.example/list", "file:///etc/hosts", "//issuer.example/list", "https:///list"} {
-		if _, err := Fetch(context.Background(), uri, 0); !errors.Is(err, errURINotAllowed) {
+		if _, err := Fetch(context.Background(), uri, 0, anySigner); !errors.Is(err, errURINotAllowed) {
 			t.Errorf("%s: want errURINotAllowed, got %v", uri, err)
 		}
 	}
@@ -111,7 +167,7 @@ func TestFetchRefusesNonPublicAddresses(t *testing.T) {
 	}
 
 	for _, uri := range []string{srv.URL, "https://localhost:" + u.Port()} {
-		_, err := Fetch(context.Background(), uri, 0)
+		_, err := Fetch(context.Background(), uri, 0, anySigner)
 		if !errors.Is(err, errAddressNotPublic) {
 			t.Errorf("%s: want errAddressNotPublic, got %v", uri, err)
 		}
@@ -127,8 +183,7 @@ func TestFetchRefusesNonPublicAddresses(t *testing.T) {
 }
 
 func TestFetchChecksEachRedirect(t *testing.T) {
-	list := respond(statusListToken(t, []byte{0}))
-	plain := httptest.NewServer(list)
+	plain := httptest.NewServer(respond(nil))
 	defer plain.Close()
 
 	tests := []struct {
@@ -144,11 +199,13 @@ func TestFetchChecksEachRedirect(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			mux.Handle("/list", list)
+			mux.HandleFunc("/list", func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write(statusListToken(t, "https://"+r.Host, []byte{0}, tokenOpts{}))
+			})
 			mux.Handle("/", http.RedirectHandler(tt.target, http.StatusFound))
 			uri, client := serve(t, mux)
 
-			if _, err := fetch(context.Background(), client, uri, 0); !errors.Is(err, tt.want) {
+			if _, err := fetch(context.Background(), client, uri, 0, anySigner); !errors.Is(err, tt.want) {
 				t.Errorf("want %v, got %v", tt.want, err)
 			}
 		})
@@ -158,19 +215,21 @@ func TestFetchChecksEachRedirect(t *testing.T) {
 func TestFetchLimitsTheSize(t *testing.T) {
 	t.Run("response", func(t *testing.T) {
 		uri, client := serve(t, respond(make([]byte, maxResponseBytes+1)))
-		if _, err := fetch(context.Background(), client, uri, 0); !errors.Is(err, errTooLarge) {
+		if _, err := fetch(context.Background(), client, uri, 0, anySigner); !errors.Is(err, errTooLarge) {
 			t.Errorf("want errTooLarge, got %v", err)
 		}
 	})
 	t.Run("decompressed list", func(t *testing.T) {
-		uri, client := serve(t, respond(statusListToken(t, make([]byte, maxListBytes+1))))
-		if _, err := fetch(context.Background(), client, uri, 0); !errors.Is(err, errTooLarge) {
+		uri, client := serve(t, list(t, make([]byte, maxListBytes+1), tokenOpts{}))
+		uri += "/"
+		if _, err := fetch(context.Background(), client, uri, 0, anySigner); !errors.Is(err, errTooLarge) {
 			t.Errorf("want errTooLarge, got %v", err)
 		}
 	})
 	t.Run("largest list accepted", func(t *testing.T) {
-		uri, client := serve(t, respond(statusListToken(t, make([]byte, maxListBytes))))
-		if _, err := fetch(context.Background(), client, uri, 0); err != nil {
+		uri, client := serve(t, list(t, make([]byte, maxListBytes), tokenOpts{}))
+		uri += "/"
+		if _, err := fetch(context.Background(), client, uri, 0, anySigner); err != nil {
 			t.Error(err)
 		}
 	})
@@ -209,5 +268,46 @@ func TestIsPublic(t *testing.T) {
 	}
 	if isPublic(netip.Addr{}) {
 		t.Error("the zero address is public")
+	}
+}
+
+func TestFetchValidatesTheToken(t *testing.T) {
+	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour).Unix()
+	for name, tc := range map[string]struct {
+		opts tokenOpts
+		want string
+	}{
+		"signed by another key": {tokenOpts{signKey: otherKey}, "signature"},
+		"no certificate":        {tokenOpts{noX5C: true}, "x5c"},
+		"another type":          {tokenOpts{typ: "JWT"}, "typ"},
+		"another list":          {tokenOpts{claims: map[string]any{"sub": "https://issuer.example/other"}}, "sub"},
+		"expired":               {tokenOpts{claims: map[string]any{"exp": past}}, "expired"},
+		"no iat":                {tokenOpts{claims: map[string]any{"iat": nil}}, "iat"},
+		"iat in the future":     {tokenOpts{claims: map[string]any{"iat": time.Now().Add(time.Hour).Unix()}}, "iat"},
+		"no status_list":        {tokenOpts{claims: map[string]any{"status_list": nil}}, "status_list"},
+		"bits that do not fit":  {tokenOpts{claims: map[string]any{"status_list": map[string]any{"bits": 3, "lst": "eA"}}}, "bits"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			uri, client := serve(t, list(t, []byte{0}, tc.opts))
+			if _, err := fetch(context.Background(), client, uri+"/", 0, anySigner); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	uri, client := serve(t, list(t, []byte{0}, tokenOpts{claims: map[string]any{"exp": nil}}))
+	if _, err := fetch(context.Background(), client, uri+"/", 0, anySigner); err != nil {
+		t.Errorf("exp is optional: %v", err)
+	}
+	refused := errors.New("not a revocation service")
+	if _, err := fetch(context.Background(), client, uri+"/", 0, func([]*x509.Certificate) error { return refused }); !errors.Is(err, refused) {
+		t.Errorf("signer not trusted: %v", err)
+	}
+	if _, err := fetch(context.Background(), client, uri+"/", -1, anySigner); err == nil {
+		t.Error("a negative index was read")
 	}
 }

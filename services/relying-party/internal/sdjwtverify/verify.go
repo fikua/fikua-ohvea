@@ -67,9 +67,8 @@ func failf(format string, args ...any) error {
 //     the final `~`), and iat freshness.
 //
 // The issuer signature is checked against the certificate embedded in the
-// presentation rather than a configured trust anchor — see
-// certchain.Validate for why that is conformance-testing behaviour and what
-// closing the gap would take.
+// presentation. Whether that issuer is trusted is the caller's question, with
+// Result.IssuerChain (see internal/trust).
 func Verify(presentation, expectedAud, expectedNonce string) (map[string]any, error) {
 	result, err := VerifyWithStatus(presentation, expectedAud, expectedNonce)
 	return result.Claims, err
@@ -89,6 +88,9 @@ type Result struct {
 	HolderKey jwk.Key
 	// VCT is the issuer-signed vct of the credential.
 	VCT string
+	// IssuerChain is the x5c of the issuer JWT, leaf first. The leaf's key
+	// verified the signature; nothing here says the issuer is trusted.
+	IssuerChain []*x509.Certificate
 }
 
 // VerifyWithStatus is Verify plus the issuer JWT's own "status" claim
@@ -121,7 +123,7 @@ func VerifyWithStatus(presentation, expectedAud, expectedNonce string) (Result, 
 	// signature check below.
 	status := unverifiedStatusClaim(parsed.issuerJWT)
 
-	issuerClaims, err := verifyIssuerSignature(parsed.issuerJWT)
+	issuerClaims, issuerChain, err := verifyIssuerSignature(parsed.issuerJWT)
 	if err != nil {
 		return Result{Status: status}, err
 	}
@@ -146,7 +148,7 @@ func VerifyWithStatus(presentation, expectedAud, expectedNonce string) (Result, 
 	// caller relies on not happening.
 	status, _ = issuerClaims["status"].(map[string]any)
 	vct, _ := issuerClaims["vct"].(string)
-	return Result{Claims: claims, Status: status, HolderKey: holderKey, VCT: vct}, nil
+	return Result{Claims: claims, Status: status, HolderKey: holderKey, VCT: vct, IssuerChain: issuerChain}, nil
 }
 
 // unverifiedStatusClaim reads the "status" claim straight off an issuer
@@ -244,50 +246,51 @@ func (d disclosure) digest() string {
 }
 
 // verifyIssuerSignature checks the issuer JWT against the public key of its
-// x5c leaf, and returns its payload claims.
-func verifyIssuerSignature(issuerJWT string) (map[string]any, error) {
+// x5c leaf, and returns its payload claims and the x5c certificates.
+func verifyIssuerSignature(issuerJWT string) (map[string]any, []*x509.Certificate, error) {
 	msg, err := jws.Parse([]byte(issuerJWT))
 	if err != nil {
-		return nil, failf("malformed issuer JWT: %v", err)
+		return nil, nil, failf("malformed issuer JWT: %v", err)
 	}
 	if len(msg.Signatures()) != 1 {
-		return nil, failf("issuer JWT must carry exactly one signature")
+		return nil, nil, failf("issuer JWT must carry exactly one signature")
 	}
 	headers := msg.Signatures()[0].ProtectedHeaders()
 
-	chain, ok := headers.X509CertChain()
-	if !ok || chain.Len() == 0 {
-		return nil, failf("issuer JWT has no x5c certificate")
+	encoded, ok := headers.X509CertChain()
+	if !ok || encoded.Len() == 0 {
+		return nil, nil, failf("issuer JWT has no x5c certificate")
 	}
-	leafDER, ok := chain.Get(0)
+	chain := make([]*x509.Certificate, 0, encoded.Len())
+	for i := range encoded.Len() {
+		// jwx hands back the base64-encoded DER exactly as it sat in the
+		// header, so it has to be decoded before x509 will look at it.
+		b64, _ := encoded.Get(i)
+		der, err := base64.StdEncoding.DecodeString(string(b64))
+		if err != nil {
+			return nil, nil, failf("issuer JWT x5c certificate %d is not valid base64: %v", i, err)
+		}
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, nil, failf("issuer JWT x5c certificate %d is not valid: %v", i, err)
+		}
+		chain = append(chain, cert)
+	}
+	issuerKey, ok := chain[0].PublicKey.(*ecdsa.PublicKey)
 	if !ok {
-		return nil, failf("issuer JWT x5c leaf unreadable")
-	}
-	// jwx hands back the base64-encoded DER exactly as it sat in the
-	// header, so it has to be decoded before x509 will look at it.
-	der, err := base64.StdEncoding.DecodeString(string(leafDER))
-	if err != nil {
-		return nil, failf("issuer JWT x5c leaf is not valid base64: %v", err)
-	}
-	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		return nil, failf("issuer JWT x5c leaf is not a valid certificate: %v", err)
-	}
-	issuerKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
-	if !ok {
-		return nil, failf("issuer certificate public key is %T, not EC", cert.PublicKey)
+		return nil, nil, failf("issuer certificate public key is %T, not EC", chain[0].PublicKey)
 	}
 
 	payload, err := jws.Verify([]byte(issuerJWT), jws.WithKey(jwa.ES256(), issuerKey))
 	if err != nil {
-		return nil, failf("issuer JWT signature is invalid")
+		return nil, nil, failf("issuer JWT signature is invalid")
 	}
 
 	var claims map[string]any
 	if err := json.Unmarshal(payload, &claims); err != nil {
-		return nil, failf("issuer JWT payload is not a JSON object: %v", err)
+		return nil, nil, failf("issuer JWT payload is not a JSON object: %v", err)
 	}
-	return claims, nil
+	return claims, chain, nil
 }
 
 // verifyValidity refuses a credential outside the validity period its issuer

@@ -1,12 +1,15 @@
 package verifier
 
 import (
+	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/trust"
 )
 
 // newTestService builds a Service wired to a fresh in-memory session.Store
@@ -16,7 +19,7 @@ import (
 // GetResult end to end without also standing up a JWE round trip.
 func newTestService(t *testing.T) *Service {
 	t.Helper()
-	return NewService("https://verifier.example", testSigningKey(t), session.NewStore(), ResponseModeDirectPost)
+	return NewService("https://verifier.example", testSigningKey(t), session.NewStore(), ResponseModeDirectPost, &fakeIssuers{})
 }
 
 // singleCredentialRequest is the one-credential PID request every
@@ -498,6 +501,70 @@ func TestResultTokenMatches(t *testing.T) {
 	for _, c := range cases {
 		if got := resultTokenMatches(c.expected, c.got); got != c.want {
 			t.Errorf("resultTokenMatches(%q, %q) = %v, want %v", c.expected, c.got, got, c.want)
+		}
+	}
+}
+
+// fakeIssuers trusts every issuer, or refuses with err.
+type fakeIssuers struct {
+	err   error
+	asked string
+	chain []*x509.Certificate
+}
+
+func (f *fakeIssuers) FindIssuer(_ context.Context, credentialType string, chain []*x509.Certificate) (trust.Issuer, error) {
+	f.asked, f.chain = credentialType, chain
+	return trust.Issuer{Name: "Test Provider"}, f.err
+}
+
+// presentPID answers a new PID session with a credential of issuer.
+func presentPID(t *testing.T, svc *Service, issuer testIssuerKey, status map[string]any) Result {
+	t.Helper()
+	holderPriv, holderPub := testHolderKey(t)
+	created, nonce := createSingleCredentialSession(t, svc)
+	presentation := buildSDJWTPresentation(t, issuer, sdJWTPresentationOpts{
+		vct:             "eu.europa.ec.eudi.pid.1",
+		claims:          map[string]any{"given_name": "Alex"},
+		holderPublicJWK: holderPub,
+		holderPrivKey:   holderPriv,
+		audience:        created.ClientID,
+		nonce:           nonce,
+		status:          status,
+	})
+	result, _, err := svc.HandleResponse(context.Background(), ResponseRequest{VPToken: presentation, State: created.State})
+	if err != nil {
+		t.Fatalf("HandleResponse returned a protocol error: %v", err)
+	}
+	return result
+}
+
+func TestHandleResponseChecksTheIssuer(t *testing.T) {
+	svc := newTestService(t)
+	issuers := svc.issuers.(*fakeIssuers)
+	issuer := newTestIssuerKey(t)
+
+	if result := presentPID(t, svc, issuer, nil); result.Status != StatusSuccess {
+		t.Fatalf("trusted issuer: %+v", result)
+	}
+	if issuers.asked != "eu.europa.ec.eudi.pid.1" || len(issuers.chain) != 1 || !bytes.Equal(issuers.chain[0].Raw, issuer.leafDER) {
+		t.Errorf("asked for %q with %d certificates", issuers.asked, len(issuers.chain))
+	}
+
+	issuers.err = trust.ErrNotTrusted
+	if result := presentPID(t, svc, issuer, nil); result.Status != StatusError || !strings.Contains(result.ErrorDescription, "not in the trusted list") {
+		t.Errorf("issuer not in the list: %+v", result)
+	}
+}
+
+func TestHandleResponseRefusesAStatusItCannotRead(t *testing.T) {
+	svc := newTestService(t)
+	for name, status := range map[string]map[string]any{
+		"no status_list":   {"other": "x"},
+		"uri not allowed":  {"status_list": map[string]any{"idx": 0, "uri": "http://issuer.example/status"}},
+		"idx not a number": {"status_list": map[string]any{"idx": "0", "uri": "https://issuer.example/status"}},
+	} {
+		if result := presentPID(t, svc, newTestIssuerKey(t), status); result.Status != StatusError || !strings.Contains(result.ErrorDescription, "status") {
+			t.Errorf("%s: %+v", name, result)
 		}
 	}
 }

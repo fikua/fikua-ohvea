@@ -33,7 +33,7 @@ func oidcS256Challenge(verifier string) string {
 func newTestVerifierService(t *testing.T, sessions *session.Store) *verifier.Service {
 	t.Helper()
 	signingKey := fikuacrypto.NewTestRequestSigningKey(t)
-	return verifier.NewService("https://verifier.test.fikua.internal", signingKey, sessions, verifier.ResponseModeDirectPost)
+	return verifier.NewService("https://verifier.test.fikua.internal", signingKey, sessions, verifier.ResponseModeDirectPost, nil)
 }
 
 // testBridge bundles a full oidcserver.Server (op.Provider + LoginHandler)

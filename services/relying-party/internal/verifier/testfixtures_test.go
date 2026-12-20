@@ -93,7 +93,8 @@ type sdJWTPresentationOpts struct {
 	badKBJWTAud   string
 	badKBJWTNonce string
 	skipKBJWT     bool
-	tamperClaim   string // if set, this claim's disclosure is dropped from the presentation after signing, without removing it from _sd
+	status        map[string]any // the issuer JWT's status claim, if set
+	tamperClaim   string         // if set, this claim's disclosure is dropped from the presentation after signing, without removing it from _sd
 }
 
 // buildSDJWTPresentation assembles a full "<issuer-jwt>~<disclosure>~...~<kb-jwt>"
@@ -136,16 +137,8 @@ func buildSDJWTPresentation(t *testing.T, issuer testIssuerKey, opts sdJWTPresen
 	if len(sdDigests) > 0 {
 		builder = builder.Claim("_sd", sdDigests).Claim("_sd_alg", "sha-256")
 	}
-	if opts.holderPublicJWK != nil {
-		holderJWKJSON, err := json.Marshal(opts.holderPublicJWK)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var holderJWKMap map[string]any
-		if err := json.Unmarshal(holderJWKJSON, &holderJWKMap); err != nil {
-			t.Fatal(err)
-		}
-		builder = builder.Claim("cnf", map[string]any{"jwk": holderJWKMap})
+	for name, value := range issuerClaims(t, opts) {
+		builder = builder.Claim(name, value)
 	}
 	token, err := builder.Build()
 	if err != nil {
@@ -207,6 +200,27 @@ func buildSDJWTPresentation(t *testing.T, issuer testIssuerKey, opts sdJWTPresen
 	}
 
 	return string(sb) + string(kbSigned)
+}
+
+// issuerClaims are the issuer JWT's optional claims: cnf and status.
+func issuerClaims(t *testing.T, opts sdJWTPresentationOpts) map[string]any {
+	t.Helper()
+	claims := map[string]any{}
+	if opts.status != nil {
+		claims["status"] = opts.status
+	}
+	if opts.holderPublicJWK != nil {
+		raw, err := json.Marshal(opts.holderPublicJWK)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var holder map[string]any
+		if err := json.Unmarshal(raw, &holder); err != nil {
+			t.Fatal(err)
+		}
+		claims["cnf"] = map[string]any{"jwk": holder}
+	}
+	return claims
 }
 
 // tampeMatch is a tiny helper so the zero-value ("") tamperClaim never

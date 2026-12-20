@@ -16,6 +16,7 @@ import (
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oidcserver"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/trust"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 )
 
@@ -88,5 +89,17 @@ func loadVerifier(cfg config.Config, sessions *session.Store) (*verifier.Service
 	}
 	slog.Info("verifier ready", "kid", signingKey.KID())
 
-	return verifier.NewService(cfg.VerifierBaseURL, signingKey, sessions, ""), nil
+	issuers, err := trust.New(trust.Config{
+		RegistryURL:     cfg.RegistryURL,
+		ListSignerFile:  cfg.ListSignerFile,
+		TestIssuersFile: cfg.TestIssuersFile,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if n := issuers.TestIssuers(); n > 0 {
+		slog.Warn("test issuers are accepted besides the trusted lists", "count", n, "file", cfg.TestIssuersFile)
+	}
+
+	return verifier.NewService(cfg.VerifierBaseURL, signingKey, sessions, "", issuers), nil
 }

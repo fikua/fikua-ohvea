@@ -20,7 +20,7 @@ import (
 func newTestServerWithVerifier(t *testing.T) *httptest.Server {
 	t.Helper()
 	sessions := session.NewStore()
-	verifierService := verifier.NewService(testBaseURL, fikuacrypto.NewTestRequestSigningKey(t), sessions, verifier.ResponseModeDirectPost)
+	verifierService := verifier.NewService(testBaseURL, fikuacrypto.NewTestRequestSigningKey(t), sessions, verifier.ResponseModeDirectPost, nil)
 
 	mux := http.NewServeMux()
 	httpapi.NewHandler(verifierService).Routes(mux)

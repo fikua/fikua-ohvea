@@ -49,8 +49,7 @@ func failf(format string, args ...any) error {
 //  1. DeviceResponse structure: version 1.0, status OK, at least one
 //     Document;
 //  2. issuerAuth's COSE_Sign1 signature against its x5chain leaf, and that
-//     chain's own integrity (see validateCertChain on why no trust anchor
-//     is pinned);
+//     chain's own integrity, then checkIssuer;
 //  3. MSO version and digestAlgorithm, and docType agreement across the
 //     Document, the MSO, and the docType the DCQL query asked for;
 //  4. every disclosed IssuerSignedItem's digest against MSO.valueDigests;
@@ -61,9 +60,10 @@ func failf(format string, args ...any) error {
 //
 // vpToken is the base64url DeviceResponse as it arrived. encJWKThumbprint
 // is the raw RFC 7638 thumbprint of the response-encryption key for an
-// encrypted response, nil otherwise. trustAnchor pins the issuer chain when
-// non-nil.
-func Verify(vpToken, expectedDocType, clientID, nonce string, encJWKThumbprint []byte, responseURI string, trustAnchor *x509.Certificate) (map[string]any, error) {
+// encrypted response, nil otherwise. checkIssuer says whether the issuer
+// chain (leaf first) is trusted for the docType asked for; its error refuses
+// the presentation.
+func Verify(vpToken, expectedDocType, clientID, nonce string, encJWKThumbprint []byte, responseURI string, checkIssuer func(chain []*x509.Certificate) error) (map[string]any, error) {
 	document, err := parseSingleDocument(vpToken)
 	if err != nil {
 		return nil, err
@@ -79,7 +79,7 @@ func Verify(vpToken, expectedDocType, clientID, nonce string, encJWKThumbprint [
 		return nil, err
 	}
 
-	mso, err := verifyIssuerAuthAndExtractMSO(issuerSigned, trustAnchor)
+	mso, err := verifyIssuerAuthAndExtractMSO(issuerSigned, checkIssuer)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func parseSingleDocument(vpToken string) (map[string]any, error) {
 // verifyIssuerAuthAndExtractMSO verifies issuerAuth's signature and its
 // certificate chain, then unwraps the MobileSecurityObject from the
 // tag-24-wrapped payload.
-func verifyIssuerAuthAndExtractMSO(issuerSigned map[string]any, trustAnchor *x509.Certificate) (map[string]any, error) {
+func verifyIssuerAuthAndExtractMSO(issuerSigned map[string]any, checkIssuer func(chain []*x509.Certificate) error) (map[string]any, error) {
 	rawIssuerAuth, ok := issuerSigned["issuerAuth"]
 	if !ok {
 		return nil, failf("issuerSigned missing issuerAuth")
@@ -163,8 +163,11 @@ func verifyIssuerAuthAndExtractMSO(issuerSigned map[string]any, trustAnchor *x50
 	if err != nil {
 		return nil, failf("issuerAuth signature is invalid: %v", err)
 	}
-	if err := validateCertChain(chain, trustAnchor); err != nil {
+	if err := validateCertChain(chain); err != nil {
 		return nil, failf("issuer certificate chain invalid: %v", err)
+	}
+	if err := checkIssuer(chain); err != nil {
+		return nil, err
 	}
 
 	// payload = #6.24(bstr .cbor MobileSecurityObject)
