@@ -42,7 +42,7 @@
         document.documentElement.lang = lang;
         document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
         document.title = 'Fikua Ohvea — ' + t('hero.title');
-        document.querySelector('a[href^="https://ohvea.fikua.com"]').href = 'https://ohvea.fikua.com/?lang=' + lang;
+        document.querySelector('a[href^="https://ohvea.fikua.com"]').href = 'https://ohvea.fikua.com/?lang=' + encodeURIComponent(lang);
     }
 
     const select = document.getElementById('lang');
