@@ -1,6 +1,6 @@
 # Cloudflare Workers, static assets only (fikua-docs ADR 0008 and the frontend
 # exception of ADR 0019): every frontend is served from Cloudflare, every
-# backend from the VPS. No Worker code: Cloudflare serves public/ from its edge.
+# backend from the VPS. No Worker code: build.js writes dist/ and Cloudflare serves it from its edge.
 #
 # Deployed by the CI of this monorepo (.github/workflows/ci.yml) with the
 # shared workflow worker-deploy.yml, which runs `wrangler deploy` here.
@@ -12,4 +12,5 @@ routes = [
 ]
 
 [assets]
-directory = "./public"
+directory = "./dist"
+not_found_handling = "404-page"

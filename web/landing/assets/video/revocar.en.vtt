@@ -1,0 +1,13 @@
+WEBVTT
+
+00:00.000 --> 00:04.613
+The operator sees the credentials it has issued.
+
+00:04.613 --> 00:09.412
+It revokes one.
+
+00:09.412 --> 00:19.825
+The person presents it again.
+
+00:19.825 --> 00:24.367
+The verifier checks the status list and refuses it.
