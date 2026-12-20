@@ -3,6 +3,7 @@ package issuance
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -90,5 +91,39 @@ func testPurge(t *testing.T, s purgeStore) {
 
 	if _, _, ok := s.FindByRecordID(issued); !ok {
 		t.Error("the issued credential lost its status list entry: it cannot be revoked")
+	}
+}
+
+type countingPurger struct {
+	calls chan time.Time
+	err   error
+}
+
+func (p countingPurger) PurgeSubjectData(_ context.Context, _, createdBefore time.Time) (int64, error) {
+	p.calls <- createdBefore
+	return 1, p.err
+}
+
+// The first purge runs at the start, and an error does not stop the loop.
+func TestPurgeLoopPurgesAtOnceAndEndsWithItsContext(t *testing.T) {
+	for _, err := range []error{nil, errors.New("database down")} {
+		ctx, cancel := context.WithCancel(context.Background())
+		p := countingPurger{calls: make(chan time.Time, 1), err: err}
+		done := make(chan struct{})
+		go func() { PurgeLoop(ctx, p); close(done) }()
+		select {
+		case before := <-p.calls:
+			if age := time.Since(before); age > SubjectDataLimit || age < SubjectDataLimit-2*purgeInterval {
+				t.Errorf("the purge covers data older than %s", age)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("no purge at the start")
+		}
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("the loop did not end with its context")
+		}
 	}
 }

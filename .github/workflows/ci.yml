@@ -52,7 +52,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: fikua/fikua-platform-ci-workflows/.github/workflows/sonar.yml@07c053a221cd7fe6b9f6d21a36010d98131da80a  # v1.5.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/sonar.yml@a12adf800eb4022947e0108d50ffcbf355300098  # v2.2.0
+    with:
+      # The stores' tests run against PostgreSQL, so their code counts as covered.
+      postgres: true
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
