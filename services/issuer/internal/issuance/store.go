@@ -4,6 +4,7 @@
 package issuance
 
 import (
+	"context"
 	"sort"
 	"sync"
 	"time"
@@ -52,7 +53,7 @@ func NewStore() *Store {
 // Create inserts a new Record, defaulting credentialData to "{}" if empty.
 func (s *Store) Create(credentialType, credentialData, sourceType, sourceRef string) Record {
 	if credentialData == "" {
-		credentialData = "{}"
+		credentialData = noData
 	}
 	now := time.Now()
 	rec := Record{
@@ -243,4 +244,27 @@ func (s *Store) AllEntries() (map[int64]uint8, error) {
 		out[idx] = v
 	}
 	return out, nil
+}
+
+// PurgeSubjectData implements SubjectDataPurger.
+func (s *Store) PurgeSubjectData(_ context.Context, issuedBefore, createdBefore time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var purged int64
+	for id, rec := range s.records {
+		old := rec.CreatedAt.Before(createdBefore)
+		if !old && (rec.Status != statusIssued || !rec.UpdatedAt.Before(issuedBefore)) {
+			continue
+		}
+		if rec.CredentialData != noData {
+			purged++
+			rec.CredentialData = noData
+			s.records[id] = rec
+		}
+		if _, _, hasEntry := s.FindByRecordID(id); old && rec.Status != statusIssued && !hasEntry {
+			delete(s.records, id)
+			delete(s.byIssuerState, rec.IssuerState)
+		}
+	}
+	return purged, nil
 }

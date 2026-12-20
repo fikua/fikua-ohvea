@@ -81,6 +81,8 @@ func main() {
 		telemetry.Fatal("issuance store not ready", "startup.database", err)
 	}
 
+	go issuance.PurgeLoop(context.Background(), issuances)
+
 	// The OAuth 2.0 Authorization Server runs in this process, so access
 	// tokens are verified against its public key and revocation denylist
 	// directly — see internal/accesstoken.
