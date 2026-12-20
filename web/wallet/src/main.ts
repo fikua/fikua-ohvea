@@ -1370,14 +1370,6 @@ async function init(): Promise<void> {
 
     const params = new URLSearchParams(window.location.search);
 
-    // Handle passkey reset
-    if (params.get('reset') === 'passkey') {
-        localStorage.removeItem(PASSKEY_KEY);
-        localStorage.removeItem(USER_KEY);
-        sessionStorage.removeItem(SESSION_KEY);
-        window.history.replaceState({}, '', window.location.pathname);
-    }
-
     // Handle auth code callback
     if (params.get('code') && hasSession()) {
         const handled = await handleAuthCallback(params);

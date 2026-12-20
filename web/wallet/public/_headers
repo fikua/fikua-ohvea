@@ -1,0 +1,11 @@
+# Response headers set by Cloudflare Workers static assets (wrangler.toml).
+# - connect-src https: the wallet calls any issuer, authorization server or
+#   verifier that an offer or a request names.
+# - worker-src blob: qr-scanner starts its decoder from a blob: URL.
+# - style-src-attr: qr-scanner draws its overlay with style attributes.
+# - No unsafe-eval: cbor-x tries new Function once, then uses its slower reader.
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
