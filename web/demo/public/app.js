@@ -35,29 +35,30 @@
         return 'en';
     }
 
-    let lang = initialLang();
+    const lang = initialLang();
     const t = (key) => (TEXTS[lang] && TEXTS[lang][key]) ?? TEXTS.en[key] ?? key;
 
     function applyTexts() {
         document.documentElement.lang = lang;
         document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
         document.title = 'Fikua Ohvea — ' + t('hero.title');
-        // The legal texts of Ohvea, in the language of the page (web/landing/legal.js).
-        const notice = { ca: 'avis-legal', es: 'aviso-legal', en: 'legal-notice' };
+        document.querySelectorAll('[data-i18n-label]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nLabel)); });
+        // Links in the language of the page. The legal texts are in web/landing/legal.js.
+        const code = LANGS.find(l => l === lang) || 'en';
+        const notice = { ca: 'avis-legal', es: 'aviso-legal', en: 'legal-notice' }[code];
+        const projects = { ca: 'projectes', es: 'proyectos', en: 'projects' }[code];
+        const ohvea = { home: `https://ohvea.fikua.com/${code}/`, wallet: `https://ohvea-wallet.fikua.com/?lang=${code}`, fikua: `https://fikua.com/${code}/${projects}/` };
+        document.querySelectorAll('[data-ohvea]').forEach(a => { a.href = ohvea[a.dataset.ohvea]; });
         document.querySelectorAll('[data-legal]').forEach(a => {
-            const code = LANGS.find(l => l === lang) || 'en';
-            a.href = a.dataset.legal === 'notice' ? `https://fikua.com/${code}/${notice[code]}/` : `https://ohvea.fikua.com/${code}/legal/${a.dataset.legal}/`;
+            a.href = a.dataset.legal === 'notice' ? `https://fikua.com/${code}/${notice}/` : `https://ohvea.fikua.com/${code}/legal/${a.dataset.legal}/`;
         });
-        document.querySelector('[data-i18n="footer.sandbox"]').href = 'https://ohvea.fikua.com/?lang=' + encodeURIComponent(lang);
+        document.querySelectorAll('[data-lang]').forEach(a => {
+            const params = new URLSearchParams(location.search);
+            params.set('lang', a.dataset.lang);
+            a.href = '/?' + params;
+            if (a.dataset.lang === code) a.setAttribute('aria-current', 'true');
+        });
     }
-
-    const select = document.getElementById('lang');
-    select.value = lang;
-    select.addEventListener('change', () => {
-        lang = select.value;
-        localStorage.setItem(LANG_KEY, lang);
-        render();
-    });
 
     // --- Helpers
     function el(tag, attrs, ...children) {
@@ -160,6 +161,7 @@
             params.delete('login_error');
             history.replaceState(null, '', '/?' + params.toString());
         }
+        applyTexts(); // the session can take a while
         if (c) await loadSession(c);
         render();
     })();

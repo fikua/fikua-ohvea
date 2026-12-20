@@ -6,23 +6,19 @@
     <title>Fikua Ohvea — EUDI Wallet use cases</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="brand/brand.css">
 </head>
 <body>
     <nav class="nav">
         <div class="nav-inner">
             <a href="/" class="nav-brand">
-                <span class="nav-logo">F</span>
+                <img class="nav-logo" src="favicon.svg" alt="" width="28" height="28">
                 <span class="nav-name">Fikua Ohvea</span>
-                <span class="nav-tag" data-i18n="nav.tag">Demo</span>
+                <span class="nav-label" data-i18n="nav.tag">Demo</span>
             </a>
-            <label class="lang">
-                <span class="visually-hidden" data-i18n="nav.language">Language</span>
-                <select id="lang">
-                    <option value="ca">Català</option>
-                    <option value="es">Castellano</option>
-                    <option value="en">English</option>
-                </select>
-            </label>
+            <div class="nav-links">
+                <a class="btn btn-accent" data-ohvea="wallet" data-i18n="nav.wallet">Open the wallet</a>
+            </div>
         </div>
     </nav>
 
@@ -70,16 +66,24 @@
         </section>
     </main>
 
-    <footer class="footer">
-        <p>Fikua Ohvea · <a href="https://ohvea.fikua.com" data-i18n="footer.sandbox">EUDI Wallet sandbox</a></p>
-        <p data-i18n="footer.test">Every credential is a test and has no legal value. Use invented data only.</p>
-        <p class="legal">
-            <a data-legal="privacy" data-i18n="legal.privacy">Privacy</a>
-            <a data-legal="terms" data-i18n="legal.terms">Terms of use</a>
-            <a data-legal="cookies" data-i18n="legal.cookies">Cookies</a>
-            <a data-legal="licenses" data-i18n="legal.licenses">Licences</a>
-            <a data-legal="notice" data-i18n="legal.notice">Legal notice</a>
-        </p>
+    <footer class="foot">
+        <div class="foot-inner">
+            <p data-i18n="footer.test">Every credential is a test and has no legal value. Use invented data only.</p>
+            <span><a data-ohvea="home">Fikua Ohvea</a> · <span data-i18n="footer.by">a project by</span> <a data-ohvea="fikua">Fikua</a></span>
+            <nav data-i18n-label="legal.label" aria-label="Legal texts">
+                <a data-legal="notice" data-i18n="legal.notice">Legal notice</a>
+                <a data-legal="privacy" data-i18n="legal.privacy">Privacy</a>
+                <a data-legal="terms" data-i18n="legal.terms">Terms of use</a>
+                <a data-legal="cookies" data-i18n="legal.cookies">Cookies</a>
+                <a data-legal="licenses" data-i18n="legal.licenses">Licences</a>
+                <a href="mailto:hola@fikua.com">hola@fikua.com</a>
+            </nav>
+            <nav data-i18n-label="nav.language" aria-label="Language">
+                <a data-lang="ca" lang="ca" hreflang="ca">Català</a>
+                <a data-lang="es" lang="es" hreflang="es">Español</a>
+                <a data-lang="en" lang="en" hreflang="en">English</a>
+            </nav>
+        </div>
     </footer>
 
     <script src="i18n.js"></script>

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { initI18n, pickLang, setLang, t, tr, translateDom } from './i18n';
 
 // What is the same in every language.
-const NOT_TRANSLATED = ['F', 'Fikua Ohvea', '×', 'Català', 'Español', 'English', 'openid-credential-offer://?credential_offer=...'];
+const NOT_TRANSLATED = ['Fikua', 'Fikua Ohvea', '·', 'hola@fikua.com', '×', 'Català', 'Español', 'English', 'openid-credential-offer://?credential_offer=...'];
 
 describe('pickLang', () => {
     it('prefers the link, then the saved language, then the browser', () => {
@@ -59,12 +59,13 @@ describe('texts', () => {
 describe('initI18n', () => {
     it('translates the page and links the legal texts in its language', () => {
         localStorage.setItem('ohvea-lang', 'es');
-        document.body.innerHTML = '<select class="lang-select"><option value="ca"></option><option value="es"></option></select>'
-            + '<a data-legal="privacy">Privacy</a><a data-legal="notice">Legal notice</a>';
+        document.body.innerHTML = '<a data-link="privacy">Privacy</a><a data-link="notice">Legal notice</a><a data-link="fikua">Fikua</a>'
+            + '<a data-lang="ca">Català</a><a data-lang="es">Español</a>';
         initI18n();
-        const [privacy, notice] = document.querySelectorAll('a');
+        const [privacy, notice, fikua] = document.querySelectorAll('a');
         expect([privacy.textContent, privacy.href]).toEqual(['Privacidad', 'https://ohvea.fikua.com/es/legal/privacy/']);
         expect([notice.textContent, notice.href]).toEqual(['Aviso legal', 'https://fikua.com/es/aviso-legal/']);
-        expect(document.querySelector('select')!.value).toBe('es');
+        expect(fikua.href).toBe('https://fikua.com/es/proyectos/');
+        expect(document.querySelector('[aria-current]')!.textContent).toBe('Español');
     });
 });

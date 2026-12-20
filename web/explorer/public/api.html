@@ -6,13 +6,14 @@
     <title>APIs — Fikua Ohvea explorer</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/brand/brand.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.17.14/swagger-ui.min.css" integrity="sha384-+R8fx41ke61Yq4+j30C8Uh8fbNUEGy8Le9lzVmeMfiUNd+H3q8gN7qW9LM3rbesj" crossorigin="anonymous" referrerpolicy="no-referrer">
 </head>
 <body>
     <nav class="nav">
         <div class="nav-inner">
             <a href="/" class="nav-brand">
-                <span class="nav-logo">F</span>
+                <img class="nav-logo" src="/favicon.svg" alt="" width="28" height="28">
                 <span class="nav-name">Fikua Ohvea</span>
                 <span class="nav-label">Explorer</span>
             </a>
@@ -25,6 +26,20 @@
         <p id="spec-link" class="muted"></p>
         <div id="swagger-ui"></div>
     </main>
+    <footer class="foot">
+        <div class="foot-inner">
+            <p>Sandbox: every credential is a test and has no legal value.</p>
+            <span>Fikua Ohvea · a project by <a href="https://fikua.com/en/projects/">Fikua</a></span>
+            <nav aria-label="Legal texts">
+                <a href="https://fikua.com/en/legal-notice/">Legal notice</a>
+                <a href="https://ohvea.fikua.com/en/legal/privacy/">Privacy</a>
+                <a href="https://ohvea.fikua.com/en/legal/terms/">Terms of use</a>
+                <a href="https://ohvea.fikua.com/en/legal/cookies/">Cookies</a>
+                <a href="https://ohvea.fikua.com/en/legal/licenses/">Licences</a>
+                <a href="mailto:hola@fikua.com">hola@fikua.com</a>
+            </nav>
+        </div>
+    </footer>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.17.14/swagger-ui-bundle.min.js" integrity="sha384-5zikP7B6JemcHcJalIiFMnUirmSVBr3lZ85ClVPXO7mamWuqUixgyCMUPcKKfZLk" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
     <script src="/common.js"></script>
     <script src="/api.js"></script>

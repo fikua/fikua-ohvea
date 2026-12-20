@@ -16,7 +16,7 @@
             --danger-subtle: rgba(239, 68, 68, 0.1);
             --radius: 8px;
             --radius-lg: 12px;
-            --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+            --font: system-ui, sans-serif;
             --mono: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace;
         }
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -25,12 +25,10 @@
             background: var(--bg);
             color: var(--text);
             line-height: 1.6;
-            min-height: 100vh;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 1.5rem;
         }
+        .nav { background: var(--surface); border-bottom: 1px solid var(--border); }
+        .nav-brand { color: var(--heading); }
+        main { display: flex; justify-content: center; padding: 4rem 1.5rem; }
         .card {
             max-width: 480px;
             width: 100%;
@@ -73,15 +71,41 @@
             word-break: break-word;
         }
     </style>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <link rel="stylesheet" href="/static/brand/brand.css">
 </head>
 <body>
-    <div class="card">
+    <nav class="nav">
+        <div class="nav-inner">
+            <span class="nav-brand">
+                <img class="nav-logo" src="/static/favicon.svg" alt="" width="28" height="28">
+                <span class="nav-name">Fikua Ohvea</span>
+                <span class="nav-label">Error</span>
+            </span>
+        </div>
+    </nav>
+
+    <main><div class="card">
         <div class="icon">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
         </div>
         <h1>Authorization Error</h1>
         <p>The authorization request could not be completed.</p>
         <code>{{.Code}}: {{.Description}}</code>
-    </div>
+    </div></main>
+    <footer class="foot">
+        <div class="foot-inner">
+            <p>Sandbox: every credential is a test and has no legal value.</p>
+            <span>Fikua Ohvea · a project by <a href="https://fikua.com/en/projects/">Fikua</a></span>
+            <nav aria-label="Legal texts">
+                <a href="https://fikua.com/en/legal-notice/">Legal notice</a>
+                <a href="https://ohvea.fikua.com/en/legal/privacy/">Privacy</a>
+                <a href="https://ohvea.fikua.com/en/legal/terms/">Terms of use</a>
+                <a href="https://ohvea.fikua.com/en/legal/cookies/">Cookies</a>
+                <a href="https://ohvea.fikua.com/en/legal/licenses/">Licences</a>
+                <a href="mailto:hola@fikua.com">hola@fikua.com</a>
+            </nav>
+        </div>
+    </footer>
 </body>
 </html>
