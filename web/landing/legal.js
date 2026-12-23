@@ -1,14 +1,16 @@
 // The third-party licences of the Ohvea sites. The other legal texts of Ohvea
 // are at fikua.com (fikua-website legal/ohvea; fikua-docs docs/legal/README.md):
 // the footer links to them, and their old addresses here redirect (build.js).
-const DATE = '2026-12-20';
+const DATE = '2026-12-23';
 
 const table = (head, rows) => `<div class="tbl"><table><thead><tr>${head.map(h => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => (i ? `<td>${c}</td>` : `<th scope="row">${c}</th>`)).join('')}</tr>`).join('')}</tbody></table></div>`;
 
 
 const LICENSES = [
   ['Geist', 'SIL OFL 1.1', 'https://ohvea.fikua.com/assets/fonts/Geist-OFL.txt'],
-  ['cbor-x, jose, qr-scanner, workbox', 'MIT', 'https://ohvea-wallet.fikua.com/licenses.txt'],
+  ['@peculiar/x509, cbor-x, jose, qr-scanner, tsyringe, workbox', 'MIT', 'https://ohvea-wallet.fikua.com/licenses.txt'],
+  ['reflect-metadata', 'Apache 2.0', 'https://ohvea-wallet.fikua.com/licenses.txt'],
+  ['asn1js, tslib', 'BSD-3-Clause, 0BSD', 'https://ohvea-wallet.fikua.com/licenses.txt'],
 ];
 const licenseTable = (head, see) => table(head, LICENSES.map(([name, id, url]) => [name, id, `<a href="${url}">${see}</a>`]));
 

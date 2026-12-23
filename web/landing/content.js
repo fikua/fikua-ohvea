@@ -81,7 +81,7 @@ const TEXTS = {
     missing: {
       title: 'Què hi falta per ser com l\'ecosistema real',
       items: [
-        'La cartera no mira encara si qui demana les dades és de fiar. El verificador sí que mira si l\'emissor és a la llista de confiança.',
+        'La cartera no comprova encara la credencial que rep, ni si l\'emissor és de fiar. Sí que mira si qui demana les dades és a la llista de confiança.',
         'Ningú no comprova la identitat: les dades s\'escriuen a mà.',
         'Les claus són al navegador, no en un element segur.',
         'Ningú no emet encara els certificats que diuen què pot demanar cada servei.',
@@ -169,7 +169,7 @@ const TEXTS = {
     missing: {
       title: 'Qué falta para ser como el ecosistema real',
       items: [
-        'La cartera no mira todavía si quien pide los datos es de fiar. El verificador sí mira si el emisor está en la lista de confianza.',
+        'La cartera no comprueba todavía la credencial que recibe, ni si el emisor es de fiar. Sí mira si quien pide los datos está en la lista de confianza.',
         'Nadie comprueba la identidad: los datos se escriben a mano.',
         'Las claves están en el navegador, no en un elemento seguro.',
         'Nadie emite todavía los certificados que dicen qué puede pedir cada servicio.',
@@ -257,7 +257,7 @@ const TEXTS = {
     missing: {
       title: 'What is missing to be like the real ecosystem',
       items: [
-        'The wallet does not check yet whether the one asking for the data can be trusted. The verifier does look up the issuer in the trust list.',
+        'The wallet does not check yet the credential it receives, or whether its issuer can be trusted. It does look up the one asking for the data in the trust list.',
         'Nobody checks the identity: the data is written by hand.',
         'The keys are in the browser, not in a secure element.',
         'Nobody issues yet the certificates that say what each service may ask for.',
