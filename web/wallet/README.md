@@ -48,6 +48,15 @@ query instead:
 If the holder has not signed in yet, the wallet keeps the request and opens
 it after the sign-in.
 
+## Who can ask for data
+
+The wallet answers only a signed request (HAIP, `x509_hash`) whose access
+certificate comes from a CA of the trusted list of access certificate
+providers (`src/trust.ts`). It shows the name in that certificate. If a check
+fails, or the list is not available, it says that the request is not
+trustworthy and sends nothing. It does not check yet whether the certificate
+is revoked.
+
 ## Configuration (build time)
 
 The hosts are fixed when the wallet is built (Vite `import.meta.env`):
@@ -56,6 +65,7 @@ The hosts are fixed when the wallet is built (Vite `import.meta.env`):
 |---|---|---|
 | `VITE_ISSUER_BASE` | `https://ohvea-issuer.fikua.com` | Credential Issuer the wallet talks to when no offer names one |
 | `VITE_WALLET_PROVIDER_BASE` | `https://ohvea-wallet-provider.fikua.com` | Wallet Provider that issues the WIA (`/wallet-provider/issue-wia`) |
+| `VITE_ACCESS_CA_LIST_URL` | `https://ohvea-trust.fikua.com/lote/access-certificate-providers` | Trusted list (LoTE) of the CAs of access certificates. Its signer must be `src/list-signer.ts` |
 
 ## Local development
 
