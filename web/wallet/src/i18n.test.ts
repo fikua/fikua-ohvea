@@ -63,7 +63,7 @@ describe('initI18n', () => {
             + '<a data-lang="ca">Català</a><a data-lang="es">Español</a>';
         initI18n();
         const [privacy, notice, fikua] = document.querySelectorAll('a');
-        expect([privacy.textContent, privacy.href]).toEqual(['Privacidad', 'https://ohvea.fikua.com/es/legal/privacy/']);
+        expect([privacy.textContent, privacy.href]).toEqual(['Privacidad', 'https://fikua.com/es/legal/ohvea/privacy/']);
         expect([notice.textContent, notice.href]).toEqual(['Aviso legal', 'https://fikua.com/es/aviso-legal/']);
         expect(fikua.href).toBe('https://fikua.com/es/proyectos/');
         expect(document.querySelector('[aria-current]')!.textContent).toBe('Español');

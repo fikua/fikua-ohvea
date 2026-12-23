@@ -319,7 +319,7 @@ const FIKUA_PATHS: Record<Lang, { notice: string; projects: string }> = {
     en: { notice: 'legal-notice', projects: 'projects' },
 };
 
-/** Points the footer to the pages in the language of the wallet (legal texts: web/landing/legal.js). */
+/** Points the footer to the pages in the language of the wallet: the legal texts at fikua.com, the licences on the landing page. */
 function linkFooter(): void {
     const fikua = `https://fikua.com/${lang}/`;
     const ohvea = `https://ohvea.fikua.com/${lang}/`;
@@ -330,7 +330,7 @@ function linkFooter(): void {
     };
     document.querySelectorAll<HTMLAnchorElement>('[data-link]').forEach(a => {
         const page = a.dataset.link!;
-        a.href = urls[page] ?? `${ohvea}legal/${page}/`;
+        a.href = urls[page] ?? (page === 'licenses' ? `${ohvea}legal/licenses/` : `${fikua}legal/ohvea/${page}/`);
     });
     document.querySelector(`[data-lang="${lang}"]`)?.setAttribute('aria-current', 'true');
 }

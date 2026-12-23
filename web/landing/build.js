@@ -9,6 +9,9 @@ const LANGS = { ca: 'Català', es: 'Español', en: 'English' };
 const { TEXTS, CONFORMANCE } = require('./content.js');
 const { LEGAL } = require('./legal.js');
 
+// The legal texts of Ohvea at fikua.com, in footer order.
+const FIKUA_LEGAL = ['privacy', 'terms', 'cookies'];
+
 // No inline script or style: the policy needs no hashes.
 const HEADERS = `/*
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
@@ -69,7 +72,8 @@ ${main}  <footer class="foot">
       <span>${t.foot.by} <a href="https://fikua.com/${lang}/${t.foot.projectsPath}/">Fikua</a></span>
       <nav aria-label="${t.foot.legal}">
         <a href="${LEGAL[lang].notice[1]}">${LEGAL[lang].notice[0]}</a>
-        ${Object.entries(LEGAL[lang].docs).map(([id, [name]]) => `<a href="/${lang}/legal/${id}/">${name}</a>`).join('\n        ')}
+        ${FIKUA_LEGAL.map(id => `<a href="https://fikua.com/${lang}/legal/ohvea/${id}/">${t.foot[id]}</a>`).join('\n        ')}
+        <a href="/${lang}/legal/licenses/">${LEGAL[lang].docs.licenses[0]}</a>
         <a href="mailto:hola@fikua.com">hola@fikua.com</a>
       </nav>
       <nav aria-label="${t.foot.language}">${languages}</nav>
@@ -210,6 +214,8 @@ for (const lang of Object.keys(LANGS)) {
   }
 }
 fs.writeFileSync(path.join(DIST, '_headers'), HEADERS);
+// The legal texts moved to fikua.com: the old addresses keep working.
+fs.writeFileSync(path.join(DIST, '_redirects'), Object.keys(LANGS).flatMap(l => FIKUA_LEGAL.map(id => `/${l}/legal/${id}/ https://fikua.com/${l}/legal/ohvea/${id}/ 301`)).join('\n') + '\n');
 fs.writeFileSync(path.join(DIST, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${SITE_URL}/sitemap.xml\n`);
 fs.writeFileSync(path.join(DIST, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${Object.keys(LANGS).map(l => `  <url><loc>${SITE_URL}/${l}/</loc></url>`).join('\n')}\n</urlset>\n`);
 console.log('Built ohvea.fikua.com to dist/');

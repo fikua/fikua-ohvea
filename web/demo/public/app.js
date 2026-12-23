@@ -43,14 +43,14 @@
         document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
         document.title = 'Fikua Ohvea — ' + t('hero.title');
         document.querySelectorAll('[data-i18n-label]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nLabel)); });
-        // Links in the language of the page. The legal texts are in web/landing/legal.js.
+        // Links in the language of the page. The legal texts are at fikua.com (fikua-website legal/ohvea); the licences, on the landing page.
         const code = LANGS.find(l => l === lang) || 'en';
         const notice = { ca: 'avis-legal', es: 'aviso-legal', en: 'legal-notice' }[code];
         const projects = { ca: 'projectes', es: 'proyectos', en: 'projects' }[code];
         const ohvea = { home: `https://ohvea.fikua.com/${code}/`, wallet: `https://ohvea-wallet.fikua.com/?lang=${code}`, fikua: `https://fikua.com/${code}/${projects}/` };
         document.querySelectorAll('[data-ohvea]').forEach(a => { a.href = ohvea[a.dataset.ohvea]; });
         document.querySelectorAll('[data-legal]').forEach(a => {
-            a.href = a.dataset.legal === 'notice' ? `https://fikua.com/${code}/${notice}/` : `https://ohvea.fikua.com/${code}/legal/${a.dataset.legal}/`;
+            a.href = a.dataset.legal === 'notice' ? `https://fikua.com/${code}/${notice}/` : (a.dataset.legal === 'licenses' ? `https://ohvea.fikua.com/${code}/legal/licenses/` : `https://fikua.com/${code}/legal/ohvea/${a.dataset.legal}/`);
         });
         document.querySelectorAll('[data-lang]').forEach(a => {
             const params = new URLSearchParams(location.search);
