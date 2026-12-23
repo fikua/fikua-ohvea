@@ -19,6 +19,7 @@ services/
   wallet-provider/        Wallet Provider: Wallet Instance Attestations
   attestation-registry/   Catalogue of Attestations (rulebooks, schemes, type metadata)
   trust-lists/            Scheme operator: builds, signs and publishes the Lists of Trusted Entities
+  registrar/              Registrar: publishes the register of wallet-relying parties (TS5). Not deployed yet
   demo/                   backend of the demo portal: the EUDI Wallet use cases
 web/
   wallet/                 Wallet Instance (web, Vite + PWA, on Cloudflare Workers)
@@ -91,6 +92,7 @@ Every service follows the Fikua observability convention (fikua-docs `conv-obser
 | relying-party | `presentation.request`, `presentation.verify` |
 | wallet-provider | `wallet_attestation.issue` |
 | trust-lists | `list.check` (timed) |
+| registrar | `register.read` |
 | attestation-registry | none: it only serves its catalogue (exception to OBS-09) |
 | demo | `pid_access.sign_in` |
 

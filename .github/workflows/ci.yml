@@ -75,6 +75,7 @@ jobs:
           - { image: fikua-ohvea-wallet-provider, context: ., dockerfile: services/wallet-provider/Dockerfile }
           - { image: fikua-ohvea-attestation-registry, context: ., dockerfile: services/attestation-registry/Dockerfile }
           - { image: fikua-ohvea-trust-lists, context: ., dockerfile: services/trust-lists/Dockerfile }
+          - { image: fikua-ohvea-registrar, context: ., dockerfile: services/registrar/Dockerfile }
           - { image: fikua-ohvea-demo, context: ., dockerfile: services/demo/Dockerfile }
           # Web apps build from their own folder.
           - { image: fikua-ohvea-cert, context: web/cert, dockerfile: web/cert/Dockerfile }

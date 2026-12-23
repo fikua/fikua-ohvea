@@ -1,6 +1,6 @@
 # Registrar: design
 
-Status: proposal, for review. Issue: #122. Nothing here is built yet.
+Status: approved on 2026-12-23. Issue: #122. Steps 1 and 2 are built; the service is not deployed.
 
 The registrar says who takes part in Ohvea, which services each entity has, what each service may issue, and what it may ask for. Everything in it is a simulation.
 
@@ -38,7 +38,7 @@ Not chosen: more routes in `trust-lists`. The scheme operator signs the lists an
 | `GET /wrp` | The entities that match every filter, with `limit` and `cursor` |
 | `GET /wrp/{identifier}` | One entity, or 404 |
 | `GET /wrp/{identifier}/services/{serviceIdentifier}` | One entity with only that service, or 404 |
-| `GET /wrp/check-intended-use` | Whether an active intended use covers the query |
+| `GET /wrp/check-intended-use` | Whether an intended use in force, of an active service, covers the query |
 | `GET /jwks` | The key that signs, for the header `x-jku-url` |
 | `GET /health` | As in the other services |
 
@@ -50,6 +50,8 @@ Not chosen: more routes in `trust-lists`. The scheme operator signs the lists an
 ### 4. Every answer is signed by a fictitious registrar
 
 A new entity, "Sandbox Registrar (TEST)", `NTRES-SANDBOXREG`, with its seal in Fikua Sign. The answers are compact JWS, ES256, `application/jwt`, with `iss`, `iat` and `data`, and `x5c` in the header.
+
+Fikua Sign signs the hash (`signHash`) and the service builds the JWS. With `signDoc` the header would have the critical member `sigT` of JAdES, and a common JWS library refuses a critical member that it does not know.
 
 A public API must not turn every request into a request to Fikua Sign. So:
 
