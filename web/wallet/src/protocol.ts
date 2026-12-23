@@ -345,7 +345,9 @@ export interface VerifiedRequest {
  * authenticated.
  */
 export async function fetchRequestObject(requestUri: string): Promise<VerifiedRequest> {
-    const res = await fetch(requestUri, { headers: { 'Accept': 'application/oauth-authz-req+jwt' } });
+    const res = await fetch(requestUri, {
+        headers: { 'Accept': 'application/oauth-authz-req+jwt' },
+    });
     if (!res.ok) throw new Error('Failed to fetch request object: ' + res.status);
 
     const verified = await verifySignedRequestObject((await res.text()).trim());

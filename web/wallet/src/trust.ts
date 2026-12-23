@@ -149,7 +149,7 @@ async function parseList(
     const { LoTE } = JSON.parse(new TextDecoder().decode(payload)) as LoteDocument;
 
     const nextUpdate = Date.parse(LoTE.ListAndSchemeInformation.NextUpdate);
-    if (!(now.getTime() < nextUpdate)) throw new Error('it has expired');
+    if (Number.isNaN(nextUpdate) || now.getTime() >= nextUpdate) throw new Error('it has expired');
     const anchors = (LoTE.TrustedEntitiesList ?? [])
         .flatMap(entity => entity.TrustedEntityServices.map(s => s.ServiceInformation))
         .filter(service => service.ServiceTypeIdentifier.endsWith('/Issuance'))

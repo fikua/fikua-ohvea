@@ -33,7 +33,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: fikua/fikua-platform-ci-workflows/.github/workflows/node-ci.yml@07c053a221cd7fe6b9f6d21a36010d98131da80a  # v1.5.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/node-ci.yml@54c2b74e13419fc3cb8a666e0cf5435ff4eec570  # fikua-platform-ci-workflows, fix/sonar-full-clone
     with:
       working-directory: web/wallet
       # npm run build runs tsc first, so it is also the typecheck.
