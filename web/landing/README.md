@@ -10,7 +10,7 @@ ecosystem. Served at **<https://ohvea.fikua.com>** from Cloudflare Workers
 .
 ├── build.js        writes dist/: /ca/, /es/, /en/, the root and _headers
 ├── content.js      the texts and the conformance results
-├── legal.js        privacy, terms, cookies and licences of every Ohvea site
+├── legal.js        third-party licences of the Ohvea sites
 ├── src/            style.css, root.js (language of the root page), root.html, 404.html
 ├── assets/         font (OFL), logo, pictures and videos with captions
 └── wrangler.toml   Cloudflare Workers configuration (custom domain ohvea.fikua.com)
@@ -23,9 +23,10 @@ ecosystem. Served at **<https://ohvea.fikua.com>** from Cloudflare Workers
 - **Facts.** The texts say what works and what is missing. They come from
   fikua-docs `docs/ohvea`. When a gap closes, or the weekly conformance run
   changes, change `content.js`.
-- **Legal texts.** `/<lang>/legal/{privacy,terms,cookies,licenses}/`, for the
-  wallet, the demo, the issuer and the portals too. A change in what a service
-  stores, or for how long, changes `legal.js`.
+- **Legal texts.** Privacy, terms and cookies of every Ohvea site are at
+  fikua.com (`fikua.com/<lang>/legal/ohvea/...`, fikua-website `legal/ohvea`).
+  The old addresses here redirect there (`_redirects`). Only the licences stay
+  here, at `/<lang>/legal/licenses/`.
 - **Brand.** Header, footer and order of the sections follow fikua-docs
   `docs/brand.md`, "Webs".
 - **Videos.** Recorded against the real services on a developer's machine, with
