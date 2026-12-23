@@ -17,6 +17,7 @@ import type {
     StoredCredential,
 } from './types';
 import { filterDisclosuresForPresentation } from './sdjwt';
+import { checkVerifier, UntrustedVerifierError, type Verifier } from './trust';
 import { CompactEncrypt, importJWK, importX509, compactVerify, type JWK } from 'jose';
 
 // =========================================================================
@@ -329,30 +330,28 @@ export function getPreAuthTxCode(grant: GrantInfo): PreAuthGrant['tx_code'] | un
 // OID4VP — Presentation
 // =========================================================================
 
+/** A presentation request, and the trusted relying party that signed it. */
+export interface VerifiedRequest {
+    authReq: Oid4vpAuthorizationRequest;
+    verifier: Verifier;
+}
+
 /**
  * Fetch the Authorization Request (Request Object) from the verifier.
  *
- * HAIP (request_method=request_uri_signed) serves a signed JAR: a compact JWS
- * (typ=oauth-authz-req+jwt) whose payload is the request parameters, with the
- * verifier's signing cert chain in the x5c header. We verify the JWS against
- * the leaf certificate in x5c and read the parameters from the payload. A
- * plain-JSON request object is still accepted for non-signed flows.
+ * Only a signed JAR is accepted (HAIP §5.1): a compact JWS with
+ * typ=oauth-authz-req+jwt, signed with the access certificate in its x5c
+ * header. Throws UntrustedVerifierError when the relying party cannot be
+ * authenticated.
  */
-export async function fetchRequestObject(requestUri: string): Promise<Oid4vpAuthorizationRequest> {
+export async function fetchRequestObject(requestUri: string): Promise<VerifiedRequest> {
     const res = await fetch(requestUri, {
-        headers: { 'Accept': 'application/oauth-authz-req+jwt, application/json' },
+        headers: { 'Accept': 'application/oauth-authz-req+jwt' },
     });
     if (!res.ok) throw new Error('Failed to fetch request object: ' + res.status);
 
-    const text = (await res.text()).trim();
-
-    let authReq: Oid4vpAuthorizationRequest;
-    if (isCompactJws(text)) {
-        authReq = await verifySignedRequestObject(text);
-    } else {
-        authReq = JSON.parse(text) as Oid4vpAuthorizationRequest;
-    }
-
+    const verified = await verifySignedRequestObject((await res.text()).trim());
+    const { authReq } = verified;
     if (authReq.response_type !== 'vp_token') {
         throw new Error('Unsupported response_type: ' + authReq.response_type);
     }
@@ -360,7 +359,7 @@ export async function fetchRequestObject(requestUri: string): Promise<Oid4vpAuth
     if (!authReq.response_uri || !authReq.nonce) {
         throw new Error('Missing required fields in authorization request');
     }
-    return authReq;
+    return verified;
 }
 
 /** True for a compact JWS (three base64url segments separated by dots). */
@@ -370,26 +369,25 @@ function isCompactJws(s: string): boolean {
 }
 
 /**
- * Verify a signed request object (JAR) against the leaf certificate in its x5c
- * header and return the request parameters from the payload. Throws if the x5c
- * is absent or the signature does not verify.
+ * Verify a signed request object (JAR): its signature with the leaf of x5c,
+ * and that leaf with the trusted list.
  */
-async function verifySignedRequestObject(jws: string): Promise<Oid4vpAuthorizationRequest> {
-    const protectedHeader = JSON.parse(
-        new TextDecoder().decode(base64urlToBytes(jws.split('.')[0])),
-    ) as { x5c?: string[]; alg?: string };
-
-    const x5c = protectedHeader.x5c;
-    if (!x5c || x5c.length === 0) {
-        throw new Error('Signed request object has no x5c certificate');
+async function verifySignedRequestObject(jws: string): Promise<VerifiedRequest> {
+    if (!isCompactJws(jws)) throw new UntrustedVerifierError('The request is not signed');
+    let x5c: string[];
+    let authReq: Oid4vpAuthorizationRequest;
+    try {
+        const header = JSON.parse(new TextDecoder().decode(base64urlToBytes(jws.split('.')[0]))) as { x5c?: string[] };
+        x5c = header.x5c ?? [];
+        // jose's importX509 expects a PEM; wrap the base64 DER from x5c[0] (leaf).
+        const leafKey = await importX509(derToPem(x5c[0]), 'ES256');
+        const { payload, protectedHeader } = await compactVerify(jws, leafKey, { algorithms: ['ES256'] });
+        if (protectedHeader.typ !== 'oauth-authz-req+jwt') throw new Error('wrong typ');
+        authReq = JSON.parse(new TextDecoder().decode(payload)) as Oid4vpAuthorizationRequest;
+    } catch {
+        throw new UntrustedVerifierError('The request is not signed with an access certificate');
     }
-
-    // jose's importX509 expects a PEM; wrap the base64 DER from x5c[0] (leaf).
-    const leafPem = derToPem(x5c[0]);
-    const leafKey = await importX509(leafPem, protectedHeader.alg ?? 'ES256');
-
-    const { payload } = await compactVerify(jws, leafKey);
-    return JSON.parse(new TextDecoder().decode(payload)) as Oid4vpAuthorizationRequest;
+    return { authReq, verifier: await checkVerifier(x5c, authReq.client_id) };
 }
 
 /** Decode a base64url segment to bytes. */

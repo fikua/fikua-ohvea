@@ -20,6 +20,11 @@ export const WALLET_BASE = location.origin;
 export const WALLET_PROVIDER_BASE =
     fromEnv(import.meta.env.VITE_WALLET_PROVIDER_BASE, 'https://ohvea-wallet-provider.fikua.com') + '/wallet-provider';
 
+// The trusted list (LoTE) of access certificate providers: the CAs whose
+// relying parties may ask this wallet for data (trust.ts).
+export const ACCESS_CA_LIST_URL =
+    fromEnv(import.meta.env.VITE_ACCESS_CA_LIST_URL, 'https://ohvea-trust.fikua.com/lote/access-certificate-providers');
+
 export const DB_NAME = 'fikua-wallet';
 export const DB_VERSION = 1;
 export const STORE_CREDENTIALS = 'credentials';

@@ -26,6 +26,7 @@ import {
     pushAuthorizationRequest, getPreAuthCode, getPreAuthTxCode,
     fetchRequestObject, buildVpToken, submitPresentation,
 } from './protocol';
+import { UntrustedVerifierError, type Verifier } from './trust';
 import type {
     CredentialOffer, CredentialIssuerMetadata, AuthServerMetadata,
     CredentialResponse, GrantInfo, OfferData, StoredCredential,
@@ -1017,14 +1018,14 @@ async function handlePresentationRequest(uri: string): Promise<void> {
 
         // 2. Fetch Authorization Request (Request Object)
         updateFlowStatus('Fetching verification request...');
-        const authReq = await fetchRequestObject(decodeURIComponent(requestUri));
+        const { authReq, verifier } = await fetchRequestObject(decodeURIComponent(requestUri));
         plog('ok', 'Authorization Request received');
-        plog('info', 'Verifier: ' + (authReq.client_id || clientId));
+        plog('ok', 'Verifier in the trusted list: ' + verifier.name + ' (' + authReq.client_id + ')');
 
         // 2b. The client_id in the outer authorization request parameters MUST
         // match the client_id inside the signed request object (OID4VP §5).
         // Reject the request on mismatch — do not present.
-        if (clientId && authReq.client_id && clientId !== authReq.client_id) {
+        if (clientId && clientId !== authReq.client_id) {
             showFlowError('Rejected: client_id in the request does not match the signed request object');
             return;
         }
@@ -1039,14 +1040,7 @@ async function handlePresentationRequest(uri: string): Promise<void> {
             return;
         }
 
-        // 2d. The client_id must use a Client Identifier Prefix the wallet knows
-        // (OID4VP §5.9). Reject unknown prefixes — do not present.
-        if (!hasValidClientIdPrefix(authReq.client_id || clientId)) {
-            showFlowError('Rejected: unsupported client_id prefix');
-            return;
-        }
-
-        // 2e. If the request carries transaction_data, every entry's "type" must
+        // 2d. If the request carries transaction_data, every entry's "type" must
         // be one the wallet supports (OID4VP §5). The wallet supports none, so
         // any transaction_data entry is rejected — do not present.
         if (authReq.transaction_data && authReq.transaction_data.length > 0) {
@@ -1087,7 +1081,7 @@ async function handlePresentationRequest(uri: string): Promise<void> {
 
         // 5. Show presentation consent
         const accepted = await showPresentationConsent(
-            matching, requestedClaims, authReq.client_id || clientId,
+            matching, requestedClaims, verifier,
         );
 
         if (!accepted) {
@@ -1099,7 +1093,6 @@ async function handlePresentationRequest(uri: string): Promise<void> {
         // 6. Build VP Token
         showFlowPhase('processing');
         updateFlowStatus('Building VP Token...');
-        const effClientId = authReq.client_id || clientId;
         let presentation: string;
         if (isMdoc) {
             // ISO mdoc: build a DeviceResponse bound to the verifier via the
@@ -1110,14 +1103,14 @@ async function handlePresentationRequest(uri: string): Promise<void> {
                 docType: matching.vct,
                 requestedElements: requestedClaims,
                 holderKey: matching.holderKey,
-                clientId: effClientId,
+                clientId: authReq.client_id,
                 nonce: authReq.nonce,
                 responseUri: authReq.response_uri,
                 encryptionJwk: selectResponseEncryptionJwk(authReq),
             });
         } else {
             presentation = await buildVpToken(
-                matching, requestedClaims, authReq.nonce, effClientId,
+                matching, requestedClaims, authReq.nonce, authReq.client_id,
             );
         }
         // OID4VP 1.0 Final with DCQL: vp_token is keyed by the DCQL credential
@@ -1140,7 +1133,7 @@ async function handlePresentationRequest(uri: string): Promise<void> {
         const redirectUri = (responseBody as Record<string, string>).redirect_uri;
 
         // 8. Log activity + show success
-        await logActivity('Credential presented', getCredentialDisplayName(matching), authReq.client_id || clientId, 'presented');
+        await logActivity('Credential presented', getCredentialDisplayName(matching), verifier.name, 'presented');
         await renderActivity();
         updateFlowStatus('Presentation complete!');
 
@@ -1162,23 +1155,13 @@ async function handlePresentationRequest(uri: string): Promise<void> {
         showFlowPhase('done');
 
     } catch (err) {
+        if (err instanceof UntrustedVerifierError) {
+            plog('error', err.message);
+            showFlowError('The identity of who asks for your data could not be verified. The request is not trustworthy. No data was sent.');
+            return;
+        }
         showFlowError(err instanceof Error ? err.message : 'Presentation failed');
     }
-}
-
-// Client Identifier Prefixes defined by OID4VP §5.9. A client_id is valid if
-// it uses one of these "prefix:" schemes (or is a bare pre-registered id with
-// no prefix, accepted for backwards compatibility).
-const VALID_CLIENT_ID_PREFIXES = [
-    'x509_hash', 'x509_san_dns', 'redirect_uri', 'openid_federation',
-    'decentralized_identifier', 'verifier_attestation', 'web-origin', 'pre-registered',
-];
-
-function hasValidClientIdPrefix(clientId: string): boolean {
-    if (!clientId) return false;
-    const colon = clientId.indexOf(':');
-    if (colon === -1) return true; // bare pre-registered client_id (no prefix)
-    return VALID_CLIENT_ID_PREFIXES.includes(clientId.slice(0, colon));
 }
 
 // Pick the verifier's EC response-encryption JWK from client_metadata.jwks,
@@ -1195,7 +1178,7 @@ function selectResponseEncryptionJwk(
 function showPresentationConsent(
     credential: StoredCredential,
     requestedClaims: string[],
-    verifierClientId: string,
+    verifier: Verifier,
 ): Promise<boolean> {
     return new Promise((resolve) => {
         consentResolve = resolve;
@@ -1206,8 +1189,9 @@ function showPresentationConsent(
         // Show verifier info
         $('consent-issuer').innerHTML = `
             <div class="consent-issuer-info">
-                <strong>${esc(getCredentialDisplayName(credential))}</strong>
-                <span>${esc(verifierClientId)}</span>
+                <strong>${esc(verifier.name)}</strong>
+                <span>${esc(verifier.organization)}</span>
+                <span>${esc(getCredentialDisplayName(credential))}</span>
             </div>`;
 
         // Show requested claims with current values
