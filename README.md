@@ -12,7 +12,8 @@ pkg/                      reusable libraries (public API)
 internal/platform/        shared by the services: telemetry (OTLP, traced HTTP clients, business counter),
                           health (GET /health, image healthcheck), jwks (an identity provider's keys),
                           staticfiles (styles and font of a service's pages, with a version in the address),
-                          oidcsession (backend of a frontend: OpenID Connect sign-in, session cookie)
+                          oidcsession (backend of a frontend: OpenID Connect sign-in, session cookie),
+                          settings (shared environment variables, Fikua Sign), httpserver (run and stop)
 services/
   issuer/                 Credential Issuer (OID4VCI 1.0, SD-JWT VC, mdoc)
   relying-party/          Wallet-Relying Party: OID4VP verifier + OpenID Provider

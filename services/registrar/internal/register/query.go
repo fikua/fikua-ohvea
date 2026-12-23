@@ -136,18 +136,20 @@ func (r *Register) Covers(identifier, serviceIdentifier string, q UseQuery, now 
 		if identifier != "" && !p.HasIdentifier(identifier) || !inForce(p.CreatedAt, p.RevokedAt, now) {
 			continue
 		}
-		for _, s := range p.Services {
-			if serviceIdentifier != "" && s.ServiceIdentifier != serviceIdentifier || s.Status != model.StatusActive || s.CreatedAt.After(now) {
-				continue
-			}
-			if slices.ContainsFunc(s.IntendedUses, func(u model.IntendedUse) bool {
-				return inForce(u.CreatedAt, u.RevokedAt, now) && q.match(u)
-			}) {
-				return true
-			}
+		if slices.ContainsFunc(p.Services, func(s model.Service) bool {
+			return (serviceIdentifier == "" || s.ServiceIdentifier == serviceIdentifier) && q.coveredBy(s, now)
+		}) {
+			return true
 		}
 	}
 	return false
+}
+
+func (q UseQuery) coveredBy(s model.Service, now time.Time) bool {
+	return s.Status == model.StatusActive && !s.CreatedAt.After(now) &&
+		slices.ContainsFunc(s.IntendedUses, func(u model.IntendedUse) bool {
+			return inForce(u.CreatedAt, u.RevokedAt, now) && q.match(u)
+		})
 }
 
 func inForce(created time.Time, revoked *time.Time, now time.Time) bool {

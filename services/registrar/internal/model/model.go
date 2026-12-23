@@ -23,7 +23,7 @@ const (
 )
 
 // Policy types (TS2) that the checks use.
-const PolicyPrivacyStatement = "http://data.europa.eu/eudi/policy/privacy-statement"
+const PolicyPrivacyStatement = "http://data.europa.eu/eudi/policy/privacy-statement" // NOSONAR: a registered URI (identifier), not a location
 
 // ProviderType of every entity of the register (TS2, clause 2.2).
 const ProviderType = "WalletRelyingParty"

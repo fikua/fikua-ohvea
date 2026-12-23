@@ -20,7 +20,7 @@ import (
 //go:embed files/ts5-json-common-rp-data-model.json
 var document []byte
 
-const url = "http://data.europa.eu/eudi/walletrelyingparty.json"
+const url = "http://data.europa.eu/eudi/walletrelyingparty.json" // NOSONAR: a registered URI (identifier), not a location
 
 // compile reads the schema and moves the misplaced members of
 // WalletRelyingPartyService into its "properties".

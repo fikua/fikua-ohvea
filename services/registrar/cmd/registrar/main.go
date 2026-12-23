@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"crypto/x509"
-	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
+	"github.com/fikua/fikua-ohvea/internal/platform/httpserver"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/registrar/data"
@@ -62,22 +62,8 @@ func run() error {
 
 	mux := http.NewServeMux()
 	httpapi.New(reg, seal, telemetry.NewOperations(), cfg.BaseURL, cfg.InfoURL, time.Now).Routes(mux, health.Handler("", nil))
-	srv := &http.Server{Addr: cfg.Addr, Handler: telemetry.HTTPHandler(httpapi.WithCORS(mux)), ReadHeaderTimeout: 10 * time.Second}
-
-	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
 	slog.Info("registrar listening", "addr", cfg.Addr, "base_url", cfg.BaseURL, "relying_parties", reg.Len())
-	select {
-	case err := <-errc:
-		return err
-	case <-ctx.Done():
-	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	return httpserver.Run(ctx, cfg.Addr, httpapi.WithCORS(mux))
 }
 
 // loadSeal gets the seal of the registrar from Fikua Sign, or a throw-away one
@@ -87,14 +73,7 @@ func loadSeal(ctx context.Context, cfg config.Config, r register.Registrar) (*si
 		slog.Warn("REGISTRAR_DEV_SIGNER=1: the answers are signed with a throw-away key; never use this outside a local run")
 		return sign.NewDev(r.Name, r.Identifier)
 	}
-	signer, err := cscclient.NewSigner(ctx, cscclient.New(cscclient.Config{
-		HTTPClient:         telemetry.HTTPClient(15 * time.Second),
-		BaseURL:            cfg.SignURL,
-		ClientID:           cfg.SignClientID,
-		ClientSecret:       cfg.SignClientSecret,
-		CredentialID:       cfg.CredentialID,
-		CredentialPassword: cfg.CredentialPassword,
-	}))
+	signer, err := cscclient.NewSigner(ctx, cfg.Client())
 	if err != nil {
 		return nil, err
 	}
