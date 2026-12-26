@@ -1,6 +1,6 @@
 // Package session holds this service's ephemeral protocol state: the OID4VP
 // Verifier's verification sessions (see VerificationSession). In-memory
-// only, TTL'd, lazily expired, gone on restart.
+// only, deleted when the TTL ends (RGPD art. 5.1.e), gone on restart.
 package session
 
 import (
@@ -167,13 +167,26 @@ func (s *Store) StoreVerification(v VerificationSession) {
 		s.verificationIDByEncKID[v.EncryptionKey.KID()] = v.SessionID
 	}
 	s.mu.Unlock()
+	// Nobody may ask for this session again, so its data cannot wait for a
+	// read. A timer for each session needs no loop that main could forget to
+	// start.
+	time.AfterFunc(verificationSessionTTL, func() { s.expireVerification(&v) })
+}
+
+// expireVerification deletes v, unless another session took its id.
+func (s *Store) expireVerification(v *VerificationSession) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.verifications[v.SessionID] == v {
+		s.deleteVerificationLocked(v)
+	}
 }
 
 // FindVerification returns the session with this id. ok is false if unknown
-// or past verificationSessionTTL — an expired session is deleted on read
-// (lazy expiry, no background sweeper, matching this store's style
-// throughout) and then treated exactly like one that never existed, so a
-// wallet arriving late gets the same answer as one arriving with a bad id.
+// or past verificationSessionTTL. An expired session is treated exactly like
+// one that never existed, so a wallet arriving late gets the same answer as
+// one arriving with a bad id. StoreVerification's timer deletes it; the read
+// checks the age too, for the instant before the timer runs.
 func (s *Store) FindVerification(sessionID string) (VerificationSession, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -259,7 +272,7 @@ func (s *Store) UpdateVerificationResult(sessionID, status string, claims map[st
 }
 
 // findVerificationPointerLocked returns the stored session itself (not a
-// copy) for in-place mutation, applying the same lazy expiry as the read
+// copy) for in-place mutation, applying the same expiry as the read
 // path so an expired session cannot be resurrected by an update.
 func (s *Store) findVerificationPointerLocked(sessionID string) (*VerificationSession, bool) {
 	v, ok := s.verifications[sessionID]

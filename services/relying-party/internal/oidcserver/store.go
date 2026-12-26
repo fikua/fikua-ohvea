@@ -60,6 +60,10 @@ type refreshTokenEntry struct {
 // session.Store's internals to add or change its own fields. The two only meet where oidcLogin (see
 // login.go) reads a session.VerificationSession by ID to learn whether
 // the Verifier has finished.
+//
+// Every entry is deleted when it expires, also when nobody reads it again:
+// an AuthRequest can hold the person's claims, and a refresh token holds
+// their pseudonym (RGPD art. 5.1.e).
 type store struct {
 	mu            sync.Mutex
 	authRequests  map[string]*authRequestEntry
@@ -79,6 +83,10 @@ func (s *store) putAuthRequest(req *authRequest) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.authRequests[req.id] = &authRequestEntry{req: req, expiresAt: time.Now().Add(authRequestTTL)}
+	// The timer keeps the id only: with req, the claims would stay in memory
+	// after DeleteAuthRequest, until the timer runs.
+	id := req.id
+	time.AfterFunc(authRequestTTL, func() { s.deleteAuthRequest(id) })
 }
 
 func (s *store) getAuthRequest(id string) (*authRequest, bool) {
@@ -124,6 +132,13 @@ func (s *store) putAuthCode(code, authRequestID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.authCodes[code] = &authCodeEntry{authRequestID: authRequestID, expiresAt: time.Now().Add(authCodeTTL)}
+	time.AfterFunc(authCodeTTL, func() { s.deleteAuthCode(code) })
+}
+
+func (s *store) deleteAuthCode(code string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.authCodes, code)
 }
 
 // consumeAuthCode returns and deletes the AuthRequest ID a code was
@@ -149,6 +164,7 @@ func (s *store) putRefreshToken(token, subject, clientID string, scopes []string
 		scopes:    scopes,
 		expiresAt: time.Now().Add(refreshTokenTTL),
 	}
+	time.AfterFunc(refreshTokenTTL, func() { s.deleteRefreshToken(token) })
 }
 
 func (s *store) getRefreshToken(token string) (*refreshTokenEntry, bool) {
