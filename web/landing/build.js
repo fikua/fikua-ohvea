@@ -12,9 +12,22 @@ const { LEGAL } = require('./legal.js');
 // The legal texts of Ohvea at fikua.com, in footer order.
 const FIKUA_LEGAL = ['privacy', 'terms', 'cookies'];
 
+// Visit counts: Umami on our own server (fikua-website#26; fikua-platform-iac
+// projects/fikua-analytics). The script writes nothing in the browser and the
+// server keeps no IP; the privacy policy of fikua.com names this page.
+// The id is public by design. async: a stopped server never holds the page.
+// crossorigin: no cookie travels. data-domains: a local copy is not counted.
+// data-exclude-search: no query string, which can carry the id of an advert.
+const STATS = 'https://stats.fikua.com';
+const MEASURE = `<script async src="${STATS}/script.js" crossorigin="anonymous" data-website-id="fa45b169-2e6c-46e6-bad2-dbe68cd99a35" data-domains="ohvea.fikua.com" data-do-not-track="true" data-exclude-search="true"></script>`;
+
+// A link to write to us. The script counts the click; without it, it is an
+// ordinary mailto link.
+const MAIL_LINK = 'href="mailto:hola@fikua.com" data-umami-event="mail"';
+
 // No inline script or style: the policy needs no hashes.
 const HEADERS = `/*
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self' ${STATS}; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self' ${STATS}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
@@ -51,6 +64,7 @@ function shell(lang, meta, main) {
   <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png">
   <link rel="preload" href="/assets/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/style.css">
+  ${MEASURE}
 </head>
 <body>
   <a href="#main" class="skip-link">${t.skip}</a>
@@ -74,7 +88,7 @@ ${main}  <footer class="foot">
         <a href="${LEGAL[lang].notice[1]}">${LEGAL[lang].notice[0]}</a>
         ${FIKUA_LEGAL.map(id => `<a href="https://fikua.com/${lang}/legal/ohvea/${id}/">${t.foot[id]}</a>`).join('\n        ')}
         <a href="/${lang}/legal/licenses/">${LEGAL[lang].docs.licenses[0]}</a>
-        <a href="mailto:hola@fikua.com">hola@fikua.com</a>
+        <a ${MAIL_LINK}>hola@fikua.com</a>
       </nav>
       <nav aria-label="${t.foot.language}">${languages}</nav>
     </div>
@@ -178,7 +192,7 @@ function page(lang) {
     <section class="sec end" aria-labelledby="t-end">
       <div class="in">
         <div><h2 id="t-end">${t.end.title}</h2><p class="lead">${t.end.lead}</p></div>
-        <div class="acts"><a class="btn" href="mailto:hola@fikua.com">${t.end.mail}</a></div>
+        <div class="acts"><a class="btn" ${MAIL_LINK}>${t.end.mail}</a></div>
       </div>
     </section>
   </main>

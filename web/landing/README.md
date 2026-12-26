@@ -16,7 +16,8 @@ ecosystem. Served at **<https://ohvea.fikua.com>** from Cloudflare Workers
 └── wrangler.toml   Cloudflare Workers configuration (custom domain ohvea.fikua.com)
 ```
 
-`node build.js` builds it; there are no dependencies.
+`node build.js` builds it; there are no dependencies. The acceptance tests need
+Playwright: `npm ci && npx playwright install chromium && npm test`.
 
 - **Language.** One page per language. The root goes to the one of the link
   (`/?lang=ca`), else the browser's, else English.
@@ -27,6 +28,9 @@ ecosystem. Served at **<https://ohvea.fikua.com>** from Cloudflare Workers
   fikua.com (`fikua.com/<lang>/legal/ohvea/...`, fikua-website `legal/ohvea`).
   The old addresses here redirect there (`_redirects`). Only the licences stay
   here, at `/<lang>/legal/licenses/`.
+- **Visit counts.** Visits and clicks to write, with Umami on our own server
+  (`STATS` in `build.js`). No cookies and no IP. The privacy policy of fikua.com
+  says so.
 - **Brand.** Header, footer and order of the sections follow fikua-docs
   `docs/brand.md`, "Webs".
 - **Videos.** Recorded against the real services on a developer's machine, with
