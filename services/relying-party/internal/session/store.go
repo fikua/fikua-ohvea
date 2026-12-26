@@ -64,11 +64,11 @@ type VerificationSession struct {
 	ResultToken string
 	// Status is one of: pending, request_sent, verified, failed.
 	Status string
-	// VPTokens and VerifiedClaims are keyed by DCQLCredentialQuery.ID, one
-	// entry per credential requested in DCQLQuery.Credentials. A
-	// single-credential session (the common case) still has exactly one
-	// key here — there is no separate flat-field path for it.
-	VPTokens       map[string]string
+	// VerifiedClaims is keyed by DCQLCredentialQuery.ID, one entry per
+	// credential requested in DCQLQuery.Credentials. A single-credential
+	// session (the common case) still has exactly one key here — there is
+	// no separate flat-field path for it. The presentation itself is never
+	// kept: nothing reads it once it is verified (RGPD art. 5.1.c).
 	VerifiedClaims map[string]map[string]any
 	// SubjectID is a stable, non-reversible pseudonym derived from the
 	// presented credential's holder-binding key (SHA-256 of its JWK
@@ -243,17 +243,15 @@ func (s *Store) UpdateVerificationStatus(sessionID, status string) {
 
 // UpdateVerificationResult records the outcome of a presentation against
 // its session — status "verified" with claims per credential-query ID, or
-// "failed" with the reason. vpTokens and claims are both keyed by
-// DCQLCredentialQuery.ID; a failed verification may still pass a partial
-// vpTokens (whatever was received) for diagnostics, with claims nil.
+// "failed" with the reason and claims nil. claims is keyed by
+// DCQLCredentialQuery.ID.
 // subjectID is only meaningful (non-empty) on a "verified" status — see
 // VerificationSession.SubjectID's doc comment.
-func (s *Store) UpdateVerificationResult(sessionID, status string, vpTokens map[string]string, claims map[string]map[string]any, subjectID, verifyErr string) {
+func (s *Store) UpdateVerificationResult(sessionID, status string, claims map[string]map[string]any, subjectID, verifyErr string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v, ok := s.findVerificationPointerLocked(sessionID); ok {
 		v.Status = status
-		v.VPTokens = vpTokens
 		v.VerifiedClaims = claims
 		v.SubjectID = subjectID
 		v.Error = verifyErr

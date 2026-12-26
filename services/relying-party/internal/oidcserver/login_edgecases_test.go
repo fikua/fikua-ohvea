@@ -90,7 +90,7 @@ func TestLoginVerificationFailed(t *testing.T) {
 	if !ok {
 		t.Fatal("expected a verification session to exist")
 	}
-	b.sessions.UpdateVerificationResult(sessID, "failed", nil, nil, "", "bad <b>signature</b>")
+	b.sessions.UpdateVerificationResult(sessID, "failed", nil, "", "bad <b>signature</b>")
 
 	resp, body := loadLogin(t, b, authRequestID)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "Sign-in failed") {
@@ -118,7 +118,7 @@ func TestLoginVerifiedWithNoSubjectID(t *testing.T) {
 	if !ok {
 		t.Fatal("expected a verification session to exist")
 	}
-	b.sessions.UpdateVerificationResult(sessID, "verified", map[string]string{"requested_credential": "vp"}, map[string]map[string]any{}, "", "")
+	b.sessions.UpdateVerificationResult(sessID, "verified", map[string]map[string]any{}, "", "")
 
 	if resp, _ := loadLogin(t, b, authRequestID); resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)

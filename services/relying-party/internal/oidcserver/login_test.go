@@ -274,7 +274,7 @@ func TestFullLoginToTokenFlow(t *testing.T) {
 	// success (see its own UpdateVerificationResult call), reached here
 	// without a real wallet round trip since that round trip is
 	// internal/verifier's own test surface, not this bridge's.
-	b.sessions.UpdateVerificationResult(sessID, "verified", map[string]string{"requested_credential": "vp-token"}, map[string]map[string]any{}, "subject-pseudonym-1", "")
+	b.sessions.UpdateVerificationResult(sessID, "verified", map[string]map[string]any{}, "subject-pseudonym-1", "")
 
 	// The next load of the login page sees the verified presentation,
 	// completes the AuthRequest and redirects to op's callback.
