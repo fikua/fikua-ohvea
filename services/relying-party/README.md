@@ -59,7 +59,7 @@ and browsable in the Ohvea explorer (`ohvea-explorer.fikua.com`).
 - `POST /oid4vp/v1/response` — the wallet's `direct_post` / `direct_post.jwt` response.
 - `GET /oid4vp/v1/result/{id}` — verification result, polled by the verification frontend. The session id is in the QR code, so the claims come only with `Authorization: Bearer <result_token>` (the token from the session creation); without it the result has the status only.
 - A session takes one response. A second response for a completed session is refused, and the first outcome stays.
-- **Retention.** The presented credential is never stored. The session, with the verified claims, is deleted from memory 5 minutes after it starts, also when nobody reads the result. A login request of the OpenID Connect bridge lasts 5 minutes too, a code 1 minute, and a refresh token (it holds only the pseudonym) 30 minutes. This cannot be switched off: the privacy policy publishes it.
+- **Retention.** The presented credential is never stored. The session, with the verified claims, is deleted from memory 5 minutes after it starts, also when nobody reads the result. A login request of the OpenID Connect bridge, with the claims a `release_claims` client receives, is deleted when the client gets its token, or after 5 minutes. A code lasts 1 minute, and a refresh token (it holds only the pseudonym) 30 minutes. This cannot be switched off: the privacy policy publishes it.
 
 ### Checks on an SD-JWT VC
 

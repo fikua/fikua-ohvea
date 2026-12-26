@@ -173,13 +173,10 @@ func (s *Store) StoreVerification(v VerificationSession) {
 	time.AfterFunc(verificationSessionTTL, func() { s.expireVerification(&v) })
 }
 
-// expireVerification deletes v, unless another session took its id.
 func (s *Store) expireVerification(v *VerificationSession) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.verifications[v.SessionID] == v {
-		s.deleteVerificationLocked(v)
-	}
+	s.deleteVerificationLocked(v)
 }
 
 // FindVerification returns the session with this id. ok is false if unknown
