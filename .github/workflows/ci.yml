@@ -46,7 +46,7 @@ jobs:
   # Acceptance tests of the landing page in a real browser: visit counts,
   # privacy and the mail links (fikua-website#26).
   landing:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     defaults:
       run:
