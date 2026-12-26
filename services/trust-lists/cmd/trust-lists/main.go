@@ -4,17 +4,15 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
+	"github.com/fikua/fikua-ohvea/internal/platform/httpserver"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
-	"github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/data"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/build"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/config"
@@ -67,14 +65,7 @@ func run() error {
 		signer = dev
 		catalog.Operator.Signer = dev.Certificate
 	} else {
-		signer = sign.CSC{Client: cscclient.New(cscclient.Config{
-			HTTPClient:         telemetry.HTTPClient(15 * time.Second),
-			BaseURL:            cfg.SignURL,
-			ClientID:           cfg.SignClientID,
-			ClientSecret:       cfg.SignClientSecret,
-			CredentialID:       cfg.CredentialID,
-			CredentialPassword: cfg.CredentialPassword,
-		})}
+		signer = sign.CSC{Client: cfg.Client()}
 	}
 
 	builder, err := build.New(cfg.BaseURL, catalog.Operator, catalog.Lists)
@@ -102,20 +93,6 @@ func run() error {
 
 	mux := http.NewServeMux()
 	httpapi.New(builder, st, cfg.InfoURL).Routes(mux, health.Handler("", map[string]health.Check{"store:connection": st.Ping}))
-	srv := &http.Server{Addr: cfg.Addr, Handler: telemetry.HTTPHandler(httpapi.WithCORS(mux)), ReadHeaderTimeout: 10 * time.Second}
-
-	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
 	slog.Info("trust-lists listening", "addr", cfg.Addr, "base_url", cfg.BaseURL, "lists", len(builder.Lists()))
-	select {
-	case err := <-errc:
-		return err
-	case <-ctx.Done():
-	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	return httpserver.Run(ctx, cfg.Addr, httpapi.WithCORS(mux))
 }
