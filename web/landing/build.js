@@ -17,9 +17,10 @@ const FIKUA_LEGAL = ['privacy', 'terms', 'cookies'];
 // server keeps no IP; the privacy policy of fikua.com names this page.
 // The id is public by design. async: a stopped server never holds the page.
 // crossorigin: no cookie travels. data-domains: a local copy is not counted.
-// data-exclude-search: no query string, which can carry the id of an advert.
+// data-exclude-search and -hash: no query string or fragment, which can carry
+// the id of an advert.
 const STATS = 'https://stats.fikua.com';
-const MEASURE = `<script async src="${STATS}/script.js" crossorigin="anonymous" data-website-id="fa45b169-2e6c-46e6-bad2-dbe68cd99a35" data-domains="ohvea.fikua.com" data-do-not-track="true" data-exclude-search="true"></script>`;
+const MEASURE = `<script async src="${STATS}/script.js" crossorigin="anonymous" data-website-id="fa45b169-2e6c-46e6-bad2-dbe68cd99a35" data-domains="ohvea.fikua.com" data-do-not-track="true" data-exclude-search="true" data-exclude-hash="true"></script>`;
 
 // A link to write to us. The script counts the click; without it, it is an
 // ordinary mailto link.
