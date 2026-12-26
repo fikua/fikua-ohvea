@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   go:
-    uses: fikua/fikua-platform-ci-workflows/.github/workflows/go-ci.yml@07c053a221cd7fe6b9f6d21a36010d98131da80a  # v1.5.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/go-ci.yml@7f8992a7bec2461d9c2b6e60f4936616777bc954  # v2.3.0
     with:
       # postgres: starts PostgreSQL and exports TEST_DATABASE_URL, which the
       # store test of services/trust-lists uses.
@@ -45,14 +45,14 @@ jobs:
 
   gitleaks:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
-    uses: fikua/fikua-platform-ci-workflows/.github/workflows/gitleaks.yml@07c053a221cd7fe6b9f6d21a36010d98131da80a  # v1.5.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/gitleaks.yml@7f8992a7bec2461d9c2b6e60f4936616777bc954  # v2.3.0
 
   sonar:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     permissions:
       contents: read
       pull-requests: read
-    uses: fikua/fikua-platform-ci-workflows/.github/workflows/sonar.yml@a12adf800eb4022947e0108d50ffcbf355300098  # v2.2.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/sonar.yml@7f8992a7bec2461d9c2b6e60f4936616777bc954  # v2.3.0
     with:
       # The stores' tests run against PostgreSQL, so their code counts as covered.
       postgres: true
@@ -78,7 +78,7 @@ jobs:
           - { image: fikua-ohvea-demo, context: ., dockerfile: services/demo/Dockerfile }
           # Web apps build from their own folder.
           - { image: fikua-ohvea-cert, context: web/cert, dockerfile: web/cert/Dockerfile }
-    uses: fikua/fikua-platform-ci-workflows/.github/workflows/image-release.yml@07c053a221cd7fe6b9f6d21a36010d98131da80a  # v1.5.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/image-release.yml@7f8992a7bec2461d9c2b6e60f4936616777bc954  # v2.3.0
     with:
       image: ${{ matrix.image }}
       context: ${{ matrix.context }}
@@ -92,7 +92,7 @@ jobs:
     needs: wallet
     permissions:
       contents: read
-    uses: fikua/fikua-platform-ci-workflows/.github/workflows/worker-deploy.yml@6229e9436071aa7ed6c94c042d8052c628c3b7d0  # v2.0.0
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/worker-deploy.yml@7f8992a7bec2461d9c2b6e60f4936616777bc954  # v2.3.0
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
