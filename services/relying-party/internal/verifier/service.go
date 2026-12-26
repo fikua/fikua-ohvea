@@ -349,17 +349,17 @@ func (s *Service) HandleResponse(ctx context.Context, req ResponseRequest) (Resu
 	vpTokens := allVPTokens(parseVPToken(rawVPToken), v.DCQLQuery)
 	claims, holderKeys, err := s.verifyPresentations(ctx, v, vpTokens)
 	if err != nil {
-		s.sessions.UpdateVerificationResult(v.SessionID, "failed", vpTokens, nil, "", err.Error())
+		s.sessions.UpdateVerificationResult(v.SessionID, "failed", nil, "", err.Error())
 		return errorResult("invalid_presentation", err.Error()), v, nil
 	}
 
 	subjectID, err := subjectIDFromHolderKeys(holderKeys)
 	if err != nil {
-		s.sessions.UpdateVerificationResult(v.SessionID, "failed", vpTokens, nil, "", err.Error())
+		s.sessions.UpdateVerificationResult(v.SessionID, "failed", nil, "", err.Error())
 		return errorResult("invalid_presentation", err.Error()), v, nil
 	}
 
-	s.sessions.UpdateVerificationResult(v.SessionID, "verified", vpTokens, claims, subjectID, "")
+	s.sessions.UpdateVerificationResult(v.SessionID, "verified", claims, subjectID, "")
 	return successResult(mergeClaims(claims)), v, nil
 }
 
