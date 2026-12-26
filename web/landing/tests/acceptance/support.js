@@ -68,6 +68,7 @@ class Visitor {
     this.service = service; // how the whole service fails, if it does
     this.serviceData = serviceData; // the script arrives and only the data fails
     this.attempts = []; // requests to the measurement service: "GET /script.js"
+    this.sent = []; // all that those requests carry: address, headers and body
     this.received = []; // the data that the service got
     this.mails = []; // each time the mail program is opened
     this.unexpected = []; // requests to third parties, or writes to the web itself
@@ -98,6 +99,7 @@ class Visitor {
   async measure(route, request, url) {
     const what = `${request.method()} ${url.pathname}`;
     this.attempts.push(what);
+    this.sent.push({ what, url: url.href, headers: request.headers(), body: request.postData() });
     if (this.service) return ANSWERS[this.service](route);
     if (what === 'GET /script.js') return route.fulfill({ contentType: TYPES['.js'], body: TRACKER });
     if (what !== 'POST /api/send') {
@@ -175,4 +177,4 @@ const test = base.extend({
   },
 });
 
-module.exports = { test, expect, sleep, visitTo, clickOn, MAIL_LINK, STATS };
+module.exports = { test, expect, sleep, serve, visitTo, clickOn, MAIL_LINK, STATS };

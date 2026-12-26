@@ -1,12 +1,12 @@
 // fikua/fikua-website#26: how many visits click to write, in each web.
 const fs = require('fs');
 const path = require('path');
-const { test, expect, sleep, visitTo, clickOn, MAIL_LINK, STATS } = require('./support.js');
+const { test, expect, sleep, serve, visitTo, clickOn, MAIL_LINK, STATS } = require('./support.js');
 const { WEBS, NEIGHBOURS, LANGS } = require('./webs.js');
 
 // Opens a page and clicks its main link to write, as someone the service counts.
-async function visitAndWrite(visitor, web, page) {
-  await visitor.open(web, page);
+async function visitAndWrite(visitor, web, address, page = address) {
+  await visitor.open(web, address);
   await visitor.expectVisits([visitTo(web, page)]);
   await visitor.mailLink().click();
   await visitor.expectClicks([clickOn(web, page)]);
@@ -143,6 +143,37 @@ for (const web of WEBS) {
       }
       const data = visitor => visitor.received.map(r => r.payload);
       expect(data(second), 'two browsers send the same data: nothing tells them apart').toEqual(data(first));
+    });
+
+    test('Never: identifiers of an advert, or a fragment of the address, sent to the measurement service', async ({ newVisitor }) => {
+      const visitor = await newVisitor();
+      await visitAndWrite(visitor, web, `${home}?gclid=SECRET-1&fbclid=SECRET-2#SECRET-3`, home);
+      // The next page knows the full address of this one, as its referrer.
+      await visitor.page.evaluate(() => location.assign('/es/'));
+      await visitor.expectVisits([visitTo(web, home), visitTo(web, '/es/')]);
+      expect(JSON.stringify(visitor.sent).match(/gclid|fbclid|SECRET-\d/g), 'identifiers sent').toBeNull();
+    });
+
+    test('Never: a visit counted from a copy of the web in another host', async ({ newVisitor }) => {
+      // The same steps in the real host are counted: the zero below means something.
+      await visitAndWrite(await newVisitor(), web, home);
+
+      const copy = { ...web, host: `preview.${web.host}` };
+      const visitor = await newVisitor();
+      await visitor.context.route(`https://${copy.host}/**`, route => route.fulfill(serve(copy, new URL(route.request().url()).pathname)));
+      await visitor.open(copy, home);
+      await visitor.mailLink().click();
+      await visitor.expectMailOpens();
+      await sleep(700);
+      expect(visitor.attempts.filter(a => a.startsWith('POST')), 'data sent').toEqual([]);
+    });
+
+    test('Never: cookies sent to the measurement service, also if the browser already holds one', async ({ newVisitor }) => {
+      const visitor = await newVisitor();
+      await visitor.context.addCookies([{ name: 'person', value: '1', domain: STATS, path: '/', secure: true, sameSite: 'None' }]);
+      await visitAndWrite(visitor, web, home);
+      expect(visitor.attempts).toEqual(['GET /script.js', 'POST /api/send', 'POST /api/send']);
+      expect(visitor.sent.filter(r => r.headers.cookie).map(r => r.what), 'requests with a cookie').toEqual([]);
     });
 
     test('Never: data to third parties', async ({ newVisitor }) => {
