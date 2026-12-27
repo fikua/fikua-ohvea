@@ -20,6 +20,7 @@ import { startScanning } from './qr-scanner';
 import {
     parseCredentialOfferFromUrl, presentationRequestFromUrl, fetchCredentialOffer,
     fetchIssuerMetadata, fetchAuthServerMetadata, resolveAuthServerUrl,
+    credentialConfig, checkCredentialType, authorizationCode,
     analyzeGrant, requestToken, requestNonce,
     buildProofJwt, requestCredential, notifyIssuer,
     buildDpopProof, obtainWia, generateWiaPop,
@@ -620,6 +621,10 @@ async function executeAuthCodeFlow(
     configId: string, authServerUrl: string,
 ): Promise<void> {
     const issuerUrl = offer?.credential_issuer ?? ISSUER_BASE;
+    // The scope of the metadata, never the identifier of the configuration
+    // (HAIP 1.0 §4.2).
+    const scope = credentialConfig(issuerMeta, configId).scope;
+    if (!scope) throw new Error('The issuer does not say how to ask for this credential' satisfies Msg);
     const clientId = WALLET_BASE;
     const redirectUri = WALLET_BASE + '/';
     const state = generateRandomString(16);
@@ -645,7 +650,7 @@ async function executeAuthCodeFlow(
             client_id: clientId,
             redirect_uri: redirectUri,
             response_type: 'code',
-            scope: configId,
+            scope,
             state,
             code_challenge: pkce.code_challenge,
             code_challenge_method: 'S256',
@@ -686,7 +691,7 @@ async function executeAuthCodeFlow(
     } else {
         authorizeUrl += '?response_type=code&client_id=' + encodeURIComponent(clientId)
             + '&redirect_uri=' + encodeURIComponent(redirectUri)
-            + '&scope=' + encodeURIComponent(configId)
+            + '&scope=' + encodeURIComponent(scope)
             + '&state=' + state
             + '&code_challenge=' + pkce.code_challenge
             + '&code_challenge_method=S256';
@@ -709,9 +714,7 @@ async function executeAuthCodeFlow(
 }
 
 async function handleAuthCallback(params: URLSearchParams): Promise<boolean> {
-    const code = params.get('code');
-    const state = params.get('state');
-    if (!code) return false;
+    if (!params.has('code') && !params.has('error')) return false;
 
     window.history.replaceState({}, '', window.location.pathname);
 
@@ -720,12 +723,12 @@ async function handleAuthCallback(params: URLSearchParams): Promise<boolean> {
     if (!flowStateJson) { showFlowError('No flow state found for authorization callback'); return true; }
 
     const flowState: AuthFlowState = JSON.parse(flowStateJson);
-    if (flowState.state !== state) { showFlowError('Authorization state mismatch'); return true; }
 
     showScreen('flow');
     showFlowPhase('processing');
 
     try {
+        const code = authorizationCode(params, flowState);
         const dpopKeyPair = flowState.dpopKeyPair ? await importKeyPair(flowState.dpopKeyPair) : null;
         const wiaKeyPair = flowState.wiaKeyPair ? await importKeyPair(flowState.wiaKeyPair) : null;
 
@@ -785,10 +788,10 @@ async function processCredentialResponse(
 ): Promise<void> {
     updateFlowStatus('Processing credential...');
     const rawCredential = credResponse.credentials[0].credential;
-    const credConfig = issuerMeta.credential_configurations_supported?.[configId];
-    const format = credConfig?.format ?? 'dc+sd-jwt';
+    const credConfig = credentialConfig(issuerMeta, configId);
+    const format = credConfig.format;
     const issuerDisplay = issuerMeta.display?.[0]?.name ?? issuerUrl;
-    const credName = credConfig?.credential_metadata?.display?.[0]?.name ?? getClaimLabel(configId);
+    const credName = credConfig.credential_metadata?.display?.[0]?.name ?? getClaimLabel(configId);
 
     // Parse according to format
     let claims: Record<string, unknown>;
@@ -815,6 +818,8 @@ async function processCredentialResponse(
         issuedAt = parsed.issuedAt ? new Date(parsed.issuedAt * 1000).toISOString() : null;
         expiresAt = parsed.expiresAt ? new Date(parsed.expiresAt * 1000).toISOString() : null;
     }
+
+    checkCredentialType(credConfig, vct);
 
     const accepted = await showCredentialConsent(claims, issuerUrl, issuerMeta);
 
@@ -1335,7 +1340,7 @@ async function init(): Promise<void> {
     const params = new URLSearchParams(window.location.search);
 
     // Handle auth code callback
-    if (params.get('code') && hasSession()) {
+    if ((params.has('code') || params.has('error')) && hasSession()) {
         const handled = await handleAuthCallback(params);
         if (handled) return;
     }

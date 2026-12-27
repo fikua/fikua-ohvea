@@ -43,6 +43,9 @@ export interface CredentialIssuerMetadata {
 
 export interface CredentialConfiguration {
     format: string;
+    scope?: string;
+    vct?: string; // dc+sd-jwt
+    doctype?: string; // mso_mdoc
     credential_metadata?: {
         display?: Array<{ name: string; description?: string }>;
     };
@@ -64,6 +67,7 @@ export interface AuthServerMetadata {
     code_challenge_methods_supported?: string[];
     dpop_signing_alg_values_supported?: string[];
     require_pushed_authorization_requests?: boolean;
+    authorization_response_iss_parameter_supported?: boolean;
 }
 
 export interface TokenResponse {

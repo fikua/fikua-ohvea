@@ -4,6 +4,7 @@ import { buildJwt, exportPublicJwk, sha256 } from './crypto';
 import type {
     CredentialOffer,
     CredentialIssuerMetadata,
+    CredentialConfiguration,
     AuthServerMetadata,
     TokenResponse,
     NonceResponse,
@@ -16,6 +17,7 @@ import type {
     Oid4vpAuthorizationRequest,
     StoredCredential,
 } from './types';
+import type { Msg } from './i18n';
 import { filterDisclosuresForPresentation } from './sdjwt';
 import { checkVerifier, UntrustedVerifierError, type Verifier } from './trust';
 import { CompactEncrypt, importJWK, importX509, compactVerify, type JWK } from 'jose';
@@ -53,16 +55,61 @@ export async function fetchCredentialOffer(uri: string): Promise<CredentialOffer
 // Metadata
 // =========================================================================
 
+// wellKnownUrl puts the well-known part between the host and the path of an
+// identifier (OID4VCI 1.0 §12.2.2, RFC 8414 §3.1).
+export function wellKnownUrl(identifier: string, name: string): string {
+    const url = new URL(identifier);
+    return url.origin + '/.well-known/' + name + url.pathname.replace(/\/$/, '');
+}
+
+// fetchIssuerMetadata refuses the metadata of another issuer than the one asked
+// for (OID4VCI 1.0 §12.2.4).
 export async function fetchIssuerMetadata(issuerUrl: string): Promise<CredentialIssuerMetadata> {
-    const res = await fetch(issuerUrl + '/.well-known/openid-credential-issuer');
+    const res = await fetch(wellKnownUrl(issuerUrl, 'openid-credential-issuer'));
     if (!res.ok) throw new Error('Failed to fetch issuer metadata: ' + res.status);
-    return res.json();
+    const metadata: CredentialIssuerMetadata = await res.json();
+    if (metadata.credential_issuer !== issuerUrl) throw new Error('The metadata belongs to another issuer' satisfies Msg);
+    return metadata;
 }
 
 export async function fetchAuthServerMetadata(authServerUrl: string): Promise<AuthServerMetadata> {
-    const res = await fetch(authServerUrl + '/.well-known/oauth-authorization-server');
+    const res = await fetch(wellKnownUrl(authServerUrl, 'oauth-authorization-server'));
     if (!res.ok) throw new Error('Failed to fetch auth server metadata: ' + res.status);
-    return res.json();
+    const metadata: AuthServerMetadata = await res.json();
+    if (metadata.issuer !== authServerUrl) throw new Error('The metadata belongs to another issuer' satisfies Msg); // RFC 8414 §3.3
+    return metadata;
+}
+
+// credentialConfig is what the issuer says of the credential to ask for.
+export function credentialConfig(issuerMeta: CredentialIssuerMetadata, configId: string): CredentialConfiguration {
+    const config = issuerMeta.credential_configurations_supported?.[configId];
+    if (!config) throw new Error('The issuer does not have the credential of the offer' satisfies Msg);
+    return config;
+}
+
+// checkCredentialType refuses a credential of another type than the one asked
+// for (ARF 3.0, ISSU_06 and ISSU_11b). type is the vct, or the docType.
+export function checkCredentialType(config: CredentialConfiguration, type: string | null | undefined): void {
+    const expected = config.format === 'mso_mdoc' ? config.doctype : config.vct;
+    if (!expected || type !== expected) throw new Error('The issuer sent a credential of another type' satisfies Msg);
+}
+
+// authorizationCode reads the answer of the authorization server: it must be to
+// this request (state) and from the server that was asked (iss, RFC 9207), also
+// when it is an error. It returns the code, or throws what happened.
+export function authorizationCode(
+    params: URLSearchParams, flow: { state: string; authMeta: AuthServerMetadata },
+): string {
+    if (params.get('state') !== flow.state) throw new Error('Authorization state mismatch' satisfies Msg);
+    const iss = params.get('iss');
+    const mustHaveIss = flow.authMeta.authorization_response_iss_parameter_supported;
+    if ((iss !== null || mustHaveIss) && iss !== flow.authMeta.issuer) {
+        throw new Error('The answer comes from another server' satisfies Msg);
+    }
+    if (params.get('error') === 'access_denied') throw new Error('The issuance was cancelled' satisfies Msg);
+    const code = params.get('code');
+    if (params.has('error') || !code) throw new Error('The issuer could not authorize the issuance' satisfies Msg);
+    return code;
 }
 
 // OID4VCI 1.0 §11.2.2: a Credential Issuer's metadata MAY name a
@@ -167,7 +214,7 @@ export async function requestCredential(
 
     const body = {
         credential_configuration_id: credentialConfigId,
-        proof: { proof_type: 'jwt', jwt: proofJwt },
+        proofs: { jwt: [proofJwt] },
     };
     const res = await fetch(credentialEndpoint, {
         method: 'POST',
