@@ -2,6 +2,7 @@ package claimset
 
 import (
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -74,6 +75,23 @@ func TestParseReportsEveryProblem(t *testing.T) {
 	for _, id := range []string{"given_name", "birth_date", "nationality", "sex", "birth_place"} {
 		if ie.Problems[id] == "" {
 			t.Errorf("no problem for %s: %v", id, ie.Problems)
+		}
+	}
+}
+
+func TestParseLimitsTheText(t *testing.T) {
+	input := map[string]string{"given_name": strings.Repeat("à", 150), "birth_date": "1990-06-15", "nationality": "ES",
+		"birth_place.locality": strings.Repeat("à", 150)}
+	if _, err := Parse(SubjectFields(testScheme()), input); err != nil {
+		t.Errorf("150 characters: %v", err)
+	}
+	for name, field := range map[string]string{"given_name": "given_name", "birth_place.locality": "birth_place"} {
+		long := maps.Clone(input)
+		long[name] += "à"
+		_, err := Parse(SubjectFields(testScheme()), long)
+		var ie *InputError
+		if !errors.As(err, &ie) || len(ie.Problems) != 1 || ie.Problems[field] != tooLong {
+			t.Errorf("151 characters in %s: %v", name, err)
 		}
 	}
 }

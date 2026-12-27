@@ -23,7 +23,6 @@ type Builder struct {
 	issuerKey       *fikuacrypto.SigningKey
 	vct             string
 	issuer          string
-	subject         string
 	validitySeconds int64
 	plainClaims     []claimEntry
 	selectiveClaims []claimEntry
@@ -40,7 +39,7 @@ type claimEntry struct {
 // Member is one member of an object claim (ObjectClaim).
 type Member struct {
 	Name  string
-	Value any
+	Value any // a string or a number
 	// Selective makes the member a disclosure of its own, listed in the
 	// object's _sd (SD-JWT §6.2, recursive disclosure); otherwise it stays
 	// visible in the object.
@@ -59,7 +58,6 @@ func NewBuilder(issuerKey *fikuacrypto.SigningKey) *Builder {
 
 func (b *Builder) VCT(vct string) *Builder          { b.vct = vct; return b }
 func (b *Builder) Issuer(issuer string) *Builder    { b.issuer = issuer; return b }
-func (b *Builder) Subject(subject string) *Builder  { b.subject = subject; return b }
 func (b *Builder) HolderKey(key jwk.Key) *Builder   { b.holderKey = key; return b }
 func (b *Builder) X5CChain(chain [][]byte) *Builder { b.x5cChain = chain; return b }
 
@@ -70,15 +68,16 @@ func (b *Builder) PlainClaim(name string, value any) *Builder {
 }
 
 // SelectiveClaim adds a claim that becomes a selectively-disclosable SD-JWT
-// disclosure. Claims are disclosed in the order they're added here — this
-// determines the _sd digest array order, matching the Java issuer.
+// disclosure. A []Member value is an object, and each element of a []string is
+// a disclosure too, inside this one (RFC 9901 §4.2.6).
 func (b *Builder) SelectiveClaim(name string, value any) *Builder {
 	b.selectiveClaims = append(b.selectiveClaims, claimEntry{name, value})
 	return b
 }
 
-// ObjectClaim adds a visible top-level object claim (for example address)
-// whose members may each be selectively disclosable.
+// ObjectClaim adds a top-level object claim (for example address) whose members
+// may each be selectively disclosable. When all of them are, the object is a
+// disclosure too: a verifier does not learn that it exists.
 func (b *Builder) ObjectClaim(name string, members []Member) *Builder {
 	b.objectClaims = append(b.objectClaims, objectEntry{name, members})
 	return b
@@ -97,37 +96,30 @@ func (b *Builder) Build() (string, error) {
 		return "", fmt.Errorf("sdjwt: vct is required")
 	}
 
-	var disclosures []Disclosure
-	var sdDigests []string
+	var made disclosures
+	top := map[string]any{}
 	for _, c := range b.selectiveClaims {
-		d, err := NewDisclosure(c.name, c.value)
+		if err := made.hide(top, c.name, c.value); err != nil {
+			return "", err
+		}
+	}
+	for _, o := range b.objectClaims {
+		visible := false
+		for _, m := range o.members {
+			visible = visible || !m.Selective
+		}
+		obj, err := made.object(o.members)
 		if err != nil {
 			return "", err
 		}
-		disclosures = append(disclosures, d)
-		sdDigests = append(sdDigests, d.Digest())
-	}
-	objects := make(map[string]map[string]any, len(b.objectClaims))
-	for _, o := range b.objectClaims {
-		obj := map[string]any{}
-		var inner []string
-		for _, m := range o.members {
-			if !m.Selective {
-				obj[m.Name] = m.Value
-				continue
-			}
-			d, err := NewDisclosure(m.Name, m.Value)
-			if err != nil {
-				return "", err
-			}
-			disclosures = append(disclosures, d)
-			inner = append(inner, d.Digest())
+		// An object with a visible member has to be visible too.
+		if visible {
+			top[o.name] = obj
+		} else if err := made.hide(top, o.name, obj); err != nil {
+			return "", err
 		}
-		if len(inner) > 0 {
-			obj["_sd"] = inner
-		}
-		objects[o.name] = obj
 	}
+	sortDigests(top)
 
 	now := time.Now()
 	builder := jwt.NewBuilder().
@@ -135,20 +127,14 @@ func (b *Builder) Build() (string, error) {
 		IssuedAt(now).
 		Expiration(now.Add(time.Duration(b.validitySeconds)*time.Second)).
 		Claim("vct", b.vct)
-	if b.subject != "" {
-		builder = builder.Subject(b.subject)
-	}
-	if len(sdDigests) > 0 {
-		builder = builder.Claim("_sd", sdDigests)
-	}
-	if len(disclosures) > 0 {
+	if len(made) > 0 {
 		builder = builder.Claim("_sd_alg", "sha-256")
 	}
 	for _, c := range b.plainClaims {
 		builder = builder.Claim(c.name, c.value)
 	}
-	for _, o := range b.objectClaims {
-		builder = builder.Claim(o.name, objects[o.name])
+	for name, value := range top {
+		builder = builder.Claim(name, value)
 	}
 	if b.holderKey != nil {
 		holderPublicJWK, err := b.holderKey.PublicKey()
@@ -191,7 +177,7 @@ func (b *Builder) Build() (string, error) {
 
 	var sb strings.Builder
 	sb.Write(signed)
-	for _, d := range disclosures {
+	for _, d := range made {
 		sb.WriteByte('~')
 		sb.WriteString(d.Encoded)
 	}

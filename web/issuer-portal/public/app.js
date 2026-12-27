@@ -209,7 +209,7 @@
             case 'integer': return el('input', { ...common, type: 'number', step: '1' });
             case 'country': return el('input', { ...common, type: 'text', maxlength: '2', placeholder: 'ES' });
             case 'countries': return el('input', { ...common, type: 'text', placeholder: 'ES, FR' });
-            default: return el('input', { ...common, type: 'text' });
+            default: return el('input', { ...common, type: 'text', maxlength: '150' });
         }
     }
 
@@ -223,7 +223,7 @@
                 PLACE_PARTS.map(([part, partLabel]) => {
                     const name = field.id + '.' + part;
                     return [el('label', { for: 'field-' + name }, partLabel),
-                        el('input', { id: 'field-' + name, name, type: 'text', maxlength: part === 'country' ? '2' : null })];
+                        el('input', { id: 'field-' + name, name, type: 'text', maxlength: part === 'country' ? '2' : '150' })];
                 }));
         }
         return el('div', { class: 'form-group' }, el('label', { for: 'field-' + field.id }, label), fieldInput(field));

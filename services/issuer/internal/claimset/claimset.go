@@ -17,12 +17,20 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 )
 
 // The parts of a place value (ValuePlace), CIR 2024/2977 birth_place.
 var placeParts = []string{"country", "region", "locality"}
+
+// MaxText is the longest text of a claim, in characters: the PID rulebook
+// (§3.1.2) limits each mdoc tstr to 150. One record is issued in every format,
+// so the limit is the same for all.
+const MaxText = 150
+
+const tooLong = "must have 150 characters or fewer"
 
 // Field is one input a person fills in for a credential.
 type Field struct {
@@ -159,6 +167,9 @@ func parsePlace(f Field, input map[string]string) (any, string) {
 	place := map[string]string{}
 	for i, name := range f.PlaceParts() {
 		if v := strings.TrimSpace(input[name]); v != "" {
+			if utf8.RuneCountInString(v) > MaxText {
+				return nil, tooLong
+			}
 			place[placeParts[i]] = v
 		}
 	}
@@ -198,6 +209,9 @@ func parseScalar(t registryclient.ValueType, raw string) (any, string) {
 	case registryclient.ValueCountries:
 		return parseCountries(raw)
 	default:
+		if utf8.RuneCountInString(raw) > MaxText {
+			return nil, tooLong
+		}
 		return raw, ""
 	}
 }

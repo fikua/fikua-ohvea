@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -145,6 +147,9 @@ func TestSDJWTFollowsTheScheme(t *testing.T) {
 	payloadJSON, _ := base64.RawURLEncoding.DecodeString(jwtParts[1])
 	var payload map[string]any
 	_ = json.Unmarshal(payloadJSON, &payload)
+	if _, ok := payload["sub"]; ok {
+		t.Error("sub is a value that every verifier could use to follow the person")
+	}
 	if payload["vct"] != "urn:eudi:pid:1" || payload["issuing_authority"] != "Test PID Provider" || payload["issuing_country"] != "ES" {
 		t.Errorf("payload = %v", payload)
 	}
@@ -157,6 +162,7 @@ func TestSDJWTFollowsTheScheme(t *testing.T) {
 	}
 
 	disclosed := map[string]any{}
+	var elements []any
 	for _, d := range parts[1:] {
 		if d == "" {
 			continue
@@ -164,11 +170,20 @@ func TestSDJWTFollowsTheScheme(t *testing.T) {
 		raw, _ := base64.RawURLEncoding.DecodeString(d)
 		var arr []any
 		_ = json.Unmarshal(raw, &arr)
+		if len(arr) == 2 {
+			elements = append(elements, arr[1])
+			continue
+		}
 		disclosed[arr[1].(string)] = arr[2]
 	}
-	place := disclosed["place_of_birth"].(map[string]any)
-	nat := disclosed["nationalities"].([]any)
-	if disclosed["birthdate"] != "1990-06-15" || place["locality"] != "Barcelona" || nat[0] != "ES" ||
+	// Each part of a place is disclosed on its own (PID_21).
+	if place := fmt.Sprint(disclosed["place_of_birth"]); strings.Contains(place, "Barcelona") || strings.Contains(place, "country") || !strings.Contains(place, "_sd") {
+		t.Errorf("place_of_birth = %s", place)
+	}
+	if disclosed["country"] != "ES" {
+		t.Errorf("no disclosure of the country of birth: %v", disclosed)
+	}
+	if disclosed["birthdate"] != "1990-06-15" || !reflect.DeepEqual(elements, []any{"ES"}) ||
 		disclosed["picture"] != "" || disclosed["sex"] != float64(2) || disclosed["locality"] != "Barcelona" {
 		t.Errorf("disclosures = %v", disclosed)
 	}
