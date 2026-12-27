@@ -18,7 +18,8 @@ import type {
     StoredCredential,
 } from './types';
 import type { Msg } from './i18n';
-import { filterDisclosuresForPresentation } from './sdjwt';
+import type { Candidate } from './dcql';
+import { buildMdocDeviceResponse } from './mdocPresentation';
 import { checkVerifier, UntrustedVerifierError, type Verifier } from './trust';
 import { CompactEncrypt, importJWK, importX509, compactVerify, type JWK } from 'jose';
 
@@ -474,13 +475,11 @@ function derToPem(b64der: string): string {
  */
 export async function buildVpToken(
     credential: StoredCredential,
-    requestedClaims: string[],
+    disclosures: string[],
     nonce: string,
     audience: string,
 ): Promise<string> {
-    const { issuerJwt, disclosures } = filterDisclosuresForPresentation(
-        credential.rawSdJwt, requestedClaims,
-    );
+    const issuerJwt = credential.rawSdJwt.split('~')[0];
 
     // Build the SD-JWT without KB-JWT (for sd_hash calculation). Each
     // disclosure is followed by a '~'; with zero disclosures this is just
@@ -502,6 +501,31 @@ export async function buildVpToken(
     const kbJwt = await buildJwt(kbHeader, kbPayload, credential.holderKey.privateKey);
 
     return sdJwtWithoutKb + kbJwt;
+}
+
+/**
+ * The vp_token of the credentials that the person chose, by query id. An mdoc
+ * is signed over the key that encrypts the answer: the verifier checks it.
+ */
+export async function buildAnswer(
+    authReq: Oid4vpAuthorizationRequest, chosen: Map<string, Candidate>,
+): Promise<Record<string, string[]>> {
+    const vpToken: Record<string, string[]> = {};
+    for (const [id, { credential, disclosures, elements }] of chosen) {
+        vpToken[id] = [credential.format === 'mso_mdoc'
+            ? await buildMdocDeviceResponse({
+                rawMdoc: credential.rawSdJwt, // raw IssuerSigned bytes (field is misnamed)
+                docType: credential.vct,
+                requestedElements: elements,
+                holderKey: credential.holderKey,
+                clientId: authReq.client_id,
+                nonce: authReq.nonce,
+                responseUri: authReq.response_uri,
+                encryptionJwk: responseEncryption(authReq)?.key as { crv: string; kty: string; x: string; y: string },
+            })
+            : await buildVpToken(credential, disclosures, authReq.nonce, authReq.client_id)];
+    }
+    return vpToken;
 }
 
 /** Encryption that the wallet can use, the best one first (HAIP 1.0 §5: a verifier admits both). */

@@ -38,7 +38,7 @@ describe('buildMdocDeviceResponse', () => {
         const b64 = await buildMdocDeviceResponse({
             rawMdoc: makeIssuerSigned(),
             docType: DOCTYPE,
-            requestedElements: ['given_name'], // only one of the two
+            requestedElements: [[DOCTYPE, 'given_name']], // only one of the two
             holderKey: await holderKeyPair(),
             clientId: 'x509_hash:abc',
             nonce: 'nonce-1',
@@ -76,7 +76,7 @@ describe('buildMdocDeviceResponse', () => {
         const b64 = await buildMdocDeviceResponse({
             rawMdoc: makeIssuerSigned(),
             docType: DOCTYPE,
-            requestedElements: ['given_name', 'family_name'],
+            requestedElements: [[DOCTYPE, 'given_name'], [DOCTYPE, 'family_name']],
             holderKey: await holderKeyPair(),
             clientId: 'x509_hash:abc',
             nonce: 'n',

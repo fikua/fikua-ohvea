@@ -159,6 +159,10 @@ export interface ParsedMdoc {
     raw: string;
     docType: string;
     claims: Record<string, unknown>;
+    /** The same claims by namespace and element. */
+    nameSpaces: Map<string, Map<string, unknown>>;
+    /** Certificates of the issuer (DER), leaf first. */
+    x5chain: Uint8Array[];
     validFrom: string | null;
     validUntil: string | null;
 }
@@ -235,6 +239,7 @@ export interface Oid4vpAuthorizationRequest {
 
 export interface DcqlQuery {
     credentials: DcqlCredentialQuery[];
+    credential_sets?: { options: string[][]; required?: boolean }[];
 }
 
 export interface DcqlCredentialQuery {
@@ -242,11 +247,13 @@ export interface DcqlCredentialQuery {
     format: string;
     // vct_values for dc+sd-jwt; doctype_value for mso_mdoc.
     meta?: { vct_values?: string[]; doctype_value?: string };
+    trusted_authorities?: { type: string; values: string[] }[];
     claims?: DcqlClaimQuery[];
+    claim_sets?: string[][];
 }
 
 export interface DcqlClaimQuery {
-    path: string[];
-    values?: string[];
-    essential?: boolean;
+    id?: string;
+    path: (string | number | null)[];
+    values?: (string | number | boolean)[];
 }

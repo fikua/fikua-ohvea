@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { filterDisclosuresForPresentation } from './sdjwt';
 import { base64urlEncodeJson, base64urlDecodeJson } from './utils';
 
 // Build a minimal SD-JWT for testing
@@ -23,63 +22,9 @@ function buildTestSdJwt(disclosures: Array<[string, string, unknown]>): string {
     return jwt + '~' + disclosureParts.join('~') + '~';
 }
 
-describe('filterDisclosuresForPresentation', () => {
-    const allDisclosures: Array<[string, string, unknown]> = [
-        ['salt1', 'given_name', 'Oriol'],
-        ['salt2', 'family_name', 'Canadés'],
-        ['salt3', 'birth_date', '1992-01-01'],
-        ['salt4', 'nationality', 'ES'],
-    ];
-
-    it('returns only disclosures matching requested claims', () => {
-        const sdJwt = buildTestSdJwt(allDisclosures);
-        const result = filterDisclosuresForPresentation(sdJwt, ['given_name', 'family_name']);
-
-        expect(result.disclosures).toHaveLength(2);
-        // Verify the disclosure contents
-        const names = result.disclosures.map(d => {
-            const decoded = base64urlDecodeJson(d) as unknown[];
-            return decoded[1];
-        });
-        expect(names).toContain('given_name');
-        expect(names).toContain('family_name');
-    });
-
-    it('returns the issuer JWT unchanged', () => {
-        const sdJwt = buildTestSdJwt(allDisclosures);
-        const result = filterDisclosuresForPresentation(sdJwt, ['given_name']);
-
-        // issuerJwt should be the first part (before ~)
-        const expectedJwt = sdJwt.split('~')[0];
-        expect(result.issuerJwt).toBe(expectedJwt);
-    });
-
-    it('returns empty disclosures when no claims match', () => {
-        const sdJwt = buildTestSdJwt(allDisclosures);
-        const result = filterDisclosuresForPresentation(sdJwt, ['nonexistent_claim']);
-
-        expect(result.disclosures).toHaveLength(0);
-    });
-
-    it('returns all disclosures when all claims are requested', () => {
-        const sdJwt = buildTestSdJwt(allDisclosures);
-        const result = filterDisclosuresForPresentation(
-            sdJwt, ['given_name', 'family_name', 'birth_date', 'nationality'],
-        );
-
-        expect(result.disclosures).toHaveLength(4);
-    });
-
-    it('skips malformed disclosure segments', () => {
-        const header = base64urlEncodeJson({ alg: 'ES256' });
-        const payload = base64urlEncodeJson({ iss: 'test' });
-        const validDisc = base64urlEncodeJson(['salt1', 'given_name', 'Oriol']);
-        const sdJwt = `${header}.${payload}.sig~${validDisc}~not-valid-base64~`;
-
-        const result = filterDisclosuresForPresentation(sdJwt, ['given_name']);
-        expect(result.disclosures).toHaveLength(1);
-    });
-});
+// The disclosures of a test SD-JWT with these names.
+const named = (sdJwt: string, ...names: string[]) => sdJwt.split('~').slice(1, -1)
+    .filter(d => names.includes((base64urlDecodeJson(d) as unknown as string[])[1]));
 
 describe('buildVpToken', () => {
     beforeEach(() => {
@@ -116,7 +61,7 @@ describe('buildVpToken', () => {
 
         const { buildVpToken } = await import('./protocol');
         const vpToken = await buildVpToken(
-            credential, ['given_name', 'family_name'], 'test-nonce', 'verifier.example.com',
+            credential, named(sdJwt, 'given_name', 'family_name'), 'test-nonce', 'verifier.example.com',
         );
 
         // VP Token format: issuer-jwt~disc1~disc2~kb-jwt
@@ -175,7 +120,7 @@ describe('buildVpToken', () => {
 
         // Request only given_name
         const vpToken = await buildVpToken(
-            credential, ['given_name'], 'nonce', 'verifier.example.com',
+            credential, named(sdJwt, 'given_name'), 'nonce', 'verifier.example.com',
         );
 
         // Should have: issuer-jwt ~ given_name_disc ~ kb-jwt

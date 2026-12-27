@@ -1,30 +1,98 @@
-import { base64urlDecodeJson } from './utils';
+import { sha256 } from './crypto';
+import { base64urlDecodeJson, base64urlEncode } from './utils';
 import type { ParsedSdJwt, Disclosure } from './types';
 
-/** Filter an SD-JWT's disclosures to only include the requested claims. */
-export function filterDisclosuresForPresentation(
-    sdJwtString: string,
-    requestedClaims: string[],
-): { issuerJwt: string; disclosures: string[] } {
-    const parts = sdJwtString.split('~').filter(p => p.length > 0);
-    const issuerJwt = parts[0];
-    const allDisclosures = parts.slice(1);
-    const requested = new Set(requestedClaims);
+/** A claims path pointer (OpenID4VP 1.0 §7): null is every element of a list. */
+export type Path = (string | number | null)[];
 
-    const filtered: string[] = [];
-    for (const d of allDisclosures) {
+/** One claim of the credential, with the disclosures that it needs to be seen. */
+export interface Node {
+    path: Path;
+    /** The value of a claim that has nothing inside; undefined for an object or a list. */
+    value?: unknown;
+    /** Members of an object or elements of a list. */
+    children?: Map<string | number, Node>;
+    list: boolean;
+    /** Disclosures to show it whole: its own, the ones around it and the ones inside. */
+    needs: string[];
+    /** Disclosures to know that it exists: its own and the ones around it. */
+    around: string[];
+}
+
+/**
+ * The claims of an SD-JWT, with every disclosure in its place: a disclosure
+ * counts where the credential has its digest (RFC 9901 §7.1), never by name.
+ */
+export async function parseSdJwtTree(sdJwt: string): Promise<Node> {
+    const [jwt, ...rest] = sdJwt.split('~').filter(p => p.length > 0);
+    const byDigest = new Map<string, { raw: string; content: unknown[] }>();
+    for (const raw of rest) {
         try {
-            const decoded = base64urlDecodeJson(d) as unknown;
-            if (Array.isArray(decoded) && decoded.length >= 3) {
-                const name = decoded[1] as string;
-                if (requested.has(name)) filtered.push(d);
-            }
+            const content = base64urlDecodeJson(raw) as unknown;
+            if (Array.isArray(content)) byDigest.set(base64urlEncode(await sha256(raw)), { raw, content });
         } catch {
-            // skip unparseable
+            // Not a disclosure: nothing points to it, so it is never sent.
         }
     }
+    // Each digest counts once: a second one is an error of the issuer (§7.1).
+    const take = (digest: unknown, length: number) => {
+        const found = typeof digest === 'string' ? byDigest.get(digest) : undefined;
+        if (!found || found.content.length !== length) return null;
+        byDigest.delete(digest as string);
+        return found;
+    };
+    const build = (value: unknown, path: Path, around: string[]): Node => {
+        const node: Node = { path, list: Array.isArray(value), needs: around, around };
+        if (typeof value !== 'object' || value === null) return { ...node, value };
+        const children = new Map<string | number, Node>();
+        if (Array.isArray(value)) {
+            for (const element of value) {
+                const digest = isObject(element) && Object.keys(element).length === 1 ? element['...'] : undefined;
+                const hidden = digest === undefined ? null : take(digest, 2);
+                if (digest !== undefined && !hidden) continue;
+                const index = children.size;
+                children.set(index, hidden
+                    ? build(hidden.content[1], [...path, index], [...around, hidden.raw])
+                    : build(element, [...path, index], around));
+            }
+        } else {
+            const members = value as Record<string, unknown>;
+            for (const [name, member] of Object.entries(members)) {
+                if (name !== '_sd') children.set(name, build(member, [...path, name], around));
+            }
+            for (const digest of Array.isArray(members._sd) ? members._sd : []) {
+                const hidden = take(digest, 3);
+                if (!hidden) continue;
+                const name = String(hidden.content[1]);
+                if (!children.has(name)) children.set(name, build(hidden.content[2], [...path, name], [...around, hidden.raw]));
+            }
+        }
+        const needs = new Set([...around, ...[...children.values()].flatMap(c => c.needs)]);
+        return { ...node, children, needs: [...needs] };
+    };
+    return build(base64urlDecodeJson(jwt.split('.')[1]), [], []);
+}
 
-    return { issuerJwt, disclosures: filtered };
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** The claims that a path points to (OpenID4VP 1.0 §7.1.1); empty when it points to nothing. */
+export function select(root: Node, path: Path): Node[] {
+    let selected = [root];
+    for (const part of path) {
+        const wantsList = typeof part !== 'string';
+        if (selected.some(n => !n.children || n.list !== wantsList)) return [];
+        selected = selected.flatMap(n => part === null
+            ? [...n.children!.values()]
+            : n.children!.get(part) ?? []);
+    }
+    return selected;
+}
+
+/** Every value that a verifier sees with these disclosures, whether it asked for it or not. */
+export function visibleLeaves(node: Node, disclosures: Set<string>): { path: Path; value: unknown; always: boolean }[] {
+    if (!node.around.every(d => disclosures.has(d))) return [];
+    if (!node.children) return [{ path: node.path, value: node.value, always: node.around.length === 0 }];
+    return [...node.children.values()].flatMap(child => visibleLeaves(child, disclosures));
 }
 
 /** Parse an SD-JWT VC string into structured data. */
