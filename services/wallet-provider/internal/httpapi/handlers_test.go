@@ -15,7 +15,6 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +23,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 
+	"github.com/fikua/fikua-ohvea/internal/pgtest"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/passkeytest"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/units"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/walletprovider"
@@ -56,7 +56,7 @@ func newProvider(t *testing.T) *provider {
 		t.Fatal(err)
 	}
 	var store units.Store = units.NewMemory()
-	if url := os.Getenv("TEST_DATABASE_URL"); url != "" {
+	if url := pgtest.URL(t); url != "" {
 		pg, err := units.OpenPostgres(context.Background(), url)
 		if err != nil {
 			t.Fatal(err)

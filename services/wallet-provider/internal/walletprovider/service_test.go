@@ -12,12 +12,12 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
+	"github.com/fikua/fikua-ohvea/internal/pgtest"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/passkeytest"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/units"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/wscd"
@@ -63,7 +63,7 @@ type fixture struct {
 // eachStore runs a test in memory, and on PostgreSQL when there is one.
 func eachStore(t *testing.T, test func(t *testing.T, f *fixture)) {
 	stores := map[string]units.Store{"memory": units.NewMemory()}
-	if url := os.Getenv("TEST_DATABASE_URL"); url != "" {
+	if url := pgtest.URL(t); url != "" {
 		pg, err := units.OpenPostgres(t.Context(), url)
 		if err != nil {
 			t.Fatal(err)

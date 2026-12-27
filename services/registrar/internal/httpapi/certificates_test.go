@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jws"
 
+	"github.com/fikua/fikua-ohvea/internal/pgtest"
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
 	"github.com/fikua/fikua-ohvea/internal/sign"
@@ -243,8 +243,8 @@ func apply(t *testing.T, s registrar, body string) string {
 
 func TestTheOnlineRegistration(t *testing.T) {
 	stores := map[string]stored{"memory": memory()}
-	if url := os.Getenv("TEST_DATABASE_URL"); url != "" {
-		pg, err := changes.OpenPostgres(context.Background(), schemaOf(t, url))
+	if url := pgtest.URL(t); url != "" {
+		pg, err := changes.OpenPostgres(context.Background(), url)
 		if err != nil {
 			t.Fatal(err)
 		}
