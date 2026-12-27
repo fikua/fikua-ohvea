@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+
 	"github.com/exaring/otelpgx"
 
 	"github.com/jackc/pgx/v5"

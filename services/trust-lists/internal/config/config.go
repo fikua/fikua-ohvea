@@ -33,7 +33,15 @@ type Config struct {
 	Interval time.Duration
 
 	settings.Sign
+	// National signs the national trusted list (TS 119 612); nil when its seal
+	// is not configured: then that list and the List of the Lists are not
+	// published.
+	National *settings.Sign
 }
+
+// DefaultNationalCredentialID is the Fikua Sign credential of the national
+// scheme operator.
+const DefaultNationalCredentialID = "sandbox-national-scheme-operator-ohvea-001"
 
 // Load reads the configuration with getenv (os.Getenv in main) and checks it.
 func Load(getenv func(string) string) (Config, error) {
@@ -54,8 +62,16 @@ func Load(getenv func(string) string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	var national *settings.Sign
+	if get("TL_DSS_CLIENT_ID", "") != "" || sign.UsesDevSigner() {
+		s, err := get.SignWith("TL_DSS_", "TRUST_LISTS_DEV_SIGNER", DefaultNationalCredentialID)
+		if err != nil {
+			return Config{}, err
+		}
+		national = &s
+	}
 	return Config{
 		Addr: get("ADDR", ":8080"), BaseURL: strings.TrimRight(base, "/"), InfoURL: info,
-		DatabaseURL: get("DATABASE_URL", ""), Interval: interval, Sign: sign,
+		DatabaseURL: get("DATABASE_URL", ""), Interval: interval, Sign: sign, National: national,
 	}, nil
 }

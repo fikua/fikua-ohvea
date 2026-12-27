@@ -116,6 +116,9 @@ func CheckEntity(p profile.Profile, e model.EntityDef) error {
 	if e.Name == "" {
 		return fmt.Errorf("entity %q: a name is required", e.Name)
 	}
+	if err := CheckSuspension(e); err != nil {
+		return err
+	}
 	seen := map[model.ServiceKind]bool{}
 	for _, s := range e.Services {
 		if err := checkService(p, e, s); err != nil {
@@ -136,6 +139,24 @@ func CheckEntity(p profile.Profile, e model.EntityDef) error {
 		return fmt.Errorf("entity %q: law reference %q is not an OJ: URI", e.Name, e.LawReference)
 	}
 	return nil
+}
+
+// CheckSuspension checks that a suspended or withdrawn entity says when and why.
+func CheckSuspension(e model.EntityDef) error {
+	s := e.Suspension
+	switch s.Status {
+	case "":
+		if !s.Since.IsZero() || s.Reason != "" {
+			return fmt.Errorf("entity %q: status_since and status_reason need a status", e.Name)
+		}
+		return nil
+	case model.StatusSuspended, model.StatusWithdrawn:
+		if s.Since.IsZero() || s.Reason == "" {
+			return fmt.Errorf("entity %q: a %s entity needs status_since and status_reason", e.Name, s.Status)
+		}
+		return nil
+	}
+	return fmt.Errorf("entity %q: unknown status %q", e.Name, s.Status)
 }
 
 func checkService(p profile.Profile, e model.EntityDef, s model.ServiceDef) error {
@@ -187,6 +208,9 @@ func (b *Builder) Build(name string) (model.LoTE, error) {
 	}
 	lote := model.LoTE{ListAndSchemeInformation: info}
 	for _, e := range def.Entities {
+		if e.Suspension.Status != "" && p.ServiceStatus == "" {
+			continue
+		}
 		lote.TrustedEntitiesList = append(lote.TrustedEntitiesList, trustedEntity(p, e))
 	}
 	return lote, nil
@@ -304,6 +328,9 @@ func trustedEntity(p profile.Profile, e model.EntityDef) model.TrustedEntity {
 		}
 		if p.ServiceStatus != "" {
 			t := model.Time{Time: s.StatusStartingTime}
+			if e.Suspension.Status != "" {
+				svc.ServiceStatus, t = p.ServiceStatusWithdrawn, model.Time{Time: e.Suspension.Since}
+			}
 			svc.StatusStartingTime = &t
 		}
 		te.TrustedEntityServices = append(te.TrustedEntityServices, model.TrustedEntityService{ServiceInformation: svc})

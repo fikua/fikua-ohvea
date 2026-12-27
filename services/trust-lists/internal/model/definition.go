@@ -53,6 +53,32 @@ type EntityDef struct {
 	InformationURLs        []string // policies and additional information
 	LawReference           string   // OJ:... (public sector bodies only)
 	Services               []ServiceDef
+	Suspension             Suspension
+}
+
+// Suspension says that an entity is not to be trusted now. The entity stays in
+// the definition for the record. In a list with service status its services are
+// withdrawn; in the others it is not published.
+type Suspension struct {
+	// Status is "suspended" or "withdrawn"; empty for an entity in good
+	// standing.
+	Status string
+	Since  time.Time
+	Reason string
+}
+
+// Statuses of a Suspension.
+const (
+	StatusSuspended = "suspended"
+	StatusWithdrawn = "withdrawn"
+)
+
+// NationalList is the Trusted List of a member state (TS 119 612): its
+// providers of qualified attestations.
+type NationalList struct {
+	Title     string
+	Operator  SchemeOperator
+	Providers []EntityDef
 }
 
 // ServiceKind says what a service does: it selects the ServiceTypeIdentifier

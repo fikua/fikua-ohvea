@@ -37,6 +37,9 @@ type Profile struct {
 	// ServiceStatus, when set, is present in every service together with its
 	// StatusStartingTime (Annex H only).
 	ServiceStatus string
+	// ServiceStatusWithdrawn is the status of a service that is not to be
+	// trusted any more, in the same profiles.
+	ServiceStatusWithdrawn string
 	// HistoricalInformationPeriod is absent when nil.
 	HistoricalInformationPeriod *int
 	// SelfPointer: the list points to itself (Annexes D, E, F and G).
@@ -153,6 +156,7 @@ func pubEAAProviders() Profile {
 		SchemeTypeCommunityRules:    etsiBase + "/PubEAAProvidersList/schemerules/EU",
 		ServiceTypes:                etsiServices("PubEAA"),
 		ServiceStatus:               etsiBase + "/PubEAAProvidersList/SvcStatus/notified",
+		ServiceStatusWithdrawn:      etsiBase + "/PubEAAProvidersList/SvcStatus/withdrawn",
 		HistoricalInformationPeriod: &h,
 		TEInformationCC:             etsiMemberCC + "PubEAAProvider/",
 		TEAddressCC:                 true,

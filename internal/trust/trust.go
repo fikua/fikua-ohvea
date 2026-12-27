@@ -110,9 +110,17 @@ type Lists struct {
 	testProviders []Provider
 	now           func() time.Time
 
-	catalogue document[map[string]string]
+	catalogue document[map[string][]authority]
 	mu        sync.Mutex // guards lists, not the documents in it
 	lists     map[string]*document[list]
+	trusted   map[string]*document[trustedList]
+}
+
+// authority is a list that the catalogue names for a credential type: a LoTE,
+// or the List of the Lists for a qualified attestation.
+type authority struct {
+	url  string
+	lote bool
 }
 
 // New builds a Lists from cfg.
@@ -165,6 +173,7 @@ func New(cfg Config) (*Lists, error) {
 		testProviders: testProviders,
 		now:           time.Now,
 		lists:         map[string]*document[list]{},
+		trusted:       map[string]*document[trustedList]{},
 	}, nil
 }
 
@@ -181,15 +190,34 @@ func (l *Lists) FindIssuer(ctx context.Context, credentialType string, chain []*
 		return issuer, nil
 	}
 
-	catalogue, err := l.catalogue.get(now, func() (map[string]string, error) { return l.fetchCatalogue(ctx) })
+	catalogue, err := l.catalogue.get(now, func() (map[string][]authority, error) { return l.fetchCatalogue(ctx) })
 	if err != nil {
 		return Provider{}, fmt.Errorf("the catalogue of attestations is not available: %w", err)
 	}
-	listURL, ok := catalogue[credentialType]
-	if !ok {
+	authorities := catalogue[credentialType]
+	if len(authorities) == 0 {
 		return Provider{}, fmt.Errorf("the catalogue of attestations names no trusted list for %q", credentialType)
 	}
-	return l.FindProvider(ctx, listURL, chain)
+	// The provider may be in any of them. A list that cannot be read is
+	// reported only when no other one has the provider.
+	var failures []error
+	for _, a := range authorities {
+		find := l.FindProvider
+		if !a.lote {
+			find = l.findQualified
+		}
+		provider, err := find(ctx, a.url, chain)
+		if err == nil {
+			return provider, nil
+		}
+		if !errors.Is(err, ErrNotTrusted) {
+			failures = append(failures, err)
+		}
+	}
+	if len(failures) > 0 {
+		return Provider{}, errors.Join(failures...)
+	}
+	return Provider{}, ErrNotTrusted
 }
 
 // FindProvider returns the provider of the list at listURL that chain (leaf
@@ -263,8 +291,8 @@ func (d *document[T]) getUntil(now time.Time, fetch func() (T, error), end func(
 	return d.value, d.err
 }
 
-// fetchCatalogue reads, for every credential type, the URL of its LoTE.
-func (l *Lists) fetchCatalogue(ctx context.Context) (map[string]string, error) {
+// fetchCatalogue reads, for every credential type, its lists.
+func (l *Lists) fetchCatalogue(ctx context.Context) (map[string][]authority, error) {
 	body, err := l.download(ctx, l.registryURL+"/api/v1/schemes", "application/json")
 	if err != nil {
 		return nil, err
@@ -284,16 +312,15 @@ func (l *Lists) fetchCatalogue(ctx context.Context) (map[string]string, error) {
 	if err := json.Unmarshal(body, &definitions); err != nil {
 		return nil, fmt.Errorf("parsing the catalogue: %w", err)
 	}
-	lists := map[string]string{}
+	lists := map[string][]authority{}
 	for _, d := range definitions {
 		for _, a := range d.Scheme.TrustedAuthorities {
-			if a.FrameworkType != "etsi_tl" || !a.IsLoTE {
+			if a.FrameworkType != "etsi_tl" {
 				continue
 			}
 			for _, s := range d.Scheme.Schemas {
-				lists[s.TypeIdentifier] = a.Value
+				lists[s.TypeIdentifier] = append(lists[s.TypeIdentifier], authority{url: a.Value, lote: a.IsLoTE})
 			}
-			break
 		}
 	}
 	return lists, nil
