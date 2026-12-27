@@ -4,6 +4,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"slices"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
@@ -19,6 +21,15 @@ import (
 type ByPID struct {
 	Login    *pidlogin.Login
 	Register *residents.Register
+	// Wallets are the origins of the redirect_uri of the wallets that can use
+	// it. The attestation of a wallet does not say its redirect_uri, so without
+	// this somebody could take the code of another person to their own page.
+	Wallets []string
+}
+
+func (b ByPID) wallet(redirectURI string) bool {
+	u, err := url.Parse(redirectURI)
+	return err == nil && slices.Contains(b.Wallets, u.Scheme+"://"+u.Host)
 }
 
 const (
@@ -73,6 +84,10 @@ func (h *Handler) identifyPID(w http.ResponseWriter, r *http.Request) {
 	method, ok := h.pidMethod(session)
 	if _, isOffer, err := h.authServer.PendingOffer(session); err != nil || isOffer || !ok {
 		writeAuthorizeError(w, oauth2.BadRequest(oauth2.InvalidRequest, "This session does not identify with a PID"))
+		return
+	}
+	if !method.wallet(h.authServer.PendingRedirect(session)) {
+		writeAuthorizeError(w, oauth2.BadRequest(oauth2.InvalidRequest, "This wallet cannot get the credential with the PID. Ask the issuer for an offer."))
 		return
 	}
 	redirect, state, err := method.Login.Start(session)

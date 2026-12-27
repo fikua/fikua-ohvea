@@ -259,6 +259,8 @@ type AuthorizeResult struct {
 	RedirectURI      string
 	State            string
 	IdentifyRedirect string
+	// Session is the identification session of IdentifyRedirect.
+	Session string
 }
 
 // HandleAuthorize resolves a PAR request_uri into an authorization code.
@@ -336,7 +338,7 @@ func (s *Service) HandleAuthorize(ctx context.Context, requestURI, queryClientID
 	pending[pendingOfferKey] = offer.RecordID
 	pending[pendingOfferTypeKey] = offer.CredentialType
 	token := s.sessions.StorePendingAuth(pending)
-	return AuthorizeResult{IdentifyRedirect: s.baseURL + "/identify/?session=" + token}, nil
+	return AuthorizeResult{IdentifyRedirect: s.baseURL + "/identify/?session=" + token, Session: token}, nil
 }
 
 // checkClient refuses a request_uri presented by another client than the
@@ -392,6 +394,26 @@ func (s *Service) ResolveIdentifyScope(sessionToken string) (credentialConfigID 
 		return "", oauth2.BadRequest(oauth2.InvalidRequest, "Invalid or expired identification session")
 	}
 	return identifiedScope(params)
+}
+
+// BindBrowser ties an identification session to the browser that opened it.
+func (s *Service) BindBrowser(sessionToken, secret string) {
+	s.sessions.BindBrowser(sessionToken, secret)
+}
+
+// CheckBrowser refuses a session that another browser opened: its link was sent
+// to somebody else, and the credential would go to the wallet of the sender.
+func (s *Service) CheckBrowser(sessionToken, secret string) error {
+	if !s.sessions.IsBrowser(sessionToken, secret) {
+		return oauth2.BadRequest(oauth2.InvalidRequest, "This browser did not start this identification, or it is over. Start again from the wallet.")
+	}
+	return nil
+}
+
+// PendingRedirect is where the authorization of a session ends.
+func (s *Service) PendingRedirect(sessionToken string) string {
+	params, _ := s.sessions.GetPendingAuth(sessionToken)
+	return params["redirect_uri"]
 }
 
 // PendingOffer returns the credential type of the offer a pending

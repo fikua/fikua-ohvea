@@ -66,6 +66,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if result.IdentifyRedirect != "" {
+		h.authServer.BindBrowser(result.Session, browserSecret(w, r))
 		http.Redirect(w, r, result.IdentifyRedirect, http.StatusFound)
 		return
 	}

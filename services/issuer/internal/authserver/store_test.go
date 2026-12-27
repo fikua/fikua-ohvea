@@ -104,3 +104,25 @@ func TestPendingAuthLifecycle(t *testing.T) {
 		t.Error("a consumed session is gone")
 	}
 }
+
+func TestABrowserSessionEnds(t *testing.T) {
+	s := NewStore()
+	token := s.StorePendingAuth(map[string]string{"k": "v"})
+	if s.IsBrowser(token, "") {
+		t.Error("a session without a browser is open to all")
+	}
+	s.BindBrowser(token, "secret")
+	if !s.IsBrowser(token, "secret") || s.IsBrowser(token, "other") {
+		t.Error("the browser is not checked")
+	}
+	entry := s.browsers[token]
+	entry.Expiry = time.Now().Add(-time.Second)
+	s.browsers[token] = entry
+	if s.IsBrowser(token, "secret") {
+		t.Error("the session does not end")
+	}
+	s.BindBrowser("next", "secret")
+	if _, ok := s.GetPendingAuth(token); ok {
+		t.Error("the data of an old session stays")
+	}
+}

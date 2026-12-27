@@ -177,7 +177,7 @@ func identifyByPID(cfg config.Config) map[string]httpapi.ByPID {
 	if err != nil {
 		telemetry.Fatal("register of residents not loaded", "startup.residents", err)
 	}
-	return map[string]httpapi.ByPID{padroScheme: {Register: register, Login: pidlogin.New(pidlogin.Config{
+	return map[string]httpapi.ByPID{padroScheme: {Register: register, Wallets: cfg.PIDLoginWallets, Login: pidlogin.New(pidlogin.Config{
 		Issuer: cfg.PIDLoginIssuer, ClientID: cfg.PIDLoginClientID, Scope: cfg.PIDLoginScope,
 		CallbackURL: cfg.BaseURL + httpapi.PIDCallbackPath, HTTPClient: telemetry.HTTPClient(10 * time.Second),
 	})}}

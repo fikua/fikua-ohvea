@@ -95,6 +95,8 @@ type env struct {
 	// issued is a record of store with a revocable credential.
 	issued string
 	h      *Handler
+	// browser is the cookie of the browser that identifies.
+	browser string
 }
 
 func newEnv(t *testing.T, registry registryclient.Lister, records authserver.IssuanceRecords) *env {

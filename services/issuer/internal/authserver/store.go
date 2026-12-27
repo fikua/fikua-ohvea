@@ -20,6 +20,8 @@ package authserver
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"sync"
 	"time"
@@ -38,6 +40,7 @@ type Store struct {
 	parRequests    map[string]parRequestEntry
 	authCodes      map[string]Data
 	pendingAuth    map[string]map[string]string
+	browsers       map[string]browserEntry
 	identifyReplay map[string]identifyReplayEntry
 	// identifiedSessions backs the reused-request_uri flow required by
 	// FAPI 2.0 Security Profile §5.3.2.2 Note 3 (see
@@ -84,6 +87,7 @@ func NewStore() *Store {
 		parRequests:        make(map[string]parRequestEntry),
 		authCodes:          make(map[string]Data),
 		pendingAuth:        make(map[string]map[string]string),
+		browsers:           make(map[string]browserEntry),
 		identifyReplay:     make(map[string]identifyReplayEntry),
 		identifiedSessions: make(map[string]identifiedSessionEntry),
 		issuedJTIByCode:    make(map[string]string),
@@ -230,10 +234,44 @@ func (s *Store) IsRevoked(jti string) bool {
 	return true
 }
 
+// browserEntry is the browser that opened an identification session.
+type browserEntry struct {
+	Hash   [sha256.Size]byte
+	Expiry time.Time
+}
+
+// pendingAuthTTL is the time a person has to identify.
+const pendingAuthTTL = 30 * time.Minute
+
+// BindBrowser ties the session token to the browser that holds secret, and
+// starts its time. It also drops the sessions whose time is over.
+func (s *Store) BindBrowser(token, secret string) {
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for old, entry := range s.browsers {
+		if now.After(entry.Expiry) {
+			delete(s.browsers, old)
+			delete(s.pendingAuth, old)
+			delete(s.identifyReplay, old)
+		}
+	}
+	s.browsers[token] = browserEntry{Hash: sha256.Sum256([]byte(secret)), Expiry: now.Add(pendingAuthTTL)}
+}
+
+// IsBrowser says whether secret is of the browser that opened the session, and
+// the session is in time.
+func (s *Store) IsBrowser(token, secret string) bool {
+	hash := sha256.Sum256([]byte(secret))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.browsers[token]
+	return ok && !time.Now().After(entry.Expiry) && subtle.ConstantTimeCompare(entry.Hash[:], hash[:]) == 1
+}
+
 // StorePendingAuth stores the OAuth2 params for an authorization request
 // that's been deferred to the end-user identification flow, keyed by a
-// fresh session token this returns. No TTL — it lives until
-// ConsumePendingAuth removes it or the process restarts.
+// fresh session token this returns. BindBrowser gives it an owner and an end.
 func (s *Store) StorePendingAuth(params map[string]string) string {
 	token := randomToken(16)
 	s.mu.Lock()

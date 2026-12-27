@@ -131,6 +131,7 @@ func (e *env) postForm(t *testing.T, path string, form url.Values, headers map[s
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	e.addBrowser(req)
 	for k, vs := range headers {
 		for _, v := range vs {
 			req.Header.Add(k, v)
@@ -152,7 +153,21 @@ func (e *env) get(t *testing.T, path, cookie string) reply {
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	}
-	return do(t, req)
+	e.addBrowser(req)
+	r := do(t, req)
+	for _, c := range (&http.Response{Header: r.header}).Cookies() {
+		if c.Name == browserCookie {
+			e.browser = c.Value
+		}
+	}
+	return r
+}
+
+// addBrowser sends the cookie of the browser of this env, as a browser does.
+func (e *env) addBrowser(req *http.Request) {
+	if e.browser != "" {
+		req.AddCookie(&http.Cookie{Name: browserCookie, Value: e.browser})
+	}
 }
 
 func (w *wallet) attest() map[string][]string {

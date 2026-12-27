@@ -59,6 +59,7 @@ What the issuer decides on identification, reuse, dates and revocation is in
 | `FIKUA_SELF_DECLARED_DATA` | *(unset)* | `1` lets a person without an offer write the data of the credential, and nobody checks it. Demos and conformance tests only |
 | `FIKUA_PID_LOGIN_CLIENT_ID` | *(unset)* | client of the relying party's OpenID Provider that identifies with their PID the person who asks for a padró. Unset: the padró needs an offer |
 | `FIKUA_PID_LOGIN_ISSUER`, `FIKUA_PID_LOGIN_SCOPE` | `https://ohvea-relying-party.fikua.com/oidc/v1`, `padro_issuance_pid` | that provider, and its credential scope for the PID |
+| `FIKUA_PID_LOGIN_WALLETS` | `https://ohvea-wallet.fikua.com` | origins of the wallets that can get a credential with the PID: the authorization code goes only to them |
 | `FIKUA_RESIDENTS_FILE` | *(unset)* | JSON register of residents. Unset: the invented people of `internal/residents/test-residents.json` |
 | `FIKUA_DISCLOSURE_POLICIES_FILE` | *(unset)* | JSON embedded disclosure policies by scheme. Unset: `internal/disclosure/policies.json` |
 | `FIKUA_DB_URL` | *(unset)* | Postgres DSN for issuance records |

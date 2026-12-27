@@ -45,13 +45,15 @@ func TestIdentificationWithThePID(t *testing.T) {
 		birthdate string
 		code      string
 		noCookie  bool
+		wallet    string
 		status    int
 		want      string
 	}{
-		"a resident":           {"1992-03-14", "good", false, 303, ""},
-		"not a resident":       {"1992-03-15", "good", false, 403, "nobody with this name"},
-		"the PID is not given": {"1992-03-14", "", false, 502, "could not be checked"},
-		"from another browser": {"1992-03-14", "good", true, 400, "did not start"},
+		"a resident":                        {"1992-03-14", "good", false, "https://wallet.test", 303, ""},
+		"not a resident":                    {"1992-03-15", "good", false, "https://wallet.test", 403, "nobody with this name"},
+		"the PID is not given":              {"1992-03-14", "", false, "https://wallet.test", 502, "could not be checked"},
+		"a page that is not a known wallet": {"1992-03-14", "good", false, "https://other.test", 400, ""},
+		"from another browser":              {"1992-03-14", "good", true, "https://wallet.test", 400, "did not start"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			records := &capturingRecords{}
@@ -63,11 +65,15 @@ func TestIdentificationWithThePID(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			e.h.Identification(map[string]ByPID{"urn:eudi:pid:1": {Login: pidlogintest.Provider(t, &challenge, claims), Register: register}}, true)
+			e.h.Identification(map[string]ByPID{"urn:eudi:pid:1": {Login: pidlogintest.Provider(t, &challenge, claims), Register: register, Wallets: []string{tc.wallet}}}, true)
 			_, session := e.identify(t, newWallet(t, "wallet-1"))
 			html(t, e.postForm(t, "/identify/complete", identifyForm(session, map[string]string{"given_name": "Eve"}), nil), 400)
 
 			start := e.postForm(t, "/identify/pid", identifyForm(session, nil), nil)
+			if tc.wallet != "https://wallet.test" {
+				html(t, start, 400)
+				return
+			}
 			if start.status != http.StatusSeeOther {
 				t.Fatalf("start = %d %s", start.status, start.body)
 			}
@@ -88,5 +94,35 @@ func TestIdentificationWithThePID(t *testing.T) {
 				t.Errorf("a record was made: %v", records.data)
 			}
 		})
+	}
+}
+
+func TestTheIdentificationGoesOnInTheBrowserThatStartedIt(t *testing.T) {
+	e := newEnv(t, pidRegistry{}, offerRecords{byState: map[string]string{"offer-1": "rec-1"}})
+	_, session := e.openOffer(t, newWallet(t, "wallet-1"), "offer-1")
+	own := e.browser
+	accept := identifyForm(session, map[string]string{"activation_code": "12345678"})
+	for name, browser := range map[string]string{"no cookie": "", "another browser": "other"} {
+		e.browser = browser
+		for _, r := range []reply{
+			e.get(t, "/identify/?session="+url.QueryEscape(session), ""),
+			e.postForm(t, "/identify/accept", accept, nil),
+			e.postForm(t, "/identify/complete", accept, nil),
+			e.postForm(t, "/identify/reject", accept, nil),
+			e.postForm(t, "/identify/pid", accept, nil),
+		} {
+			if r.status != http.StatusBadRequest || !strings.Contains(r.body, "did not start") {
+				t.Errorf("%s: %d %s", name, r.status, r.body)
+			}
+		}
+	}
+	e.browser = own
+	// A second tab of the same browser does not end the first one.
+	e.openOffer(t, newWallet(t, "wallet-2"), "offer-1")
+	if e.browser != own {
+		t.Error("the browser got another secret")
+	}
+	if r := e.postForm(t, "/identify/accept", accept, nil); r.status != http.StatusSeeOther {
+		t.Errorf("own browser: %d %s", r.status, r.body)
 	}
 }
