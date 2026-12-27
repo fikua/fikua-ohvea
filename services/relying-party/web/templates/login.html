@@ -44,10 +44,11 @@
         <code>{{.Error}}</code>
     {{else}}
         <h1>Sign in with your wallet</h1>
-        <p>Scan the QR code with the wallet and present your credential. This page continues by itself when the wallet answers.</p>
-        <div class="qr">{{.QR}}</div>
-        {{if .WebWalletURL}}<p><a class="btn" href="{{.WebWalletURL}}" target="_blank" rel="noopener">Open in the Ohvea wallet</a></p>
-        <p class="hint">The wallet opens in a new tab. Keep this one open: it continues when you share the credential.</p>{{end}}
+        {{if .QR}}<p>Scan the QR code with the wallet and present your credential. This page continues by itself when the wallet answers.</p>
+        <p class="hint">Scan it only if you opened this page yourself. Never scan a code that somebody sent you.</p>
+        <div class="qr">{{.QR}}</div>{{else}}<p>Present your credential with a wallet on this device.</p>{{end}}
+        {{if .WebWalletURL}}<p><a class="btn" href="{{.WebWalletURL}}">Open in the Ohvea wallet</a></p>
+        <p class="hint">The wallet brings you back here when you share the credential.</p>{{end}}
         <p><a class="btn btn-secondary" href="{{.AuthorizeURL}}">Open in a wallet app on this device</a></p>
         <p class="hint">Only with a wallet app installed on this device (openid4vp://).</p>
         <p>The page checks again every {{.Refresh}} seconds.</p>

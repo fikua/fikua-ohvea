@@ -2,6 +2,7 @@ package oidcserver
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -123,26 +124,19 @@ func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	verificationSessionID, ok := h.verificationSessionFor(ar)
-	if !ok {
-		result, err := h.verifier.CreateSession(verifier.CreateSessionRequest{
-			Credentials: []verifier.CredentialRequest{{
-				ID:             requestedCredentialID,
-				CredentialType: credentialScope.CredentialType,
-				Claims:         credentialScope.Claims,
-			}},
-			Internal: true,
-		})
-		if err != nil {
-			http.Error(w, "failed to start verification: "+err.Error(), http.StatusBadGateway)
-			return
-		}
-		h.storage.internalStore().linkVerificationSession(ar.id, result.SessionID)
-		verificationSessionID = result.SessionID
+	if code := r.URL.Query().Get("response_code"); code != "" && !h.confirmReturn(r, ar, code) {
+		renderLoginPage(w, http.StatusForbidden, loginView{Error: "The wallet came back to another browser, or the answer was already used. Start the sign-in again in the browser where you want to enter."})
+		return
+	}
+
+	sessions, err := h.sessionsFor(w, ar, client, credentialScope)
+	if err != nil {
+		http.Error(w, "failed to start verification: "+err.Error(), http.StatusBadGateway)
+		return
 	}
 
 	release := releasedClaims{enabled: client.ReleaseClaims, names: credentialScope.Claims}
-	switch state, errMsg := h.resolve(ar, verificationSessionID, release); state {
+	switch state, errMsg := h.resolveAny(ar, sessions, release); state {
 	case loginDone:
 		http.Redirect(w, r, h.callbackURL(r.Context(), ar.id), http.StatusSeeOther)
 		return
@@ -151,15 +145,22 @@ func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	authorizeURL, ok := h.authorizationRequestURL(verificationSessionID)
+	authorizeURL, ok := h.authorizationRequestURL(sessions.sameDevice)
 	if !ok {
 		http.Error(w, "verification session expired", http.StatusGone)
 		return
 	}
-	svg, err := qrSVG(authorizeURL)
-	if err != nil {
-		http.Error(w, "failed to draw the QR code", http.StatusInternalServerError)
-		return
+	var svg template.HTML
+	if sessions.crossDevice != "" {
+		crossDeviceURL, ok := h.authorizationRequestURL(sessions.crossDevice)
+		if !ok {
+			http.Error(w, "verification session expired", http.StatusGone)
+			return
+		}
+		if svg, err = qrSVG(crossDeviceURL); err != nil {
+			http.Error(w, "failed to draw the QR code", http.StatusInternalServerError)
+			return
+		}
 	}
 	// template.URL: html/template would otherwise replace the openid4vp:
 	// scheme, which it does not know, with "#ZgotmplZ". The URL is built
@@ -203,11 +204,103 @@ func (r releasedClaims) from(disclosed map[string]any) map[string]any {
 	return out
 }
 
-// verificationSessionFor returns the OID4VP session already started for
-// this AuthRequest, if a previous page load began one — a page refresh
-// must not mint a second QR/session for the same login.
-func (h *LoginHandler) verificationSessionFor(ar *authRequest) (string, bool) {
-	return h.storage.internalStore().getVerificationSession(ar.id)
+// loginSessions are the verification sessions of one login. The wallet cannot
+// tell a link from a QR code, so each one has its own request.
+type loginSessions struct {
+	// sameDevice is behind the links of the page. It counts only when the
+	// person comes back to this browser.
+	sameDevice string
+	// crossDevice is behind the QR code; empty for a client without it.
+	crossDevice string
+}
+
+// sessionsFor returns the sessions of a login. The first load of the page
+// starts them, and gives the browser the cookie that proves the return.
+func (h *LoginHandler) sessionsFor(w http.ResponseWriter, ar *authRequest, client oidcclients.Client, scope oidcclients.CredentialScope) (loginSessions, error) {
+	store := h.storage.internalStore()
+	if started, ok := store.getSameDevice(ar.id); ok {
+		crossDevice, _ := store.getVerificationSession(ar.id)
+		return loginSessions{sameDevice: started.sessionID, crossDevice: crossDevice}, nil
+	}
+
+	req := verifier.CreateSessionRequest{
+		Credentials: []verifier.CredentialRequest{{
+			ID:             requestedCredentialID,
+			CredentialType: scope.CredentialType,
+			Claims:         scope.Claims,
+		}},
+		Internal: true,
+	}
+	var sessions loginSessions
+	if !client.SameDeviceOnly {
+		crossDevice, err := h.verifier.CreateSession(req)
+		if err != nil {
+			return loginSessions{}, err
+		}
+		sessions.crossDevice = crossDevice.SessionID
+		store.linkVerificationSession(ar.id, crossDevice.SessionID)
+	}
+
+	origin := strings.TrimSuffix(h.issuer, BasePath)
+	req.RedirectURI = origin + LoginPath + "?" + url.Values{"id": {ar.id}}.Encode()
+	sameDevice, err := h.verifier.CreateSession(req)
+	if err != nil {
+		return loginSessions{}, err
+	}
+	sessions.sameDevice = sameDevice.SessionID
+	browserKey := randomToken(32)
+	store.linkSameDevice(ar.id, sameDeviceLogin{sessionID: sameDevice.SessionID, browserKey: browserKey})
+	http.SetCookie(w, &http.Cookie{
+		Name: browserCookie(ar.id), Value: browserKey, Path: LoginPath,
+		MaxAge: int(authRequestTTL.Seconds()), HttpOnly: true,
+		Secure: strings.HasPrefix(origin, "https://"),
+		// Lax: the wallet's page sends the person back with a link.
+		SameSite: http.SameSiteLaxMode,
+	})
+	return sessions, nil
+}
+
+// browserCookie is a name for each login: two can be open in one browser.
+func browserCookie(authRequestID string) string { return "ohvea_login_" + authRequestID }
+
+// confirmReturn accepts the return of the person after a presentation on the
+// same device: the browser that started the login, with the code that only the
+// wallet got. The right code in another browser is a presentation that somebody
+// else asked for: it is deleted (HAIP §5.1).
+func (h *LoginHandler) confirmReturn(r *http.Request, ar *authRequest, code string) bool {
+	login, ok := h.storage.internalStore().getSameDevice(ar.id)
+	if !ok || !h.verifier.ConfirmReturn(login.sessionID, code) {
+		return false
+	}
+	cookie, err := r.Cookie(browserCookie(ar.id))
+	if err != nil || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(login.browserKey)) != 1 {
+		h.verifier.Discard(login.sessionID)
+		return false
+	}
+	return true
+}
+
+// resolveAny completes the login with the first of its sessions that is
+// verified, and deletes both.
+func (h *LoginHandler) resolveAny(ar *authRequest, sessions loginSessions, release releasedClaims) (loginState, string) {
+	failure := ""
+	for _, id := range []string{sessions.sameDevice, sessions.crossDevice} {
+		if id == "" {
+			continue
+		}
+		switch state, errMsg := h.resolve(ar, id, release); state {
+		case loginDone:
+			h.verifier.Discard(sessions.sameDevice)
+			h.verifier.Discard(sessions.crossDevice)
+			return loginDone, ""
+		case loginFailed:
+			failure = errMsg
+		}
+	}
+	if failure != "" {
+		return loginFailed, failure
+	}
+	return loginPending, ""
 }
 
 // loginState is what the login page shows for an AuthRequest.
@@ -221,7 +314,7 @@ const (
 
 // resolve reads the verification session of ar. When the wallet's
 // presentation is verified, it completes the AuthRequest: it sets the
-// subject from SubjectID, and deletes the session. errMsg is set for loginFailed.
+// subject from SubjectID. errMsg is set for loginFailed.
 func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string, release releasedClaims) (state loginState, errMsg string) {
 	if ar.Done() {
 		return loginDone, ""
@@ -235,6 +328,9 @@ func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string, re
 		}
 		return loginPending, ""
 	}
+	if v.AwaitsReturn() {
+		return loginPending, ""
+	}
 	switch v.Status {
 	case "verified":
 		if v.SubjectID == "" {
@@ -245,7 +341,6 @@ func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string, re
 		ar.claims = release.from(v.VerifiedClaims[requestedCredentialID])
 		ar.subject = v.SubjectID
 		ar.doneAt = time.Now()
-		h.verifier.Discard(verificationSessionID)
 		return loginDone, ""
 	case "failed":
 		return loginFailed, v.Error

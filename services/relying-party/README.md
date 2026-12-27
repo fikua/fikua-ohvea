@@ -123,8 +123,24 @@ person again asks for a claim that identifies them, with
 
 A bridge login's verification session is *internal*: its session id is in
 the QR code, so `GET /oid4vp/v1/result/{id}` answers its status only, never
-the claims, and the response to the wallet carries no `redirect_uri` (the
-login continues on the page that shows the QR code, maybe on another device).
+the claims.
+
+**Same device and another device.** The login page has two requests, because a
+wallet cannot tell a link from a QR code:
+
+| | Links of the page | QR code |
+|---|---|---|
+| Wallet | on this device | on another one |
+| Answer to the wallet | `redirect_uri` to the login page, with a single-use `response_code` | nothing: the page continues by itself |
+| It counts when | the person comes back to the browser that started the login (a cookie) with that code (HAIP §5.1, OpenID4VP §14.2) | it arrives |
+| Somebody sends you their link or code | refused, and the presentation is deleted | **not detected** |
+
+What limits the last case: the request expires in 5 minutes, the wallet shows
+who asks and for what, and the page warns about it. `same_device_only: true`
+takes the QR code out for a client.
+
+An API client does the same with `redirect_uri` in `POST /oid4vp/v1/session`:
+see the OpenAPI document. Without it, the result counts when it arrives.
 
 By default no client receives a disclosed claim, whatever the scope lists:
 the ID Token carries only `sub`. A client registered with

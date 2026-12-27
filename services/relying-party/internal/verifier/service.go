@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -154,6 +155,9 @@ type CreateSessionRequest struct {
 	// Internal: the outcome is read in process only (the OpenID Connect
 	// bridge). See session.VerificationSession.Internal.
 	Internal bool
+	// RedirectURI is the page of the client where the person comes back, for
+	// a presentation on the same device. Empty for one on another device.
+	RedirectURI string
 }
 
 // CreateSessionResult is what the frontend gets back — everything it needs
@@ -191,6 +195,15 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 
 	if err := checkSamePersonQuery(req); err != nil {
 		return CreateSessionResult{}, err
+	}
+
+	responseCode := ""
+	if req.RedirectURI != "" {
+		// The bridge builds its own address; a client of the API sends it.
+		if err := checkRedirectURI(req.RedirectURI); err != nil && !req.Internal {
+			return CreateSessionResult{}, err
+		}
+		responseCode = session.RandomToken(32)
 	}
 
 	sessionID := session.RandomToken(16)
@@ -255,6 +268,8 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 		Internal:      req.Internal,
 		SamePerson:    req.SamePerson,
 		ResultToken:   resultToken,
+		RedirectURI:   req.RedirectURI,
+		ResponseCode:  responseCode,
 		Status:        "pending",
 	})
 
@@ -700,6 +715,9 @@ func (s *Service) GetResult(sessionID, resultToken string) (Result, error) {
 	if !ok {
 		return Result{}, oauth2.NotFound("not_found", "Session not found")
 	}
+	if v.AwaitsReturn() {
+		return errorResult("pending", "The person has not returned to the browser that started the session"), nil
+	}
 	switch v.Status {
 	case "verified":
 		if !resultTokenMatches(v.ResultToken, resultToken) {
@@ -717,6 +735,44 @@ func (s *Service) GetResult(sessionID, resultToken string) (Result, error) {
 // (an internal session) never matches.
 func resultTokenMatches(expected, got string) bool {
 	return expected != "" && subtle.ConstantTimeCompare([]byte(expected), []byte(got)) == 1
+}
+
+// checkRedirectURI accepts an https address without fragment, and http only on
+// this machine. The code goes in its query.
+func checkRedirectURI(raw string) error {
+	u, err := url.Parse(raw)
+	local := err == nil && u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1")
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || (u.Scheme != "https" && !local) {
+		return oauth2.BadRequest(oauth2.InvalidRequest, "redirect_uri must be an https address without a fragment")
+	}
+	return nil
+}
+
+// ReturnURI is where the wallet sends the person of a same-device session: the
+// page of its creator, with the response code (OID4VP §8.2, §14.2).
+func ReturnURI(v session.VerificationSession) string {
+	u, err := url.Parse(v.RedirectURI)
+	if err != nil {
+		return "" // cannot happen: checkRedirectURI parsed it
+	}
+	q := u.Query()
+	q.Set("response_code", v.ResponseCode)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// ConfirmClientReturn is the client of the API that says that the person came
+// back with code. The client has to look for the session in the browser of that
+// person first: that is what stops a presentation made by somebody else.
+func (s *Service) ConfirmClientReturn(sessionID, resultToken, code string) {
+	if v, ok := s.sessions.FindVerification(sessionID); ok && resultTokenMatches(v.ResultToken, resultToken) {
+		s.sessions.ConfirmReturn(sessionID, code)
+	}
+}
+
+// ConfirmReturn is ConfirmClientReturn for the bridge, in process.
+func (s *Service) ConfirmReturn(sessionID, code string) bool {
+	return s.sessions.ConfirmReturn(sessionID, code)
 }
 
 // Discard deletes a session whose outcome was delivered: nothing of the person

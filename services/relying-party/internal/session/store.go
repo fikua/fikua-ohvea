@@ -5,6 +5,7 @@ package session
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"sync"
 	"time"
@@ -62,6 +63,16 @@ type VerificationSession struct {
 	// public result endpoint. Only the session's creator gets it; it is
 	// never in the QR code. Empty for an internal session.
 	ResultToken string
+	// RedirectURI is where the wallet sends the person after a presentation
+	// on the same device, with ResponseCode. Empty: the request is for another
+	// device (a QR code), and the outcome counts as soon as it arrives.
+	RedirectURI string
+	// ResponseCode is the secret that comes back with the person (OID4VP
+	// §14.2). Only the answer to an accepted presentation has it. Empty once
+	// it is used.
+	ResponseCode string
+	// Returned: the person came back to the browser that started the session.
+	Returned bool
 	// Status is one of: pending, request_sent, verified, failed.
 	Status string
 	// SamePerson names the claims that must be equal in every credential.
@@ -238,6 +249,20 @@ func (s *Store) findVerificationLocked(sessionID string) (VerificationSession, b
 	return *v, true
 }
 
+// ConfirmReturn uses the response code of a verified session, once. False: the
+// code is not the one of this session, or was already used.
+func (s *Store) ConfirmReturn(sessionID, code string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.findVerificationPointerLocked(sessionID)
+	if !ok || v.Status != "verified" || v.ResponseCode == "" ||
+		subtle.ConstantTimeCompare([]byte(v.ResponseCode), []byte(code)) != 1 {
+		return false
+	}
+	v.ResponseCode, v.Returned = "", true
+	return true
+}
+
 // DeleteVerification deletes a session before its time.
 func (s *Store) DeleteVerification(sessionID string) {
 	s.mu.Lock()
@@ -253,6 +278,13 @@ func (s *Store) deleteVerificationLocked(v *VerificationSession) {
 	if v.EncryptionKey != nil {
 		delete(s.verificationIDByEncKID, v.EncryptionKey.KID())
 	}
+}
+
+// AwaitsReturn: the presentation is correct, but the person is not yet back in
+// the browser that started the session. It does not count until then (HAIP
+// §5.1).
+func (v VerificationSession) AwaitsReturn() bool {
+	return v.Status == "verified" && v.RedirectURI != "" && !v.Returned
 }
 
 // UpdateVerificationStatus advances a live session's status (pending →

@@ -38,7 +38,13 @@ type authRequestEntry struct {
 	// has no slot for bridge-specific bookkeeping and authRequest already
 	// implements that interface exactly, no more.
 	verificationSessionID string
+	// sameDevice is the login with a wallet on this device: its own
+	// verification session, and the secret in the cookie of the browser that
+	// started the login.
+	sameDevice sameDeviceLogin
 }
+
+type sameDeviceLogin struct{ sessionID, browserKey string }
 
 type authCodeEntry struct {
 	authRequestID string
@@ -126,6 +132,24 @@ func (s *store) getVerificationSession(authRequestID string) (string, bool) {
 		return "", false
 	}
 	return entry.verificationSessionID, true
+}
+
+func (s *store) linkSameDevice(authRequestID string, login sameDeviceLogin) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry, ok := s.authRequests[authRequestID]; ok {
+		entry.sameDevice = login
+	}
+}
+
+func (s *store) getSameDevice(authRequestID string) (sameDeviceLogin, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.authRequests[authRequestID]
+	if !ok || entry.sameDevice.sessionID == "" {
+		return sameDeviceLogin{}, false
+	}
+	return entry.sameDevice, true
 }
 
 func (s *store) putAuthCode(code, authRequestID string) {
