@@ -17,13 +17,13 @@ import (
 	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
 	"github.com/fikua/fikua-ohvea/internal/platform/settings"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
+	"github.com/fikua/fikua-ohvea/internal/sign"
 	"github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/registrar/data"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/changes"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/config"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/register"
-	"github.com/fikua/fikua-ohvea/services/registrar/internal/sign"
 )
 
 func main() {

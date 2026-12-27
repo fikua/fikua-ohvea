@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
+	"github.com/fikua/fikua-ohvea/internal/sign"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/register"
-	"github.com/fikua/fikua-ohvea/services/registrar/internal/sign"
 )
 
 const (

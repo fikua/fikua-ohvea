@@ -6,12 +6,17 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
+	"github.com/fikua/fikua-ohvea/internal/platform/settings"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
+	"github.com/fikua/fikua-ohvea/internal/sign"
+	"github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/data/attestations"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/httpapi"
@@ -35,6 +40,43 @@ func baseURL() string {
 	return "https://ohvea-attestation-registry.fikua.com"
 }
 
+// The operator of the catalogue, as in the certificate of its seal.
+const (
+	sealName       = "Sandbox Attestation Catalogue Provider (TEST)"
+	sealIdentifier = "VATES-00000000T"
+	credentialID   = "sandbox-attestation-catalogue-ohvea-001"
+)
+
+// loadSeal gets the seal of the signed answers from Fikua Sign, or a
+// throw-away one with REGISTRY_DEV_SIGNER=1. Without either, there is none and
+// the rest of the service works.
+func loadSeal(ctx context.Context, getenv func(string) string) (*sign.Seal, error) {
+	if getenv("FIKUA_DSS_URL") == "" && getenv("REGISTRY_DEV_SIGNER") != "1" {
+		return nil, nil
+	}
+	cfg, err := settings.NewReader(getenv).Sign("REGISTRY_DEV_SIGNER", credentialID)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.UsesDevSigner() {
+		slog.Warn("REGISTRY_DEV_SIGNER=1: the answers are signed with a throw-away key; never use this outside a local run")
+		return sign.NewDev(sealName, sealIdentifier)
+	}
+	signer, err := cscclient.NewSigner(ctx, cfg.Client())
+	if err != nil {
+		return nil, err
+	}
+	der, err := signer.LeafDER(ctx)
+	if err != nil {
+		return nil, err
+	}
+	certificate, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+	return sign.NewSeal(signer, certificate, sealName, sealIdentifier)
+}
+
 func main() {
 	if health.IsHealthcheck() {
 		os.Exit(health.Probe(listenAddr()))
@@ -53,7 +95,17 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	httpapi.NewHandler(cat, baseURL(), web.OpenAPISpec).Routes(mux)
+	handler := httpapi.NewHandler(cat, baseURL(), web.OpenAPISpec)
+	seal, err := loadSeal(context.Background(), os.Getenv)
+	if err != nil {
+		telemetry.Fatal("seal of the catalogue not loaded", "startup.seal", err)
+	}
+	if seal != nil {
+		handler.WithSeal(seal, time.Now)
+	} else {
+		slog.Warn("no seal configured: the signed catalogue API (/api/v1/schemas) is not served")
+	}
+	handler.Routes(mux)
 
 	slog.Info("listening", "addr", addr, "definitions", len(cat.All()))
 	if err := http.ListenAndServe(addr, telemetry.HTTPHandler(httpapi.WithCORS(mux))); err != nil {

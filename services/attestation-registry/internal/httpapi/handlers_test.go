@@ -121,14 +121,13 @@ func TestGetSchemeIncludesSchemaURIs(t *testing.T) {
 		byFormat[u.FormatIdentifier] = u.URI
 	}
 
-	wantPrefix := "https://registry.example/api/v1/schemes/urn:eudi:pid:1/1.7/type-metadata#integrity=sha256-"
+	wantPrefix := "https://registry.example/api/v1/schemes/urn:eudi:pid:1/1.7.1/type-metadata#integrity=sha256-"
 	if got := byFormat["dc+sd-jwt"]; !strings.HasPrefix(got, wantPrefix) {
 		t.Errorf("dc+sd-jwt uri = %q, want prefix %q", got, wantPrefix)
 	}
-	// mso_mdoc has no format document generator yet (no ISO 23220-2 DocType
-	// endpoint) — uri is empty rather than pointing at a 404.
-	if got := byFormat["mso_mdoc"]; got != "" {
-		t.Errorf("mso_mdoc uri = %q, want empty (no DocType generator yet)", got)
+	wantPrefix = "https://registry.example/api/v1/schemes/urn:eudi:pid:1/1.7.1/doctype#integrity=sha256-"
+	if got := byFormat["mso_mdoc"]; !strings.HasPrefix(got, wantPrefix) {
+		t.Errorf("mso_mdoc uri = %q, want prefix %q", got, wantPrefix)
 	}
 }
 

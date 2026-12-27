@@ -1,4 +1,5 @@
-// Package sign signs the answers of the registrar: compact JWS, ES256, with
+// Package sign signs the public answers of a service (the registrar, the
+// attestation registry): compact JWS, ES256, with
 // the certificate of the seal in x5c.
 package sign
 
@@ -46,7 +47,7 @@ func (s *Seal) X5CChain() [][]byte { return [][]byte{s.certificate.Raw} }
 func (s *Seal) Certificate() *x509.Certificate { return s.certificate }
 
 // NewSeal pairs signer with its certificate. The certificate must name the
-// registrar and hold the key of signer: a seal of another entity stops the
+// owner of the service and hold the key of signer: a seal of another entity stops the
 // service at start.
 func NewSeal(signer crypto.Signer, certificate *x509.Certificate, name, identifier string) (*Seal, error) {
 	pub, ok := certificate.PublicKey.(*ecdsa.PublicKey)
@@ -59,7 +60,7 @@ func NewSeal(signer crypto.Signer, certificate *x509.Certificate, name, identifi
 	if o := certificate.Subject.Organization; len(o) != 1 || o[0] != name {
 		return nil, fmt.Errorf("sign: the seal is of %q, not of %q", o, name)
 	}
-	if id := organizationIdentifier(certificate); id != identifier {
+	if id := OrganizationIdentifier(certificate); id != identifier {
 		return nil, fmt.Errorf("sign: the seal has the organizationIdentifier %q, not %q", id, identifier)
 	}
 
@@ -136,7 +137,9 @@ func (s *Seal) JWKS() (jwk.Set, error) {
 	return set, set.AddKey(s.public)
 }
 
-func organizationIdentifier(c *x509.Certificate) string {
+// OrganizationIdentifier returns the registration identifier in the subject of c,
+// empty when it has none.
+func OrganizationIdentifier(c *x509.Certificate) string {
 	for _, n := range c.Subject.Names {
 		if n.Type.Equal(oidOrganizationIdentifier) {
 			v, _ := n.Value.(string)

@@ -2,6 +2,7 @@ package catalogue
 
 import (
 	"fmt"
+	"regexp"
 
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/model"
 )
@@ -42,6 +43,13 @@ func ValidateConformance(def model.Definition, allIDs map[string]int) []string {
 
 	violations = append(violations, claimViolations(def)...)
 
+	if !uuidRE.MatchString(def.Scheme.CatalogueID) {
+		violations = append(violations, fmt.Sprintf("%s: catalogueId %q is not a UUID (TS11 §4.3.1)", def.Scheme.ID, def.Scheme.CatalogueID))
+	}
+	if def.Rulebook.Category == model.CategoryPubEAA {
+		violations = append(violations, publicBodyViolations(def)...)
+	}
+
 	if allIDs[def.Scheme.ID] > 1 {
 		violations = append(violations, fmt.Sprintf("%s: scheme id is registered more than once in this catalogue (ARB_05)", def.Scheme.ID))
 	}
@@ -54,6 +62,22 @@ func ValidateConformance(def model.Definition, allIDs map[string]int) []string {
 		}
 	}
 
+	return violations
+}
+
+var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// publicBodyViolations checks the data that names the public body of a PuB-EAA
+// (ETSI TS 119 472-1 PuB-EAA-5.2.4.3: name, country, registration identifier).
+func publicBodyViolations(def model.Definition) []string {
+	var violations []string
+	for _, schema := range def.Scheme.Schemas {
+		for _, id := range []string{"issuing_authority", "issuing_country", "issuing_authority_registration_id"} {
+			if schema.Claim(id) == nil {
+				violations = append(violations, fmt.Sprintf("%s %s: a PuB-EAA needs %s", def.Scheme.ID, schema.Format, id))
+			}
+		}
+	}
 	return violations
 }
 
@@ -100,6 +124,16 @@ func claimFieldViolations(where string, c model.ClaimDefinition) []string {
 	}
 	if c.Value != "" && len(c.Enum) > 0 && !contains(c.Enum, c.Value) {
 		add("value %q is not in its enum", c.Value)
+	}
+	if c.ValueType == model.ValueString && c.Value == "" && len(c.Enum) == 0 && c.MaxLength <= 0 {
+		add("a free text needs a maxLength (ARB_06)")
+	}
+	if len(c.Path) == 0 {
+		add("the path is empty")
+	}
+	nested := c.ValueType == model.ValueCountries || c.ValueType == model.ValuePlace
+	if nested && c.Namespace == "" && c.ElementsDisclosability == "" {
+		add("elementsDisclosability is missing: say whether each element is disclosed on its own (ARB_30)")
 	}
 	if c.OptOut && (c.Presence != model.PresenceMandatory || c.Source != model.SourceSubject) {
 		add("optOut is only for a mandatory subject claim")

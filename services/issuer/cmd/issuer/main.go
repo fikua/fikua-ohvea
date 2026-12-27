@@ -26,6 +26,7 @@ import (
 	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"github.com/fikua/fikua-ohvea/internal/registration"
+	"github.com/fikua/fikua-ohvea/internal/sign"
 	"github.com/fikua/fikua-ohvea/internal/trust"
 	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/db"
@@ -299,7 +300,7 @@ func issuerIdentity(key *fikuacrypto.SigningKey) claimset.Issuer {
 	if len(leaf.Subject.Organization) == 0 || len(leaf.Subject.Country) == 0 {
 		telemetry.Fatal("signing certificate has no O or C in its subject", errSigningKey, nil)
 	}
-	iss := claimset.Issuer{Authority: leaf.Subject.Organization[0], Country: leaf.Subject.Country[0]}
+	iss := claimset.Issuer{Authority: leaf.Subject.Organization[0], Country: leaf.Subject.Country[0], RegistrationID: sign.OrganizationIdentifier(leaf)}
 	slog.Info("issuer identity from the signing certificate", "issuing_authority", iss.Authority, "issuing_country", iss.Country)
 	return iss
 }

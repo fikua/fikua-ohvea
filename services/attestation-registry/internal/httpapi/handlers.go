@@ -1,16 +1,19 @@
 // Package httpapi exposes the Catalogue of Attestations as a JSON API for
-// machine consumers (fikua-issuer, fikua-verifier), following the read
-// surface of ARF 3.0 / TS11 §5 (GET-only; this registry does not implement
-// the write/PUT/DELETE management API).
+// machine consumers: the registry's own /schemes, and the catalogue API of TS11
+// §5 (/schemas, signed answers). The write methods of TS11 do not exist here:
+// a definition changes with a reviewed change of data/attestations.
 package httpapi
 
 import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
+	"github.com/fikua/fikua-ohvea/internal/sign"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/mdoc"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/model"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/sdjwtvc"
 )
@@ -20,6 +23,7 @@ type Handler struct {
 	catalogue *catalogue.Catalogue
 	baseURL   string
 	spec      []byte
+	signed    *signed
 }
 
 // NewHandler builds an httpapi Handler. baseURL is the public address of
@@ -29,11 +33,18 @@ func NewHandler(c *catalogue.Catalogue, baseURL string, spec []byte) *Handler {
 	return &Handler{catalogue: c, baseURL: strings.TrimRight(baseURL, "/"), spec: spec}
 }
 
+// WithSeal adds the catalogue API of TS11 §5, whose answers seal signs.
+func (h *Handler) WithSeal(seal *sign.Seal, now func() time.Time) *Handler {
+	h.signed = &signed{handler: h, seal: seal, answers: sign.NewAnswers(seal.Sign, now)}
+	return h
+}
+
 // WithCORS lets any origin read the catalogue: it is public, read-only and
 // carries no credentials. The Ohvea explorer reads it from another origin.
 func WithCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Expose-Headers", headerJKU)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -52,7 +63,12 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	// that will never change contents out from under it. Callers that want
 	// "whatever the current version is" read scheme.version from
 	// GET /api/v1/schemes/{id} and build this URL themselves.
-	mux.HandleFunc("GET /api/v1/schemes/{id}/{version}/type-metadata", h.getTypeMetadata)
+	mux.HandleFunc("GET /api/v1/schemes/{id}/{version}/type-metadata", h.getDocument(model.FormatSDJWTVC))
+	mux.HandleFunc("GET /api/v1/schemes/{id}/{version}/doctype", h.getDocument(model.FormatMDoc))
+	mux.HandleFunc("GET /api/v1/schemes/{id}/{version}", h.getVersion)
+	if h.signed != nil {
+		h.signed.routes(mux)
+	}
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("GET /openapi.yaml", h.openAPISpec)
 }
@@ -64,6 +80,15 @@ func (h *Handler) listSchemes(w http.ResponseWriter, _ *http.Request) {
 		out[i] = h.toDTO(d)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) getVersion(w http.ResponseWriter, r *http.Request) {
+	definition, err := h.catalogue.Version(r.PathValue("id"), r.PathValue("version"))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, h.toDTO(definition))
 }
 
 func (h *Handler) getScheme(w http.ResponseWriter, r *http.Request) {
@@ -142,57 +167,48 @@ func (h *Handler) toDTO(def model.Definition) definitionDTO {
 	}
 }
 
-// formatDocumentURI is the absolute, version-addressed URL of the
-// format-native schema document for one (scheme, format) pair, with a
-// "#integrity" suffix when this registry can compute one. SD-JWT VC Type
-// Metadata only today; a future ISO 23220-2 DocType endpoint for mso_mdoc
-// is not built yet (see docs/compliance/*.md "Open gap: mdoc DocType
-// document"), so mdoc formats get an empty uri until that endpoint exists
-// rather than a link to nothing.
-func (h *Handler) formatDocumentURI(def model.Definition, format model.CredentialFormat) string {
-	if format != model.FormatSDJWTVC {
-		return ""
+// document builds the format-native schema document of one version of a scheme
+// and the last segment of its address.
+func document(def model.Definition, format model.CredentialFormat) (body any, name string, err error) {
+	if format == model.FormatMDoc {
+		body, err = mdoc.FromScheme(def)
+		return body, "doctype", err
 	}
-	metadata, err := sdjwtvc.FromScheme(def)
-	if err != nil {
-		return ""
-	}
-	integrity, err := sdjwtvc.Integrity(metadata)
-	if err != nil {
-		return ""
-	}
-
-	base := h.baseURL + "/api/v1/schemes/" + def.Scheme.ID + "/" + def.Scheme.Version + "/type-metadata"
-	return base + "#integrity=" + integrity
+	body, err = sdjwtvc.FromScheme(def)
+	return body, "type-metadata", err
 }
 
-// getTypeMetadata serves the SD-JWT VC Type Metadata Document for a
-// scheme's dc+sd-jwt format at the exact version named in the path, per the
-// SD-JWT VC spec's "Registry" retrieval method — this registry IS that
-// registry. version is validated against the scheme's current version
-// rather than tracking prior versions' content: this registry does not yet
-// keep old versions addressable (FR-18/19/20 immutability is aspirational
-// here, not yet backed by a version store — see docs/compliance/*.md).
-// 404s for schemes with no SD-JWT VC format, or for a version that isn't
-// the current one.
-func (h *Handler) getTypeMetadata(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	version := r.PathValue("version")
-	definition, err := h.catalogue.Get(id)
+// formatDocumentURI is the absolute, version-addressed URL of the
+// format-native schema document for one (scheme, format) pair, with its
+// "#integrity" suffix.
+func (h *Handler) formatDocumentURI(def model.Definition, format model.CredentialFormat) string {
+	body, name, err := document(def, format)
 	if err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
-		return
+		return ""
 	}
-	if version != definition.Scheme.Version {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such version: " + version})
-		return
-	}
-	metadata, err := sdjwtvc.FromScheme(definition)
+	integrity, err := sdjwtvc.Integrity(body)
 	if err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
-		return
+		return ""
 	}
-	writeJSON(w, http.StatusOK, metadata)
+	return h.baseURL + "/api/v1/schemes/" + def.Scheme.ID + "/" + def.Scheme.Version + "/" + name + "#integrity=" + integrity
+}
+
+// getDocument serves the document of one format at the exact version named in
+// the path. An older version keeps its address and its contents.
+func (h *Handler) getDocument(format model.CredentialFormat) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		definition, err := h.catalogue.Version(r.PathValue("id"), r.PathValue("version"))
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		body, _, err := document(definition, format)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, body)
+	}
 }
 
 func (h *Handler) health(w http.ResponseWriter, r *http.Request) {

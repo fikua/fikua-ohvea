@@ -29,7 +29,12 @@ make run          # http://localhost:8080
 |--------|------|-------------|
 | GET | `/api/v1/schemes` | List all attestation definitions |
 | GET | `/api/v1/schemes/{id}` | One definition, by scheme id (this registry's own format) |
-| GET | `/api/v1/schemes/{id}/type-metadata` | SD-JWT VC Type Metadata Document for that scheme (404 if it has no `dc+sd-jwt` format) |
+| GET | `/api/v1/schemes/{id}/{version}` | One version of a definition. Older versions stay at their address |
+| GET | `/api/v1/schemes/{id}/{version}/type-metadata` | SD-JWT VC Type Metadata Document (404 if it has no `dc+sd-jwt` format) |
+| GET | `/api/v1/schemes/{id}/{version}/doctype` | mdoc document type: doctype, namespaces, data elements (404 if it has no `mso_mdoc` format) |
+| GET | `/api/v1/schemas` | Catalogue API of TS11 §5: filters, pages (`limit`, `offset`), signed answer |
+| GET | `/api/v1/schemas/{uuid}` | One `SchemaMeta`, signed |
+| GET | `/jwks` | Key that signs the catalogue API |
 | GET | `/health` | Health check |
 | GET | `/openapi.yaml` | OpenAPI spec |
 
@@ -42,8 +47,10 @@ format. `/api/v1/schemes/{id}/type-metadata` is: it's a real [SD-JWT VC
 Type Metadata Document](https://www.ietf.org/archive/id/draft-ietf-oauth-sd-jwt-vc-latest.html#name-sd-jwt-vc-type-metadata),
 suitable for a Wallet or Verifier to fetch via the spec's "Registry"
 retrieval method — this service acts as that registry for any `vct` it
-defines. There is no equivalent generator yet for mdoc (ISO 23220-2
-DocType) — see `CLAUDE.md`.
+defines. 
+To change a definition: copy the current file to
+`data/attestations/previous/<name>-<version>.json`, then change the current one
+with a new `scheme.version` (SemVer).
 
 ## UI
 
@@ -57,6 +64,8 @@ from `/api/v1/schemes`. It also shows this API's OpenAPI spec.
 | --- | --- | --- |
 | `ADDR` | `:8080` | |
 | `FIKUA_BASE_URL` | `https://ohvea-attestation-registry.fikua.com` | public address of the service; every `schemaURIs` entry starts with it |
+| `FIKUA_DSS_URL`, `FIKUA_DSS_CLIENT_ID`, `FIKUA_DSS_CLIENT_SECRET`, `FIKUA_DSS_CREDENTIAL_ID`, `FIKUA_DSS_CREDENTIAL_PASSWORD` | | seal of the signed API, in Fikua Sign. Without `FIKUA_DSS_URL`, `/api/v1/schemas` does not exist |
+| `REGISTRY_DEV_SIGNER` | | `1`: signs with a throw-away key, only in a local run |
 
 ## Sandbox trust
 
