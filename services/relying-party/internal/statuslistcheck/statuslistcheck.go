@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -223,7 +224,7 @@ func decompressLST(lst string) ([]byte, error) {
 // StatusListRef is the {status_list: {idx, uri}} shape a presented
 // credential's own "status" claim carries (draft-ietf-oauth-status-list-21
 // §6.2), as decoded straight off the wire (json.Unmarshal into a
-// map[string]any leaves idx as float64, not int64 — ParseRef's job).
+// map[string]any leaves idx as float64, and CBOR as uint64 — ParseRef's job).
 type StatusListRef struct {
 	Idx int64
 	URI string
@@ -238,15 +239,23 @@ func ParseRef(status map[string]any) (ref StatusListRef, ok bool) {
 	if !ok {
 		return StatusListRef{}, false
 	}
-	idxFloat, ok := inner["idx"].(float64)
-	if !ok {
+	var idx int64
+	switch n := inner["idx"].(type) {
+	case float64: // JSON
+		idx = int64(n)
+	case uint64: // CBOR
+		if n > math.MaxInt64 {
+			return StatusListRef{}, false
+		}
+		idx = int64(n)
+	default:
 		return StatusListRef{}, false
 	}
 	uri, ok := inner["uri"].(string)
 	if !ok || uri == "" {
 		return StatusListRef{}, false
 	}
-	return StatusListRef{Idx: int64(idxFloat), URI: uri}, true
+	return StatusListRef{Idx: idx, URI: uri}, true
 }
 
 // statusName renders a status byte the way this package's own constants
