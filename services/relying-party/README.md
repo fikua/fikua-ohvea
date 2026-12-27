@@ -133,7 +133,11 @@ wallet cannot tell a link from a QR code:
 | Wallet | on this device | on another one |
 | Answer to the wallet | `redirect_uri` to the login page, with a single-use `response_code` | nothing: the page continues by itself |
 | It counts when | the person comes back to the browser that started the login (a cookie) with that code (HAIP §5.1, OpenID4VP §14.2) | it arrives |
-| Somebody sends you their link or code | refused, and the presentation is deleted | **not detected** |
+| Somebody sends you their link or code | refused, and the presentation is deleted | **not detected**, also when the content of the code comes as a link |
+
+Only the browser that starts the login (`/authorize`, which gives it a cookie)
+can see the login page and get the authorization code. In another browser, the
+address of the page answers 403.
 
 What limits the last case: the request expires in 5 minutes, the wallet shows
 who asks and for what, and the page warns about it. `same_device_only: true`
