@@ -2,6 +2,7 @@ package oidcserver
 
 import (
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -252,6 +253,46 @@ func TestLoginPageHasAQRCodeUnlessTheClientRefusesIt(t *testing.T) {
 		}
 		if !strings.Contains(page, `href="openid4vp://?`) {
 			t.Errorf("same_device_only %v: no link for a wallet on this device", sameDeviceOnly)
+		}
+	}
+}
+
+// The link has the request of this device, and the QR code the one of another
+// device: that phone has no cookie of this browser, so it must not be sent here.
+func TestTheLinkAndTheQRCodeHaveTheirOwnRequest(t *testing.T) {
+	b := newRetentionBridge(t)
+	loginURL := b.authorize(t)
+	page := html.UnescapeString(b.get(t, loginURL, http.StatusOK).Body.String())
+	store := b.storage.internalStore()
+	here, _ := store.getSameDevice(loginID(t, loginURL))
+	phone, _ := store.getVerificationSession(loginID(t, loginURL))
+
+	_, link, _ := strings.Cut(page, `href="openid4vp://?`)
+	link, _, _ = strings.Cut(link, `"`)
+	if !strings.Contains(link, here) {
+		t.Fatalf("the link %q does not have the request of this device", link)
+	}
+	want, err := qrSVG("openid4vp://?" + strings.Replace(link, here, phone, 1))
+	if err != nil || !strings.Contains(page, string(want)) {
+		t.Errorf("the QR code does not have the request of another device (%v)", err)
+	}
+
+	if code := b.sessions.UpdateVerificationResult(phone, "verified",
+		map[string]map[string]any{requestedCredentialID: {}}, retentionSubject, ""); code != "" {
+		t.Error("the phone is sent to a browser that did not start the login")
+	}
+	b.get(t, loginURL, http.StatusSeeOther)
+}
+
+// Only the start of a login gives the cookie, and it lives as long as the login.
+func TestOnlyTheStartOfALoginGivesTheCookie(t *testing.T) {
+	provider := BindBrowser(http.NotFoundHandler())
+	for path, want := range map[string]int{"/authorize": 1, "/authorize/callback": 0, "/keys": 0} {
+		rec := httptest.NewRecorder()
+		provider.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		cookies := rec.Result().Cookies()
+		if len(cookies) != want || (want == 1 && cookies[0].MaxAge != int(authRequestTTL.Seconds())) {
+			t.Errorf("%s: cookies = %v, want %d", path, cookies, want)
 		}
 	}
 }

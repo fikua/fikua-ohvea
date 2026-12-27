@@ -187,14 +187,10 @@ func (s *Store) StoreVerification(v VerificationSession) {
 	s.mu.Unlock()
 	// Nobody may ask for this session again, so its data cannot wait for a
 	// read. A timer for each session needs no loop that main could forget to
-	// start.
-	time.AfterFunc(verificationSessionTTL, func() { s.expireVerification(&v) })
-}
-
-func (s *Store) expireVerification(v *VerificationSession) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.deleteVerificationLocked(v)
+	// start. It keeps only the id: with the session itself, a deleted one would
+	// stay in memory until then.
+	id := v.SessionID
+	time.AfterFunc(verificationSessionTTL, func() { s.DeleteVerification(id) })
 }
 
 // FindVerification returns the session with this id. ok is false if unknown

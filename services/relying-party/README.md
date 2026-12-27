@@ -137,7 +137,9 @@ wallet cannot tell a link from a QR code:
 
 Only the browser that starts the login (`/authorize`, which gives it a cookie)
 can see the login page and get the authorization code. In another browser, the
-address of the page answers 403.
+address of the page answers 403. Browsers keep this cookie only over `https`, or
+on `http://localhost` (not Safari): with any other `http` address, every login
+answers 403.
 
 What limits the last case: the request expires in 5 minutes, the wallet shows
 who asks and for what, and the page warns about it. `same_device_only: true`
