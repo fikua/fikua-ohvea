@@ -15,7 +15,7 @@ import { openDb, saveCredential, getCredential, getAllCredentials, removeCredent
 import { getPrfWiaKeyPair } from './prf';
 import { checkReceived } from './received';
 import { currentStatus, knownStatus, type Status } from './status';
-import { parseSdJwt } from './sdjwt';
+import { parseSdJwt, sdJwtClaims } from './sdjwt';
 import { parseMdoc } from './mdoc';
 import { InvalidQueryError, NoMatchError, planPresentation, type Candidate, type Plan } from './dcql';
 import { drawPresentationConsent } from './presentationConsent';
@@ -304,7 +304,10 @@ function formatClaimValue(key: string, value: unknown): string {
     if ((key === 'iat' || key === 'exp') && typeof value === 'number') {
         return formatDate(value * 1000);
     }
-    if (typeof value === 'object') return JSON.stringify(value);
+    if (Array.isArray(value)) return value.map(v => formatClaimValue('', v)).join(', ');
+    if (typeof value === 'object' && value !== null) {
+        return Object.entries(value).map(([name, v]) => `${getClaimLabel(name)}: ${formatClaimValue(name, v)}`).join(', ');
+    }
     return String(value);
 }
 
@@ -841,7 +844,7 @@ async function processCredentialResponse(
         expiresAt = mdoc.validUntil;
     } else {
         const parsed = parseSdJwt(rawCredential);
-        claims = parsed.allClaims;
+        claims = await sdJwtClaims(rawCredential);
         storedFormat = (parsed.header.typ as string) || 'dc+sd-jwt';
         vct = parsed.vct ?? '';
         alg = (parsed.header.alg as string) || 'ES256';

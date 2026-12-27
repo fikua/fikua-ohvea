@@ -15,7 +15,8 @@ import (
 // addSDJWTClaims adds data to b as schema lays it out. A one-segment path
 // is a top-level claim; a two-segment path is a member of a top-level
 // object (address.locality). A claim with disclosability "MUST NOT" stays
-// visible; every other claim is selectively disclosable.
+// visible; every other claim is selectively disclosable, and so is each element
+// of a list and each part of a place.
 func addSDJWTClaims(b *sdjwt.Builder, schema *registryclient.FormatSchema, data map[string]any) error {
 	var objectOrder []string
 	objects := map[string][]sdjwt.Member{}
@@ -32,7 +33,7 @@ func addSDJWTClaims(b *sdjwt.Builder, schema *registryclient.FormatSchema, data 
 		switch len(c.Path) {
 		case 1:
 			if selective {
-				b.SelectiveClaim(c.Path[0], value)
+				b.SelectiveClaim(c.Path[0], members(value))
 			} else {
 				b.PlainClaim(c.Path[0], value)
 			}
@@ -50,6 +51,20 @@ func addSDJWTClaims(b *sdjwt.Builder, schema *registryclient.FormatSchema, data 
 		b.ObjectClaim(parent, objects[parent])
 	}
 	return nil
+}
+
+// members makes each part of a place selectively disclosable (ARF 3.0 PID_21).
+// Any other value stays as it is.
+func members(value any) any {
+	place, ok := value.(map[string]string)
+	if !ok {
+		return value
+	}
+	out := make([]sdjwt.Member, 0, len(place))
+	for name, part := range place {
+		out = append(out, sdjwt.Member{Name: name, Value: part, Selective: true})
+	}
+	return out
 }
 
 // addMdocElements adds data to b as schema lays it out: one element per

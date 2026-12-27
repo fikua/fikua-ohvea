@@ -40,9 +40,6 @@ const statusListID = "pid"
 // credential) invalidates it too.
 const statusListCacheTTL = 60 * time.Second
 
-// subjectPrefix starts the opaque `sub` of an SD-JWT VC.
-const subjectPrefix = "urn:fikua:ohvea:"
-
 // Catalogue resolves the credential configurations this issuer issues
 // (credentialconfig.Catalogue).
 type Catalogue interface {
@@ -481,7 +478,6 @@ func (s *Service) buildSDJWTCredential(key *fikuacrypto.SigningKey, walletKey jw
 	builder := sdjwt.NewBuilder(key).
 		VCT(schema.TypeIdentifier).
 		Issuer(s.baseURL).
-		Subject(subjectPrefix + session.RandomToken(8)).
 		HolderKey(walletKey).
 		X5CChain(key.X5CChain()).
 		Validity(validity)

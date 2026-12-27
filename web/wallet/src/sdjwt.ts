@@ -95,6 +95,17 @@ export function visibleLeaves(node: Node, disclosures: Set<string>): { path: Pat
     return [...node.children.values()].flatMap(child => visibleLeaves(child, disclosures));
 }
 
+/** What the credential says, each claim in its place, without the parts of SD-JWT itself. */
+export async function sdJwtClaims(sdJwt: string): Promise<Record<string, unknown>> {
+    const valueOf = (node: Node): unknown => {
+        if (!node.children) return node.value;
+        const inside = [...node.children].map(([name, child]) => [name, valueOf(child)] as const);
+        return node.list ? inside.map(([, value]) => value) : Object.fromEntries(inside);
+    };
+    const { _sd_alg, cnf, status, ...claims } = valueOf(await parseSdJwtTree(sdJwt)) as Record<string, unknown>;
+    return claims;
+}
+
 /** Parse an SD-JWT VC string into structured data. */
 export function parseSdJwt(sdJwtString: string): ParsedSdJwt {
     const parts = sdJwtString.split('~').filter(p => p.length > 0);
