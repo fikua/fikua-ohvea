@@ -103,6 +103,10 @@ func TestCheckMdoc(t *testing.T) {
 	inList := func(idx uint64) map[string]any { return map[string]any{"idx": idx, "uri": uri + "/list"} }
 	inIDs := func(id string) map[string]any { return map[string]any{"id": []byte(id), "uri": uri + "/list"} }
 	copies := new(cache)
+	// Read both lists first: the order of the cases below changes in each run.
+	if err := checkMdoc(t.Context(), copies, client, map[string]any{"status_list": inList(0), "identifier_list": inIDs("valid-1")}, anyList); err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		status map[string]any
 		want   string
