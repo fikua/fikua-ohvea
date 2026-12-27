@@ -107,13 +107,13 @@ func TestIssueCredentialChecksTheTokenThenTheRequest(t *testing.T) {
 	tok := f.token(t)
 	good := func() string { return proof(t, f.dpop, "/oid4vci/v1/credential", tok) }
 
-	_, err := f.svc.IssueCredential(ctx, "garbage", "", nil)
+	_, _, err := f.svc.Credential(ctx, "garbage", "", "application/json", nil)
 	wantOAuth(t, err, 401, oauth2.InvalidToken)
 
-	_, err = f.svc.IssueCredential(ctx, tok, "", nil)
+	_, _, err = f.svc.Credential(ctx, tok, "", "application/json", nil)
 	wantOAuth(t, err, 400, oauth2.InvalidRequest)
 
-	_, err = f.svc.IssueCredential(ctx, tok, proof(t, oauth2test.NewKey(t), "/oid4vci/v1/credential", tok), []byte(`{}`))
+	_, _, err = f.svc.Credential(ctx, tok, proof(t, oauth2test.NewKey(t), "/oid4vci/v1/credential", tok), "application/json", []byte(`{}`))
 	wantOAuth(t, err, 401, oauth2.InvalidToken)
 
 	for name, tc := range map[string]struct {
@@ -127,11 +127,18 @@ func TestIssueCredentialChecksTheTokenThenTheRequest(t *testing.T) {
 		"unknown config":     {`{"credential_configuration_id":"urn:nope"}`, oauth2.UnknownCredentialConfiguration, "Unknown credential_configuration_id"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := f.svc.IssueCredential(ctx, tok, good(), []byte(tc.body))
+			_, _, err := f.svc.Credential(ctx, tok, good(), "application/json", []byte(tc.body))
 			wantOAuth(t, err, 400, tc.code)
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error %q does not mention %q", err, tc.want)
 			}
 		})
 	}
+}
+
+// Who has no token gets that answer, and makes the issuer decrypt nothing.
+func TestTheTokenIsCheckedBeforeTheRequestIsDecrypted(t *testing.T) {
+	f := newASFixture(t)
+	_, _, err := f.svc.Credential(context.Background(), "garbage", "", "application/jwt", []byte("not a jwe"))
+	wantOAuth(t, err, 401, "invalid_token")
 }

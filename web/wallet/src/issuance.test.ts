@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CompactEncrypt, compactDecrypt, exportJWK, generateKeyPair, importJWK, type JWK } from 'jose';
 import {
     wellKnownUrl, fetchIssuerMetadata, fetchAuthServerMetadata,
-    credentialConfig, checkCredentialType, authorizationCode, requestCredential,
+    credentialConfig, checkCredentialType, authorizationCode, requestCredential, credentialEncryption,
 } from './protocol';
 import type { AuthServerMetadata, CredentialIssuerMetadata } from './types';
 
@@ -80,5 +81,69 @@ describe('issuance as OpenID4VCI 1.0 and HAIP ask (#101)', () => {
         it('checks the server also when it did not promise to say it', () => {
             expect(read('code=c1&state=s1&iss=https%3A%2F%2Fevil.example.com', false)).toThrow('another server');
         });
+    });
+});
+
+describe('encryption of the credential request and of its answer (#97)', () => {
+    afterEach(() => vi.restoreAllMocks());
+    const offers = async (more: { request?: object; response?: object } = {}) => {
+        const pair = await generateKeyPair('ECDH-ES', { crv: 'P-256' });
+        const key = { ...await exportJWK(pair.publicKey), kid: 'k1', use: 'enc', alg: 'ECDH-ES' };
+        const both = { enc_values_supported: ['A128GCM', 'A256GCM'], encryption_required: false };
+        const meta = {
+            credential_request_encryption: { jwks: { keys: [key] }, ...both, ...more.request },
+            credential_response_encryption: { alg_values_supported: ['ECDH-ES'], ...both, ...more.response },
+        } as unknown as CredentialIssuerMetadata;
+        return { meta, issuerKey: pair.privateKey };
+    };
+    type Asked = { credential_configuration_id: string; credential_response_encryption: { jwk: JWK; enc: string } };
+    const ask = (meta: CredentialIssuerMetadata) =>
+        requestCredential('https://issuer.test/credential', 'at', 'DPoP', 'pid', 'the-jwt', { encryption: credentialEncryption(meta) });
+    const issuerAnswers = (issuerKey: CryptoKey, answer: (asked: Asked) => Promise<string>) => {
+        const seen: { type: string; asked: Asked }[] = [];
+        vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+            const { plaintext, protectedHeader } = await compactDecrypt(init!.body as string, issuerKey);
+            expect(protectedHeader).toMatchObject({ alg: 'ECDH-ES', enc: 'A256GCM', kid: 'k1' });
+            const asked = JSON.parse(new TextDecoder().decode(plaintext)) as Asked;
+            seen.push({ type: (init!.headers as Record<string, string>)['Content-Type'], asked });
+            return new Response(await answer(asked));
+        });
+        return seen;
+    };
+    const encrypted = async (jwk: JWK, enc: string) => new CompactEncrypt(Uint8Array.from(new TextEncoder().encode('{"credentials":[{"credential":"c"}]}')))
+        .setProtectedHeader({ alg: 'ECDH-ES', enc }).encrypt(await importJWK(jwk, 'ECDH-ES'));
+
+    it('encrypts both, with a new key for each answer', async () => {
+        const { meta, issuerKey } = await offers();
+        const seen = issuerAnswers(issuerKey, a => encrypted(a.credential_response_encryption.jwk, a.credential_response_encryption.enc));
+        await expect(ask(meta)).resolves.toEqual({ credentials: [{ credential: 'c' }] });
+        await ask(meta);
+        expect(seen[0].type).toBe('application/jwt');
+        const [first, second] = seen.map(s => s.asked.credential_response_encryption);
+        expect(first.enc).toBe('A256GCM');
+        expect(first.jwk.d).toBeUndefined();
+        expect(first.jwk.x).not.toBe(second.jwk.x);
+    });
+
+    it.each<[string, (a: Asked) => Promise<string>]>([
+        ['in the clear', async () => '{"credentials":[]}'],
+        ['with another encryption', a => encrypted(a.credential_response_encryption.jwk, 'A128GCM')],
+    ])('refuses an answer %s', async (_, answer) => {
+        const { meta, issuerKey } = await offers();
+        issuerAnswers(issuerKey, answer);
+        await expect(ask(meta)).rejects.toThrow('not well encrypted');
+    });
+
+    it('does not ask for an encrypted answer when it cannot encrypt the request', async () => {
+        const { meta } = await offers({ request: { enc_values_supported: ['A128CBC-HS256'] } });
+        expect(credentialEncryption(meta)).toBeNull();
+        expect(credentialEncryption({} as CredentialIssuerMetadata)).toBeNull();
+    });
+
+    it('stops when the issuer requires what the wallet does not have', async () => {
+        const request = await offers({ request: { jwks: { keys: [] }, encryption_required: true } });
+        const response = await offers({ response: { enc_values_supported: ['A128CBC-HS256'], encryption_required: true } });
+        expect(() => credentialEncryption(request.meta)).toThrow('encryption that the wallet does not have');
+        expect(() => credentialEncryption(response.meta)).toThrow('encryption that the wallet does not have');
     });
 });

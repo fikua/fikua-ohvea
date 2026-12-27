@@ -1,5 +1,7 @@
 package oid4vci
 
+import "encoding/json"
+
 // CredentialRequest is the OID4VCI §7.2 credential-endpoint request body.
 type CredentialRequest struct {
 	Format                       string              `json:"format,omitempty"`
@@ -7,7 +9,7 @@ type CredentialRequest struct {
 	CredentialIdentifier         string              `json:"credential_identifier,omitempty"`
 	Proof                        *Proof              `json:"proof,omitempty"`
 	Proofs                       map[string][]string `json:"proofs,omitempty"`
-	CredentialResponseEncryption map[string]any      `json:"credential_response_encryption,omitempty"`
+	CredentialResponseEncryption json.RawMessage     `json:"credential_response_encryption,omitempty"`
 }
 
 // Proof is the draft singular proof format: {"proof_type": "jwt", "jwt": "..."}.

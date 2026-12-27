@@ -5,8 +5,17 @@ import (
 	"testing"
 )
 
+func newRequestKey(t *testing.T) *RequestKey {
+	t.Helper()
+	key, err := NewRequestKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
 func TestBuildCredentialIssuerMetadataIsItsOwnAuthorizationServer(t *testing.T) {
-	m := BuildCredentialIssuerMetadata("https://issuer.test", map[string]any{"pid": map[string]any{}})
+	m := BuildCredentialIssuerMetadata("https://issuer.test", map[string]any{"pid": map[string]any{}}, newRequestKey(t))
 	if m.CredentialIssuer != "https://issuer.test" ||
 		m.CredentialEndpoint != "https://issuer.test/oid4vci/v1/credential" ||
 		m.NonceEndpoint != "https://issuer.test/oid4vci/v1/nonce" ||
@@ -21,7 +30,7 @@ func TestBuildCredentialIssuerMetadataIsItsOwnAuthorizationServer(t *testing.T) 
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	for _, absent := range []string{"authorization_servers", "credential_response_encryption", "batch_credential_issuance"} {
+	for _, absent := range []string{"authorization_servers", "batch_credential_issuance"} {
 		if _, present := doc[absent]; present {
 			t.Errorf("%s must be omitted", absent)
 		}

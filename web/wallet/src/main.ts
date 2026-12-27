@@ -23,7 +23,7 @@ import { startScanning } from './qr-scanner';
 import {
     parseCredentialOfferFromUrl, presentationRequestFromUrl, isPresentationRequest, fetchCredentialOffer,
     fetchIssuerMetadata, fetchAuthServerMetadata, resolveAuthServerUrl,
-    byScope, credentialConfig, checkCredentialType, authorizationCode, scopeOf, supportedConfigs,
+    byScope, credentialConfig, credentialEncryption, checkCredentialType, authorizationCode, scopeOf, supportedConfigs,
     analyzeGrant, requestToken, requestNonce,
     buildProofJwt, requestCredential, notifyIssuer,
     buildDpopProof, obtainWia, generateWiaPop,
@@ -840,8 +840,10 @@ async function receiveCredential(
 
     updateFlowStatus('Requesting credential...');
     const response = await requestCredential(
-        issuerMeta.credential_endpoint, token.access_token, token.token_type, configId, proofJwt, dpopKeyPair
-            ? { dpopProof: await buildDpopProof(dpopKeyPair, 'POST', issuerMeta.credential_endpoint, token.access_token) } : {},
+        issuerMeta.credential_endpoint, token.access_token, token.token_type, configId, proofJwt, {
+            encryption: credentialEncryption(issuerMeta),
+            ...dpopKeyPair && { dpopProof: await buildDpopProof(dpopKeyPair, 'POST', issuerMeta.credential_endpoint, token.access_token) },
+        },
     );
 
     updateFlowStatus('Checking the credential...');

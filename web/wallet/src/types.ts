@@ -1,3 +1,4 @@
+import type { JWK } from 'jose';
 // =========================================================================
 // OID4VCI Protocol Types
 // =========================================================================
@@ -31,6 +32,8 @@ export interface CredentialIssuerMetadata {
     credential_endpoint: string;
     nonce_endpoint?: string;
     notification_endpoint?: string;
+    credential_request_encryption?: { jwks?: { keys?: JWK[] }; enc_values_supported?: string[]; encryption_required?: boolean };
+    credential_response_encryption?: { alg_values_supported?: string[]; enc_values_supported?: string[]; encryption_required?: boolean };
     credential_configurations_supported: Record<string, CredentialConfiguration>;
     display?: IssuerDisplay[];
     // OID4VCI 1.0 §11.2.2: present when the Authorization Server issuing
@@ -217,8 +220,16 @@ export interface TokenRequestOptions {
     popJwt?: string;
 }
 
+/** How to encrypt a Credential Request, and its response when the issuer can. */
+export interface CredentialEncryption {
+    key: JWK;
+    enc: string;
+    responseEnc?: string;
+}
+
 export interface CredentialRequestOptions {
     dpopProof?: string;
+    encryption?: CredentialEncryption | null;
 }
 
 // =========================================================================

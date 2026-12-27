@@ -76,6 +76,7 @@ type Credentials struct {
 // and holding no authorization state beyond the nonces its own Nonce
 // Endpoint hands out.
 type Service struct {
+	requestKey *oid4vci.RequestKey
 	baseURL    string
 	issuerKey  *fikuacrypto.SigningKey
 	sessions   *session.Store
@@ -102,7 +103,12 @@ type Service struct {
 // StatusListStore — see cmd/issuer/main.go's wiring. credentials says
 // what this issuer issues.
 func NewService(baseURL string, issuerKey *fikuacrypto.SigningKey, sessions *session.Store, issuances RecordStore, statusList StatusListStore, tokens *accesstoken.Verifier, credentials Credentials) *Service {
+	requestKey, err := oid4vci.NewRequestKey()
+	if err != nil {
+		panic(err) // no random numbers: the service must not start
+	}
 	return &Service{
+		requestKey: requestKey,
 		baseURL:    baseURL,
 		issuerKey:  issuerKey,
 		sessions:   sessions,
@@ -211,29 +217,69 @@ func (s *Service) GenerateNonce(ctx context.Context, accessToken, dpopHeader str
 	return nonce, nil
 }
 
-// IssueCredential implements the credential endpoint. Everything it needs
-// about the authorization comes from the verified access token's claims —
-// there is no authorization session to look up.
-func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader string, body []byte) (oid4vci.CredentialResponse, error) {
-	claims, err := s.tokens.Verify(accessToken)
+// RequestKey decrypts the Credential Requests; its public half goes in the
+// metadata.
+func (s *Service) RequestKey() *oid4vci.RequestKey { return s.requestKey }
+
+// Credential implements the credential endpoint, with the encryption of OID4VCI
+// 1.0 §10: it reads an encrypted request, and answers as the wallet asks. An
+// error is never encrypted (§8.3.1.2). It returns the body of the response and its media type.
+func (s *Service) Credential(ctx context.Context, accessToken, dpopHeader, mediaType string, body []byte) ([]byte, string, error) {
+	// Before anything is decrypted: that is work, only for who has a token.
+	claims, err := s.authorizeCredential(accessToken, dpopHeader)
 	if err != nil {
-		return oid4vci.CredentialResponse{}, err
+		return nil, "", err
+	}
+	encrypted := mediaType == oid4vci.EncryptedMediaType
+	if encrypted {
+		if body, err = s.requestKey.Decrypt(body); err != nil {
+			return nil, "", err
+		}
+	}
+	// Checked before the credential exists: it takes a status list entry.
+	var req oid4vci.CredentialRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, "", oauth2.BadRequest(oauth2.InvalidCredentialRequest, "Invalid request body: "+err.Error())
+	}
+	encryption, err := req.ResponseEncryption(encrypted)
+	if err != nil {
+		return nil, "", err
 	}
 
+	response, err := s.issueCredential(ctx, claims, req)
+	if err != nil {
+		return nil, "", err
+	}
+	payload, err := json.Marshal(response)
+	if err != nil {
+		return nil, "", fmt.Errorf("issuance: encoding the credential response: %w", err)
+	}
+	if encryption == nil {
+		return payload, "application/json", nil
+	}
+	payload, err = encryption.Encrypt(payload)
+	return payload, oid4vci.EncryptedMediaType, err
+}
+
+// authorizeCredential returns the claims of a verified access token that is used
+// with its own DPoP key.
+func (s *Service) authorizeCredential(accessToken, dpopHeader string) (accesstoken.Claims, error) {
+	claims, err := s.tokens.Verify(accessToken)
+	if err != nil {
+		return accesstoken.Claims{}, err
+	}
 	ath := oauth2.ComputeATH(accessToken)
 	dpopKey, err := oauth2.ValidateDPoPProof(dpopHeader, "POST", s.baseURL+"/oid4vci/v1/credential", ath, s.jtis)
 	if err != nil {
-		return oid4vci.CredentialResponse{}, err
+		return accesstoken.Claims{}, err
 	}
-	if err := requireBoundThumbprint(claims.JKT, dpopKey, "DPoP key mismatch"); err != nil {
-		return oid4vci.CredentialResponse{}, err
-	}
+	return claims, requireBoundThumbprint(claims.JKT, dpopKey, "DPoP key mismatch")
+}
 
-	var req oid4vci.CredentialRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidCredentialRequest, "Invalid request body: "+err.Error())
-	}
-
+// issueCredential issues what req asks for. Everything it needs about the
+// authorization comes from claims, those of the verified access token: there is
+// no authorization session to look up.
+func (s *Service) issueCredential(ctx context.Context, claims accesstoken.Claims, req oid4vci.CredentialRequest) (oid4vci.CredentialResponse, error) {
 	if req.CredentialConfigurationID == "" && req.CredentialIdentifier == "" {
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidCredentialRequest, "credential_configuration_id or credential_identifier is required")
 	}

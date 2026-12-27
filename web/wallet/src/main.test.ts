@@ -1,7 +1,7 @@
 // The wallet as the person uses it: the real page and main.ts, with the network
 // and the signature of the request replaced.
 import { readFileSync } from 'node:fs';
-import { compactDecrypt, exportJWK, generateKeyPair, jwtVerify, type JWK } from 'jose';
+import { compactDecrypt, CompactEncrypt, exportJWK, generateKeyPair, importJWK, jwtVerify, type JWK } from 'jose';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTH_FLOW_KEY, ISSUER_BASE, PENDING_OFFER_KEY, PENDING_PRESENTATION_KEY, PRE_AUTH_GRANT, SESSION_KEY } from './constants';
 import { exportPublicJwk } from './crypto';
@@ -173,10 +173,14 @@ describe('receiving a credential', () => {
     const offerOf = (configIds: string[], grants: object) => async () => sessionStorage.setItem(PENDING_OFFER_KEY,
         JSON.stringify({ credential_issuer: base, credential_configuration_ids: configIds, grants }));
     // What the wallet keeps while the person is at the issuer.
+    type Answers = Record<string, (init: RequestInit) => unknown>;
+    let network = async (path: string, init: RequestInit, answers: Answers) => new Response(JSON.stringify(await answers[path](init)));
+    const plainNetwork = network;
+    beforeEach(() => { network = plainNetwork; });
     const started = () => JSON.parse(sessionStorage.getItem(AUTH_FLOW_KEY) ?? 'null') as AuthFlowState | null;
     // An issuer that answers with a credential for the key that make() chooses.
     async function receive(make: (holder: JsonWebKey, configId: string) => Promise<string>, configIds = ['pid'], start = offerOf(configIds, { [PRE_AUTH_GRANT]: { 'pre-authorized_code': 'c' } })) {
-        const answers: Record<string, (init: RequestInit) => unknown> = {
+        const answers: Answers = {
             '/.well-known/openid-credential-issuer': () => ({
                 credential_issuer: base, credential_endpoint: base + '/credential', nonce_endpoint: base + '/nonce',
                 notification_endpoint: base + '/notification',
@@ -197,7 +201,7 @@ describe('receiving a credential', () => {
             '/notification': init => { posted(JSON.parse(init.body as string).event); return {}; },
         };
         vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) =>
-            new Response(JSON.stringify(await answers[url.replace(base, '')](init))));
+            network(url.replace(base, ''), init, answers));
         sessionStorage.setItem(SESSION_KEY, '1');
         await start();
         await import('./main');
@@ -257,6 +261,32 @@ describe('receiving a credential', () => {
             });
         });
         expect(started()!.configIds).toEqual(['pid', 'pid.mdoc']);
+    });
+
+    it('encrypts the request, and reads the encrypted answer, when the issuer offers it', async () => {
+        const pair = await generateKeyPair('ECDH-ES', { extractable: true });
+        const jwk = { ...await exportJWK(pair.publicKey), kid: 'issuer', use: 'enc', alg: 'ECDH-ES' };
+        const types: (string | undefined)[] = [];
+        network = async (path, init, answers) => {
+            if (path === '/.well-known/openid-credential-issuer') {
+                return new Response(JSON.stringify({
+                    ...await answers[path](init) as object,
+                    credential_request_encryption: { jwks: { keys: [jwk] }, enc_values_supported: ['A256GCM'], encryption_required: false },
+                    credential_response_encryption: { alg_values_supported: ['ECDH-ES'], enc_values_supported: ['A256GCM'], encryption_required: false },
+                }));
+            }
+            if (path !== '/credential') return plainNetwork(path, init, answers);
+            types.push((init.headers as Record<string, string>)['Content-Type']);
+            const body = new TextDecoder().decode((await compactDecrypt(init.body as string, pair.privateKey)).plaintext);
+            const { jwk: key, enc } = JSON.parse(body).credential_response_encryption;
+            const answer = Uint8Array.from(new TextEncoder().encode(JSON.stringify(await answers[path]({ body }))));
+            return new Response(await new CompactEncrypt(answer).setProtectedHeader({ alg: 'ECDH-ES', enc, kid: key.kid })
+                .encrypt(await importJWK(key, 'ECDH-ES')), { headers: { 'Content-Type': 'application/jwt' } });
+        };
+        await receive(both(await issuer()), ['pid', 'pid.mdoc']);
+        expect($('flow-error-msg').textContent).toBe('');
+        expect($('consent-claims').textContent).toContain('Ada');
+        expect(types).toEqual(['application/jwt', 'application/jwt']);
     });
 
     it('stores none when the person declines', async () => {
