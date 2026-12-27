@@ -41,6 +41,9 @@ type Config struct {
 	// HTTPClient makes the calls; nil means a client with a 15 s timeout.
 	// A service passes one that traces its calls.
 	HTTPClient *http.Client
+	// RetryFor is how long an operation is tried again while the DSS does not
+	// answer, for example because it restarts; 0 means 20 s.
+	RetryFor time.Duration
 }
 
 // Client is a CSC v2.0 client scoped to a single tenant/credential.
@@ -59,6 +62,9 @@ func New(cfg Config) *Client {
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
+	}
+	if cfg.RetryFor == 0 {
+		cfg.RetryFor = 20 * time.Second
 	}
 	return &Client{cfg: cfg, http: httpClient}
 }
@@ -107,6 +113,10 @@ type CertificateInfo struct {
 
 // CredentialInfo fetches this tenant's certificate chain and key metadata.
 func (c *Client) CredentialInfo(ctx context.Context) (CertificateInfo, error) {
+	return retry(ctx, c.cfg.RetryFor, c.credentialInfo)
+}
+
+func (c *Client) credentialInfo(ctx context.Context) (CertificateInfo, error) {
 	token, err := c.token(ctx)
 	if err != nil {
 		return CertificateInfo{}, err
@@ -175,6 +185,12 @@ func (c *Client) authorize(ctx context.Context, token string) (string, error) {
 // raw signature bytes. hashAlgorithmOID identifies the digest algorithm
 // used to compute hash (e.g. "2.16.840.1.101.3.4.2.1" for SHA-256).
 func (c *Client) SignHash(ctx context.Context, hash []byte, hashAlgorithmOID string) ([]byte, error) {
+	return retry(ctx, c.cfg.RetryFor, func(ctx context.Context) ([]byte, error) {
+		return c.signHash(ctx, hash, hashAlgorithmOID)
+	})
+}
+
+func (c *Client) signHash(ctx context.Context, hash []byte, hashAlgorithmOID string) ([]byte, error) {
 	token, err := c.token(ctx)
 	if err != nil {
 		return nil, err
@@ -247,6 +263,12 @@ func (c *Client) SignDoc(ctx context.Context, document []byte, signatureFormat s
 	default:
 		return nil, fmt.Errorf("cscclient: unsupported signature format %q", signatureFormat)
 	}
+	return retry(ctx, c.cfg.RetryFor, func(ctx context.Context) ([]byte, error) {
+		return c.signDoc(ctx, document, signatureFormat)
+	})
+}
+
+func (c *Client) signDoc(ctx context.Context, document []byte, signatureFormat string) ([]byte, error) {
 	token, err := c.token(ctx)
 	if err != nil {
 		return nil, err
@@ -304,11 +326,15 @@ func (c *Client) newAuthedRequest(ctx context.Context, token, path string, body 
 func (c *Client) do(req *http.Request, out any) error {
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return &unavailableError{err}
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return &unavailableError{fmt.Errorf("%s %s: status %d", req.Method, req.URL.Path, resp.StatusCode)}
+	default:
 		// The CSC error body ({"error", "error_description"}) says why. It
 		// carries no secret: the request's credentials are not echoed.
 		var cscErr struct {
