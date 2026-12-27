@@ -206,6 +206,9 @@ func writeOAuthError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusInternalServerError, oauth2.Error{Code: oauth2.InvalidRequest, Description: err.Error()})
 		return
 	}
+	if exc.HTTPStatus == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", "10")
+	}
 	writeJSON(w, exc.HTTPStatus, exc.Err)
 }
 
