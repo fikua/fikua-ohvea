@@ -342,6 +342,10 @@ func (c *Client) do(req *http.Request, out any) error {
 			Description string `json:"error_description"`
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&cscErr)
+		if resp.StatusCode == http.StatusNotFound && cscErr.Error == "" {
+			// Not from the DSS: the proxy has no route while the DSS starts.
+			return &unavailableError{fmt.Errorf("%s %s: status 404 without a CSC error", req.Method, req.URL.Path)}
+		}
 		if cscErr.Error != "" {
 			return fmt.Errorf("%s %s: status %d: %s: %s", req.Method, req.URL.Path, resp.StatusCode, cscErr.Error, cscErr.Description)
 		}

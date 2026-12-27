@@ -37,6 +37,9 @@ func restartingDSS(t *testing.T, status int, failures int32) (client *cscclient.
 			answer(w, map[string]any{"signatures": []string{"c2ln"}})
 		case status == 0:
 			panic(http.ErrAbortHandler)
+		case status < 500 && status != 404: // the DSS itself refuses
+			w.WriteHeader(status)
+			answer(w, map[string]any{"error": "invalid_request"})
 		default:
 			w.WriteHeader(status)
 		}
@@ -47,7 +50,7 @@ func restartingDSS(t *testing.T, status int, failures int32) (client *cscclient.
 }
 
 func TestAShortRestartOfTheDSSDoesNotLoseTheSignature(t *testing.T) {
-	for _, status := range []int{0, 502, 503, 504} {
+	for _, status := range []int{0, 404, 502, 503, 504} {
 		client, authorized, signed := restartingDSS(t, status, 2)
 		got, err := client.SignHash(context.Background(), []byte("hash"), "oid")
 		if err != nil || string(got) != "sig" {
@@ -89,5 +92,44 @@ func TestTheRetryEnds(t *testing.T) {
 	}
 	if took := time.Since(start); took > time.Second {
 		t.Errorf("it took %s after the caller gave up", took)
+	}
+}
+
+// The 404 of the DSS itself, unlike the one of its proxy, is a refusal.
+func TestA404OfTheDSSIsNotTriedAgain(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"not_found"}`))
+	}))
+	defer srv.Close()
+	client := cscclient.New(cscclient.Config{BaseURL: srv.URL, RetryFor: 2 * time.Second})
+	if _, err := client.SignHash(context.Background(), []byte("hash"), "oid"); err == nil || calls != 1 {
+		t.Errorf("%d calls, %v, want 1 call and an error", calls, err)
+	}
+}
+
+// Every operation that the services use is tried again, not only SignHash.
+func TestTheOtherOperationsAreTriedAgain(t *testing.T) {
+	for name, operation := range map[string]func(*cscclient.Client) error{
+		"CredentialInfo": func(c *cscclient.Client) error { _, err := c.CredentialInfo(context.Background()); return err },
+		"SignDoc": func(c *cscclient.Client) error {
+			_, err := c.SignDoc(context.Background(), []byte("{}"), cscclient.FormatJAdES)
+			return err
+		},
+	} {
+		calls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if calls++; calls == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write([]byte(`{"access_token":"t","expires_in":300,"SAD":"s","DocumentWithSignature":["e30="]}`))
+		}))
+		if err := operation(cscclient.New(cscclient.Config{BaseURL: srv.URL, RetryFor: 2 * time.Second})); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		srv.Close()
 	}
 }
