@@ -54,6 +54,8 @@ export const STORE_GRANTS = 'grants';
 
 /** This browser has a wallet: the start screen asks for its passkey. */
 export const PASSKEY_KEY = 'fikua_passkey';
+/** The revocation code, until the person says that they have kept it. */
+export const REVOCATION_CODE_KEY = 'fikua_revocation_code';
 export const SESSION_KEY = 'fikua_session';
 export const PRIVACY_KEY = 'fikua_privacy';
 export const AUTH_FLOW_KEY = 'fikua_auth_flow';

@@ -18,7 +18,10 @@ vi.mock('./protocol', async original => ({
     ...await original<object>(),
     fetchRequestObject: async () => ({ authReq: request, verifier }),
 }));
-vi.mock('./provider', async original => ({ ...await original<object>(), ...fake }));
+const account = { activate: vi.fn<() => Promise<{ revocationCode: string }>>(), login: vi.fn<() => Promise<void>>() };
+vi.mock('./provider', async original => ({
+    ...await original<object>(), ...fake, activate: () => account.activate(), login: () => account.login(),
+}));
 // What the register says of the verifier, and whether the issuer is in a list.
 let registration: unknown;
 vi.mock('./registration', async original => ({ ...await original<object>(), checkRegistration: async () => registration }));
@@ -237,6 +240,42 @@ describe('the lock', () => {
             await vi.waitFor(async () => expect((await getAllActivity())[0].type).toBe('refused'));
             expect(visible('screen-login')).toBe(true);
             expect(posted).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
+describe('the revocation code', () => {
+    const modal = () => $('revocation-modal') as HTMLDialogElement;
+    const start = async () => {
+        vi.resetModules();
+        await import('./main');
+    };
+
+    it('is there again when the wallet locks or the page closes before the person keeps it', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'Date'] });
+        try {
+            account.activate.mockImplementationOnce(async () => { session(); return { revocationCode: 'code-1' }; });
+            account.login.mockImplementation(async () => session());
+            await start();
+            $('btn-create-passkey').click();
+            await vi.waitFor(() => expect($('revocation-code').textContent).toBe('code-1'));
+            const escape = new Event('cancel', { cancelable: true });
+            modal().dispatchEvent(escape);
+            expect(escape.defaultPrevented).toBe(true);
+
+            vi.advanceTimersByTime(6 * 60_000);
+            await vi.waitFor(() => expect(visible('screen-login')).toBe(true));
+            await new Promise(r => setTimeout(r, 50)); // time to open the wallet, if it did not stop
+            expect(visible('screen-login')).toBe(true);
+            expect($('revocation-code').textContent).toBe('');
+
+            $('btn-login').click();
+            await vi.waitFor(() => expect($('revocation-code').textContent).toBe('code-1'));
+            $('btn-revocation-kept').click();
+            await vi.waitFor(() => expect(visible('screen-login')).toBe(false));
+            expect(Object.values(localStorage).join()).not.toContain('code-1');
         } finally {
             vi.useRealTimers();
         }
