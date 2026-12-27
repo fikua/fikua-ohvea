@@ -91,7 +91,7 @@ export async function signedMdoc(
     const payload = cbor(new Tag(cbor(new Map<string, unknown>(Object.entries({
         version: '1.0', digestAlgorithm: 'SHA-256', docType: 'pid', valueDigests: new Map([['pid', digests]]),
         deviceKeyInfo: new Map([['deviceKey', new Map<number, unknown>([[1, 2], [-1, 1], [-2, base64urlDecode(x!)], [-3, base64urlDecode(y!)]])]]),
-        validityInfo: new Map([['validUntil', new Tag(new Date(Date.now() + DAY).toISOString(), 0)]]),
+        validityInfo: new Map([['validFrom', new Tag(new Date().toISOString(), 0)], ['validUntil', new Tag(new Date(Date.now() + DAY).toISOString(), 0)]]),
         ...mso,
     }))), 24));
     const header = cbor(new Map([[1, -7]]));
