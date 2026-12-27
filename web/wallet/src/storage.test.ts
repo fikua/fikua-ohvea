@@ -167,4 +167,14 @@ describe('what the issuer learns after the issuance (#102)', () => {
         expect(await getCredential('old')).toEqual(old);
         expect(await getCredential('clean')).toEqual(clean);
     });
+
+    it('fails, and does not wait for ever, when the browser aborts the writing', async () => {
+        await openDb();
+        const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore) {
+            this.transaction.abort();
+            return {} as IDBRequest<IDBValidKey>;
+        });
+        await expect(saveCredential(makeCredential())).rejects.toBeDefined();
+        put.mockRestore();
+    });
 });

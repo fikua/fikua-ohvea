@@ -1328,7 +1328,8 @@ async function onSessionStart(): Promise<void> {
 
 async function init(): Promise<void> {
     await openDb();
-    await forgetIssuanceTokens();
+    // The wallet opens also when this clean-up fails: it tries again next time.
+    await forgetIssuanceTokens().catch(err => console.warn('Clean-up failed:', err));
     applyPrivacy();
 
     const params = new URLSearchParams(window.location.search);

@@ -37,7 +37,7 @@ async function dbPut(storeName: string, item: unknown): Promise<void> {
         const tx = d.transaction(storeName, 'readwrite');
         tx.objectStore(storeName).put(item);
         tx.oncomplete = () => resolve();
-        tx.onerror = (e) => reject((e.target as IDBTransaction).error);
+        tx.onerror = tx.onabort = () => reject(tx.error);
     });
 }
 
@@ -67,7 +67,7 @@ async function dbDelete(storeName: string, key: string | number): Promise<void> 
         const tx = d.transaction(storeName, 'readwrite');
         tx.objectStore(storeName).delete(key);
         tx.oncomplete = () => resolve();
-        tx.onerror = (e) => reject((e.target as IDBTransaction).error);
+        tx.onerror = tx.onabort = () => reject(tx.error);
     });
 }
 
