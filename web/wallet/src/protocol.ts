@@ -185,21 +185,26 @@ export async function requestCredential(
 // Notification
 // =========================================================================
 
-export async function sendNotification(
-    endpoint: string,
-    accessToken: string,
-    tokenType: string,
-    notificationId: string,
-    event: string,
-    description?: string,
+/**
+ * Tell the issuer how the issuance ended (OpenID4VCI 1.0 §11): the credential
+ * is stored (credential_accepted), or the person refused it
+ * (credential_deleted). Only during the issuance: the issuer never learns that
+ * the person deletes a stored credential (ARF 3.0, PAD_03).
+ */
+export async function notifyIssuer(
+    event: 'credential_accepted' | 'credential_deleted',
+    issuerMeta: Pick<CredentialIssuerMetadata, 'notification_endpoint'>,
+    token: { access_token: string; token_type: string },
+    notificationId?: string,
 ): Promise<void> {
+    if (!notificationId || !issuerMeta.notification_endpoint) return;
     try {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        const scheme = tokenType === 'DPoP' ? 'DPoP' : 'Bearer';
-        headers['Authorization'] = scheme + ' ' + accessToken;
-        const body: Record<string, string> = { notification_id: notificationId, event };
-        if (description) body.event_description = description;
-        await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
+        const scheme = token.token_type === 'DPoP' ? 'DPoP' : 'Bearer';
+        await fetch(issuerMeta.notification_endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: scheme + ' ' + token.access_token },
+            body: JSON.stringify({ notification_id: notificationId, event }),
+        });
     } catch (e) {
         console.warn('Notification failed:', e);
     }

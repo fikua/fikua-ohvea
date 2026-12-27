@@ -89,6 +89,28 @@ export async function deleteCredentialById(id: string): Promise<void> {
     return dbDelete(STORE_CREDENTIALS, id);
 }
 
+/**
+ * Delete a credential of the wallet. It stays between the person and the
+ * wallet: nobody else is told (ARF 3.0, PAD_03).
+ */
+export async function removeCredential(cred: StoredCredential, name: string): Promise<void> {
+    await deleteCredentialById(cred.id);
+    await logActivity('Credential deleted', name, cred.issuerName || cred.issuer, 'deleted');
+}
+
+/**
+ * Remove what earlier versions kept with each credential to notify the issuer:
+ * the access token and the notification id. Runs when the wallet starts.
+ */
+export async function forgetIssuanceTokens(): Promise<void> {
+    for (const cred of await getAllCredentials()) {
+        const { accessToken, tokenType, ...kept } = cred as StoredCredential & Record<string, unknown>;
+        const { notificationId, notificationEndpoint, ...metadata } = (cred.metadata ?? {}) as StoredCredential['metadata'] & Record<string, unknown>;
+        if ([accessToken, tokenType, notificationId, notificationEndpoint].every(v => v === undefined)) continue;
+        await saveCredential({ ...kept, metadata } as StoredCredential);
+    }
+}
+
 export async function logActivity(
     action: string,
     credentialName: string,

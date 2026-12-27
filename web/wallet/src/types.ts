@@ -99,8 +99,6 @@ export interface StoredCredential {
     vct: string;
     claims: Record<string, unknown>;
     metadata: CredentialMetadata;
-    accessToken: string;
-    tokenType: string;
     holderKey: CryptoKeyPair;
     issuedAt: number;
 }
@@ -109,8 +107,6 @@ export interface CredentialMetadata {
     alg: string;
     issuedAt: string | null;
     expiresAt: string | null;
-    notificationId: string | null;
-    notificationEndpoint: string | null;
 }
 
 export interface ActivityEntry {
