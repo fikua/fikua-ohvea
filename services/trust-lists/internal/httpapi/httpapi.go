@@ -6,16 +6,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/build"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/model"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/profile"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/store"
+	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/tl"
 )
 
 // ContentTypeJOSE is the media type of a compact JWS.
@@ -26,6 +29,32 @@ type Handler struct {
 	builder *build.Builder
 	store   store.Store
 	infoURL string
+	tls     []string // the trusted lists in XML
+}
+
+// WithTrustedLists serves the lists of TS 119 612 with these names, which
+// package tl keeps in the same store.
+func (h *Handler) WithTrustedLists(names []string) *Handler {
+	h.tls = names
+	return h
+}
+
+// trustedList serves the current version of a list in XML.
+func (h *Handler) trustedList(w http.ResponseWriter, r *http.Request) {
+	name, ok := strings.CutSuffix(r.PathValue("file"), ".xml")
+	if !ok || !slices.Contains(h.tls, name) {
+		notFound(w)
+		return
+	}
+	v, err := h.store.Latest(r.Context(), name)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set(headerCacheControl, cacheFiveMinutes)
+	w.Header().Set(headerContentType, tl.MimeType)
+	_, _ = w.Write(v.JWS)
 }
 
 // New returns the handler of the lists of builder, read from st. infoURL is
@@ -42,6 +71,7 @@ func (h *Handler) Routes(mux *http.ServeMux, health http.HandlerFunc) {
 	mux.HandleFunc("GET /health", health)
 	mux.Handle("GET /{$}", http.RedirectHandler(h.infoURL, http.StatusFound))
 	mux.HandleFunc("GET /lote", h.index)
+	mux.HandleFunc("GET /tl/{file}", h.trustedList)
 	mux.HandleFunc("GET /lote/{name}", h.current)
 	mux.HandleFunc("GET /lote/{name}/history", h.history)
 	mux.HandleFunc("GET /lote/{name}/{sequence}", h.past)

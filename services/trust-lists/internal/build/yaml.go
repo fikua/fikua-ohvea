@@ -9,19 +9,27 @@ import (
 	"path"
 	"time"
 
-	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/model"
 	"gopkg.in/yaml.v3"
+
+	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/model"
 )
 
 // Catalog is what lists.yaml defines.
 type Catalog struct {
 	Operator model.SchemeOperator
 	Lists    []model.ListDef
+	// National is the trusted list of qualified providers; nil without one.
+	National *model.NationalList
 }
 
 type yamlFile struct {
 	SchemeOperator yamlOperator `yaml:"scheme_operator"`
 	Lists          []yamlList   `yaml:"lists"`
+	NationalList   *struct {
+		Title     string       `yaml:"title"`
+		Operator  yamlOperator `yaml:"operator"`
+		Providers []yamlEntity `yaml:"providers"`
+	} `yaml:"national_list"`
 }
 
 type yamlOperator struct {
@@ -59,6 +67,9 @@ type yamlEntity struct {
 	InformationURLs        []string      `yaml:"information_urls"`
 	LawReference           string        `yaml:"law_reference"`
 	Services               []yamlService `yaml:"services"`
+	Status                 string        `yaml:"status"`
+	StatusSince            time.Time     `yaml:"status_since"`
+	StatusReason           string        `yaml:"status_reason"`
 }
 
 type yamlService struct {
@@ -92,35 +103,65 @@ func LoadYAML(fsys fs.FS, name string) (Catalog, error) {
 	if err != nil {
 		return Catalog{}, fmt.Errorf("build: scheme operator signer certificate: %w", err)
 	}
-	cat := Catalog{Operator: model.SchemeOperator{
-		Name: o.Name, Territory: o.Territory, Email: o.Email, Website: o.Website,
-		Address: o.Address.model(), Signer: signer, PolicyNotes: o.LegalNotice,
-	}}
+	cat := Catalog{Operator: o.model()}
+	cat.Operator.Signer = signer
 	for _, l := range f.Lists {
 		def := model.ListDef{Name: l.Name, Kind: model.Kind(l.Kind), Profile: l.Profile, Title: l.Title}
 		if def.Kind == "" {
 			def.Kind = model.KindLoTEJSON
 		}
 		for _, e := range l.Entities {
-			ent := model.EntityDef{
-				Name: e.Name, OrganizationIdentifier: e.OrganizationIdentifier, Country: e.Country,
-				Address: e.Address.model(), Email: e.Email, Phone: e.Phone,
-				InformationURLs: e.InformationURLs, LawReference: e.LawReference,
-			}
-			for _, s := range e.Services {
-				c, err := loadCert(s.Certificate)
-				if err != nil {
-					return Catalog{}, fmt.Errorf("build: list %q, entity %q, service %q: %w", l.Name, e.Name, s.Name, err)
-				}
-				ent.Services = append(ent.Services, model.ServiceDef{
-					Kind: model.ServiceKind(s.Type), Name: s.Name, Certificate: c, StatusStartingTime: s.StatusStartingTime.UTC(),
-				})
+			ent, err := e.model(loadCert)
+			if err != nil {
+				return Catalog{}, fmt.Errorf("build: list %q: %w", l.Name, err)
 			}
 			def.Entities = append(def.Entities, ent)
 		}
 		cat.Lists = append(cat.Lists, def)
 	}
+	if n := f.NationalList; n != nil {
+		national := model.NationalList{Title: n.Title, Operator: n.Operator.model()}
+		if national.Operator.PolicyNotes == "" {
+			national.Operator.PolicyNotes = o.LegalNotice
+		}
+		if n.Operator.SignerCertificate != "" {
+			if national.Operator.Signer, err = loadCert(n.Operator.SignerCertificate); err != nil {
+				return Catalog{}, fmt.Errorf("build: national list signer certificate: %w", err)
+			}
+		}
+		for _, e := range n.Providers {
+			ent, err := e.model(loadCert)
+			if err != nil {
+				return Catalog{}, fmt.Errorf("build: national list: %w", err)
+			}
+			national.Providers = append(national.Providers, ent)
+		}
+		cat.National = &national
+	}
 	return cat, nil
+}
+
+func (o yamlOperator) model() model.SchemeOperator {
+	return model.SchemeOperator{Name: o.Name, Territory: o.Territory, Email: o.Email, Website: o.Website, Address: o.Address.model(), PolicyNotes: o.LegalNotice}
+}
+
+func (e yamlEntity) model(loadCert func(string) (*x509.Certificate, error)) (model.EntityDef, error) {
+	ent := model.EntityDef{
+		Name: e.Name, OrganizationIdentifier: e.OrganizationIdentifier, Country: e.Country,
+		Address: e.Address.model(), Email: e.Email, Phone: e.Phone,
+		InformationURLs: e.InformationURLs, LawReference: e.LawReference,
+		Suspension: model.Suspension{Status: e.Status, Since: e.StatusSince.UTC(), Reason: e.StatusReason},
+	}
+	for _, s := range e.Services {
+		c, err := loadCert(s.Certificate)
+		if err != nil {
+			return model.EntityDef{}, fmt.Errorf("entity %q, service %q: %w", e.Name, s.Name, err)
+		}
+		ent.Services = append(ent.Services, model.ServiceDef{
+			Kind: model.ServiceKind(s.Type), Name: s.Name, Certificate: c, StatusStartingTime: s.StatusStartingTime.UTC(),
+		})
+	}
+	return ent, nil
 }
 
 func (a yamlAddress) model() model.Address {

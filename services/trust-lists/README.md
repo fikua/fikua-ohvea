@@ -69,6 +69,26 @@ A `revocation` service says which certificate signs the validity status informat
 
 An entity has one issuance service and at most one service of each kind. Every service certificate must name the entity (organizationName and organizationIdentifier).
 
+## Suspension and withdrawal
+
+ARF GenNot_05, WPNot_06, RPACANot_06 and 07; CIR (EU) 2024/2980. An entity that is not to be trusted now keeps its entry in `data/lists.yaml`, with `status`, `status_since` and `status_reason`. Nothing is deleted: git keeps who changed it and when.
+
+| Status | When | Effect |
+|---|---|---|
+| `suspended` | A security breach, a certificate of conformity that is not valid, or an open investigation. It can come back: remove the three fields | Out of its list. In the lists with service status (PuB-EAA, and the trusted list of qualified providers), the services are `withdrawn` since that date |
+| `withdrawn` | The end of the activity, a breach that is not repaired in the time given, or the request of the entity | The same, for good. A new notification is a new entity |
+
+1. Who can ask for it: the entity, its supervisory body, or the scheme operator.
+2. The scheme operator tells the entity, with the reason, before the change. A breach that is being used does not wait.
+3. Change the entity, review it in a PR and deploy. The service issues a new version at once; the verifier, the issuer and the wallet read it within one hour.
+4. Do the same in the register when the entity is also there: suspend its services (`services/registrar`, `POST /operator/wrp/.../status`). Its registration certificates are revoked with that, and its access certificate has to be revoked in the CA.
+
+## Trusted list of qualified providers
+
+TS 119 612 V2.4.1, XML signed with XAdES Baseline B. `national_list` in `data/lists.yaml` is the Trusted List of the simulated member state (`tl-es`), and the List of the Lists (`lotl`) points to it. The European operator signs `lotl`; the national operator signs its own, with another seal (`TL_DSS_*`). Without that seal, neither is published. The version rules are those of the other lists. Both were valid against the ETSI XML schema on 27 December 2026.
+
+An attestation type is qualified when its scheme, in the attestation registry, has a trusted authority `etsi_tl` with `isLoTE: false` and the address of `lotl`.
+
 ## HTTP (public, read-only)
 
 | Route | |
@@ -78,6 +98,7 @@ An entity has one issuance service and at most one service of each kind. Every s
 | `GET /lote/{name}.json` | current unsigned JSON, indented, for humans |
 | `GET /lote/{name}/history` | versions of the list (JSON) |
 | `GET /lote/{name}/{sequence}` | a past signed version |
+| `GET /tl/lotl.xml`, `GET /tl/tl-es.xml` | the List of the Lists and the national trusted list, `application/vnd.etsi.tsl+xml` |
 | `GET /` | redirects to the page that shows the lists (`TRUST_LISTS_INFO_URL`): the `SchemeInformationURI` of every list |
 | `GET /health` | `application/health+json` |
 
@@ -95,6 +116,7 @@ Every response allows any origin (CORS): the lists are public and read-only. The
 | `FIKUA_DSS_URL`, `FIKUA_DSS_CLIENT_ID`, `FIKUA_DSS_CLIENT_SECRET` | | Fikua Sign (CSC v2) and its OAuth2 client |
 | `FIKUA_DSS_CREDENTIAL_ID` | `sandbox-eu-scheme-operator-ohvea-002` | |
 | `FIKUA_DSS_CREDENTIAL_PASSWORD` | | |
+| `TL_DSS_CLIENT_ID`, `TL_DSS_CLIENT_SECRET`, `TL_DSS_CREDENTIAL_ID`, `TL_DSS_CREDENTIAL_PASSWORD` | the id is `sandbox-national-scheme-operator-ohvea-001` | the seal of the national scheme operator, C=ES and O=the name in `national_list`. Unset: no trusted list in XML |
 | `TRUST_LISTS_DEV_SIGNER` | | `1` signs with a throw-away key when Fikua Sign is not configured. Local runs only; logs a warning |
 
 Without Fikua Sign and without `TRUST_LISTS_DEV_SIGNER=1` the service refuses to start. Secrets are never logged. The signature is made by `pkg/cscclient` (`SignDoc`, format JAdES).

@@ -8,13 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/codes"
 	"log/slog"
 	"reflect"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/build"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/model"

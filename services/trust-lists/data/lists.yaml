@@ -22,6 +22,13 @@ scheme_operator:
     European digital identity ecosystem. It has no legal value and none of its
     entities is real. Do not rely on it.
 
+# An entity that is not to be trusted now keeps its entry, with:
+#   status: suspended | withdrawn
+#   status_since: 2027-01-31T00:00:00Z
+#   status_reason: why, for the record (it is not published)
+# It leaves its list, or its services are "withdrawn" in the lists that have
+# service status. The rules are in README.md, "Suspension and withdrawal".
+
 lists:
   - name: pid-providers
     profile: pid-providers
@@ -124,3 +131,17 @@ lists:
   - name: lists
     profile: list-of-lists
     title: Sandbox List of Lists of Trusted Entities (TEST)
+
+# The Trusted List of the simulated member state (TS 119 612, XML), for the
+# providers of qualified attestations (QEAA). It is published, with the List of
+# the Lists, when the seal of its operator is configured (TL_DSS_*).
+national_list:
+  title: Sandbox National Trusted List (TEST)
+  operator:
+    name: Sandbox National Scheme Operator (TEST)
+    territory: ES
+    email: hola@fikua.com
+    website: https://fikua.com/
+    address: *address
+  # No qualified provider yet: the lab has no QEAA seal.
+  providers: []

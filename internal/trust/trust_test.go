@@ -26,6 +26,7 @@ import (
 
 const (
 	pidType   = "urn:eudi:pid:1"
+	qeaaType  = "urn:example:diploma:1"
 	padroType = "urn:fikua:padro:barcelona:1"
 	svcType   = "http://uri.etsi.org/19602/SvcType/"
 )
@@ -137,7 +138,13 @@ func newSandbox(t *testing.T) *sandbox {
 					map[string]any{"frameworkType": "etsi_tl", "isLoTE": true, "value": base + list},
 				}}}
 			}
-			_ = json.NewEncoder(w).Encode([]any{scheme("/pid", pidType, "eu.europa.ec.eudi.pid.1"), scheme("/pub-eaa", padroType)})
+			_ = json.NewEncoder(w).Encode([]any{scheme("/pid", pidType, "eu.europa.ec.eudi.pid.1"), scheme("/pub-eaa", padroType),
+				map[string]any{"scheme": map[string]any{
+					"schemas": []any{map[string]any{"typeIdentifier": qeaaType}},
+					"trustedAuthorities": []any{
+						map[string]any{"frameworkType": "etsi_tl", "isLoTE": false, "value": base + "/lotl"},
+						map[string]any{"frameworkType": "etsi_tl", "isLoTE": true, "value": base + "/rulebook"},
+					}}}})
 			return
 		}
 		body, ok := s.lists[r.URL.Path]
