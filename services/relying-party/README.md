@@ -59,7 +59,7 @@ and browsable in the Ohvea explorer (`ohvea-explorer.fikua.com`).
 - `POST /oid4vp/v1/response` — the wallet's `direct_post` / `direct_post.jwt` response.
 - `GET /oid4vp/v1/result/{id}` — verification result, polled by the verification frontend. The session id is in the QR code, so the claims come only with `Authorization: Bearer <result_token>` (the token from the session creation); without it the result has the status only.
 - A session takes one response. A second response for a completed session is refused, and the first outcome stays.
-- **Retention.** The presented credential is never stored. The session, with the verified claims, is deleted from memory 5 minutes after it starts, also when nobody reads the result. A login request of the OpenID Connect bridge, with the claims a `release_claims` client receives, is deleted when the client gets its token, or after 5 minutes. A code lasts 1 minute, and a refresh token (it holds only the pseudonym) 30 minutes. This cannot be switched off: the privacy policy publishes it.
+- **Retention.** The presented credential is never stored. The session, with the verified claims, is deleted from memory 5 minutes after it starts, also when nobody reads the result. The session of a login is deleted as soon as the login has its claims. A login request of the OpenID Connect bridge, with the claims a `release_claims` client receives, is deleted when the client gets its token, or after 5 minutes. A code lasts 1 minute, and a refresh token (it holds only the random `sub`) 30 minutes. This cannot be switched off: the privacy policy publishes it.
 
 ### Checks on an SD-JWT VC
 
@@ -114,9 +114,11 @@ Decidim installation asking for a Barcelona padró for one participatory
 process and a Girona padró for another, with no separate client
 registration per credential or locality. A credential scope's
 `claims: []` (the intended Decidim configuration) means the ID Token's
-`sub` is the only thing that login ever learns: a stable, non-reversible
-pseudonym derived from the presented credential's holder-binding key,
-never anything disclosed by the credential itself. See
+`sub` is the only thing that login ever learns: a random value, new for
+each login. It cannot be used to know the person again, or to compare
+people between clients (ARF 3.0 OIA_16). A client that needs to know the
+person again asks for a claim that identifies them, with
+`release_claims: true`. See
 `oidcclients.yaml.example` for the registry format.
 
 A bridge login's verification session is *internal*: its session id is in

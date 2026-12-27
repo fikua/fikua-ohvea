@@ -221,28 +221,31 @@ const (
 
 // resolve reads the verification session of ar. When the wallet's
 // presentation is verified, it completes the AuthRequest: it sets the
-// subject from the verified SubjectID. errMsg is set for loginFailed.
+// subject from SubjectID, and deletes the session. errMsg is set for loginFailed.
 func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string, release releasedClaims) (state loginState, errMsg string) {
 	if ar.Done() {
 		return loginDone, ""
 	}
 	v, found := h.verifier.Session(verificationSessionID)
 	if !found {
+		// Another load of the page can complete the login, and delete the
+		// session, between the two reads.
+		if ar.Done() {
+			return loginDone, ""
+		}
 		return loginPending, ""
 	}
 	switch v.Status {
 	case "verified":
 		if v.SubjectID == "" {
-			// Should not happen for a "verified" status (see
-			// internal/verifier.subjectID, called on every
-			// successful verification). Fail the login rather than
-			// complete an AuthRequest with an empty subject, which
-			// op.CreateIDToken would mint an ID Token for.
+			// Should not happen: the verifier sets one for each verified
+			// presentation. An ID Token with no subject is not acceptable.
 			return loginFailed, "verification succeeded but produced no subject identifier"
 		}
 		ar.claims = release.from(v.VerifiedClaims[requestedCredentialID])
 		ar.subject = v.SubjectID
 		ar.doneAt = time.Now()
+		h.verifier.Discard(verificationSessionID)
 		return loginDone, ""
 	case "failed":
 		return loginFailed, v.Error

@@ -63,7 +63,7 @@ type refreshTokenEntry struct {
 //
 // Every entry is deleted when it expires, also when nobody reads it again:
 // an AuthRequest can hold the person's claims, and a refresh token holds
-// their pseudonym (RGPD art. 5.1.e).
+// their subject (RGPD art. 5.1.e).
 type store struct {
 	mu            sync.Mutex
 	authRequests  map[string]*authRequestEntry

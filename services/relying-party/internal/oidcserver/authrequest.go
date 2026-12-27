@@ -41,7 +41,7 @@ type authRequest struct {
 
 	// subject and doneAt are set exactly once, by login.go, when the
 	// Verifier session behind this AuthRequest resolves to "verified".
-	// subject is internal/verifier's SubjectID — see that field's doc
+	// subject is session.VerificationSession's SubjectID — see that field's doc
 	// comment for what it is and, just as importantly, is not.
 	subject string
 	doneAt  time.Time
