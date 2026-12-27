@@ -14,8 +14,8 @@ const (
 	// accepted (ARF 3.0 VCR_15 asks to choose it).
 	MaxAge = 5 * time.Minute
 
-	// Limits of the memory for the lists: 16 MiB. A longer list is read each
-	// time.
+	// Limits of the memory for the lists: 16 MiB, and their certificates. A
+	// longer list is read each time.
 	maxCachedLists    = 16
 	maxCachedListSize = 1 << 20
 )
@@ -50,11 +50,12 @@ func (c *cache) status(ctx context.Context, client *http.Client, uri string, idx
 }
 
 func (c *cache) keep(uri string, list statusList, now time.Time) {
-	if len(list.raw) > maxCachedListSize || !now.Before(list.until) {
-		return
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if len(list.raw) > maxCachedListSize || !now.Before(list.until) {
+		delete(c.lists, uri) // the copy before this one is not the list any more
+		return
+	}
 	if c.lists == nil {
 		c.lists = make(map[string]statusList)
 	}

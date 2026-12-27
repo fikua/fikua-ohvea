@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"strings"
@@ -220,7 +221,7 @@ func (l statusList) at(idx int64) (uint8, error) {
 	bits, raw := l.bits, l.raw
 	entriesPerByte := 8 / bits
 	if idx < 0 || idx >= int64(len(raw))*entriesPerByte {
-		return 0, fmt.Errorf("%w: idx %d, %d bytes", errOutOfRange, idx, len(raw))
+		return 0, errOutOfRange
 	}
 	mask := uint8((1 << bits) - 1)
 	return (raw[idx/entriesPerByte] >> ((idx % entriesPerByte) * bits)) & mask, nil
@@ -267,6 +268,9 @@ func ParseRef(status map[string]any) (ref StatusListRef, ok bool) {
 	var idx int64
 	switch n := inner["idx"].(type) {
 	case float64: // JSON
+		if n != math.Trunc(n) || math.Abs(n) > 1<<53 {
+			return StatusListRef{}, false
+		}
 		idx = int64(n)
 	case uint64: // CBOR
 		if n > math.MaxInt64 {
@@ -308,19 +312,25 @@ func statusName(status uint8) string {
 // spec.
 func CheckValid(ctx context.Context, ref StatusListRef, trusted SignerCheck) error {
 	status, err := Fetch(ctx, ref.URI, ref.Idx, trusted)
-	return requireValid(ref, status, err)
+	return requireValid(ctx, ref, status, err)
 }
 
 // CheckValidNow is CheckValid that always reads the list again. The OIDF
 // conformance suite wants to see the read in each of its tests (HAIP §7).
 func CheckValidNow(ctx context.Context, ref StatusListRef, trusted SignerCheck) error {
 	status, err := new(cache).status(ctx, httpClient, ref.URI, ref.Idx, trusted, time.Now())
-	return requireValid(ref, status, err)
+	return requireValid(ctx, ref, status, err)
 }
 
-func requireValid(ref StatusListRef, status uint8, err error) error {
+// requireValid returns what the wallet and the client may know. The entry is
+// unique to the credential: it is in no error and in no log.
+func requireValid(ctx context.Context, ref StatusListRef, status uint8, err error) error {
+	if errors.Is(err, errOutOfRange) {
+		return errOutOfRange
+	}
 	if err != nil {
-		return fmt.Errorf("statuslistcheck: checking status list entry %d at %s: %w", ref.Idx, ref.URI, err)
+		slog.WarnContext(ctx, "the status list cannot be read", "error.type", "status_list_unavailable", "url.full", ref.URI, "error.message", err.Error())
+		return errors.New("statuslistcheck: the status list of the credential cannot be checked")
 	}
 	if status != StatusValid {
 		return fmt.Errorf("statuslistcheck: credential status is %s, not VALID", statusName(status))

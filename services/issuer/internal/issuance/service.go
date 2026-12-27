@@ -431,7 +431,7 @@ func (s *Service) allocateStatus(def registryclient.Definition, issuanceRecordID
 // statusClaim builds the IETF Token Status List "status" claim value
 // (draft-ietf-oauth-status-list-21 §6.2's {status_list: {idx, uri}}
 // shape), shared verbatim between the SD-JWT top-level claim and the
-// mdoc namespace element.
+// status of the mdoc MSO.
 func statusClaim(idx int64, uri string) map[string]any {
 	return map[string]any{"status_list": map[string]any{"idx": idx, "uri": uri}}
 }
@@ -505,7 +505,7 @@ func (s *Service) buildMdocCredential(key *fikuacrypto.SigningKey, walletKey jwk
 		return "", err
 	}
 	if status != nil {
-		builder.Element("status", statusClaim(status.idx, status.uri))
+		builder.Status(statusClaim(status.idx, status.uri))
 	}
 	return builder.BuildBase64URL()
 }
