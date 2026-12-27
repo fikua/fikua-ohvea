@@ -54,6 +54,9 @@ func (k *SigningKey) KID() string {
 	return k.kid
 }
 
+// X5CChain is the certificate chain (DER), leaf first.
+func (k *SigningKey) X5CChain() [][]byte { return k.x5cChain }
+
 // Signer returns the crypto.Signer backing this key, for jws.Sign /
 // jwt.Sign's WithKey option.
 func (k *SigningKey) Signer() crypto.Signer {

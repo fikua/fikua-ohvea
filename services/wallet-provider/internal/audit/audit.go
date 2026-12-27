@@ -5,6 +5,9 @@
 //
 //	event.name     when                                   attributes
 //	wia.issued     a Wallet Instance Attestation was signed  wallet.key_thumbprint
+//	ka.issued      a Key Attestation was signed           keys.count
+//	unit.activated a wallet unit got its account          wallet.unit_id
+//	unit.revoked   a wallet unit was revoked              wallet.unit_id, reason
 //	auth.rejected  an issuance request was refused           reason
 //
 // wallet.key_thumbprint is the RFC 7638 SHA-256 thumbprint of the wallet's
@@ -31,6 +34,21 @@ const (
 func WIAIssued(ctx context.Context, keyThumbprint string) {
 	Emit(ctx, "wia.issued", attribute.String("wallet.key_thumbprint", keyThumbprint))
 	Count(ctx, "wia.issue", "success", "")
+}
+
+// KAIssued records a signed Key Attestation of n keys.
+func KAIssued(ctx context.Context, n int) {
+	Emit(ctx, "ka.issued", attribute.Int("keys.count", n))
+}
+
+// UnitActivated records a new account.
+func UnitActivated(ctx context.Context, unit string) {
+	Emit(ctx, "unit.activated", attribute.String("wallet.unit_id", unit))
+}
+
+// UnitRevoked records a revocation. reason is user or operator.
+func UnitRevoked(ctx context.Context, unit, reason string) {
+	Emit(ctx, "unit.revoked", attribute.String("wallet.unit_id", unit), attribute.String("reason", reason))
 }
 
 // Rejected records a refused issuance request.

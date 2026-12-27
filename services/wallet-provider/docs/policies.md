@@ -1,0 +1,44 @@
+# Policies of the Wallet Provider
+
+What this provider decides when the norm leaves the decision to it. It is a sandbox: nothing here is certified, and the page `/wallet-provider/certification` says so.
+
+## Attestations
+
+| Subject | WIA | KA (remote key store) | Norm |
+|---|---|---|---|
+| Who gets it | An active wallet unit, with a passkey confirmation of the last five minutes and a wallet version that is not withdrawn | The same | ARF WURevocation_03, WIAM |
+| Life | 1 hour | 10 minutes | TS3: a WIA lives less than 24 hours |
+| Use | One per authorization | One per issuance, for all the keys of the batch | ARF WUA_17: an issuer cannot follow a person from one issuance to the next |
+| Status entry | One random entry each, never reused | The same | TS3 §2.4, ARF VCR_17 |
+| Status is kept | 32 days, or what the issuer asks for, up to 800 days | The same | TS3: at least 31 days |
+| Security that it declares | None | `iso_18045_basic` for keys and for the person | The key store is software. A higher level would be false |
+
+There are no attestations for a local key store: the wallet keeps no credential key on the device.
+
+## Revocation
+
+A revocation is for ever. It destroys the keys, and the lists change at once.
+
+| Cause | Who decides |
+|---|---|
+| The person asks, from the wallet or with the revocation code | The person. No reason is needed |
+| The device or the passkey is lost or stolen | The person, with the code |
+| The provider knows that the unit is used by somebody else, or that its keys are not safe | An operator |
+| The wallet solution is withdrawn | An operator, for all units |
+| Death of the person, or an order of an authority | An operator |
+
+A withdrawn **version** is not a revocation: that version gets no new attestation, and an update solves it. The next login of a revoked wallet says that it is revoked, and why.
+
+## What is monitored
+
+| Data | Why | How long |
+|---|---|---|
+| Version of the wallet, at each WIA | To know whether withdrawn versions are still in use | Only the last one, with the unit |
+| Activation, attestations issued, revocations | Audit | As the logs of the platform |
+| Errors of the service | To correct them | As the logs of the platform |
+
+Not collected: name, address or e-mail of the person; issuers and verifiers they deal with; contents of credentials; model or state of the device. A browser does not tell whether a device is rooted, so this provider does not say that it checks it.
+
+## Data of the person
+
+A wallet unit is a random identifier, a passkey public key and the sealed keys. The provider does not know who the person is. To sign, the wallet sends only a SHA-256 digest: the provider learns when a key is used, not for which verifier nor with which data.
