@@ -250,6 +250,7 @@ const CLAIM_LABELS: Record<string, Msg> = {
     given_name: 'Given Name',
     family_name: 'Family Name',
     birth_date: 'Date of Birth',
+    birthdate: 'Date of Birth',
     issuing_authority: 'Issuing Authority',
     issuing_country: 'Issuing Country',
     country: 'Country',
@@ -268,6 +269,7 @@ function getCredentialDisplayName(cred: StoredCredential): string {
         if (cred.credentialConfigId.includes('mDL')) return 'mDL';
         if (cred.credentialConfigId.includes('pid.mdoc')) return 'PID mdoc';
         if (cred.credentialConfigId.includes('pid')) return 'PID';
+        if (cred.name) return cred.name;
         const parts = cred.credentialConfigId.split('.');
         const last = parts[parts.length - 1];
         if (last === '1' && parts.length > 1) return parts[parts.length - 2].toUpperCase();
@@ -341,7 +343,7 @@ async function renderCredentials(): Promise<void> {
 
         const name = getCredentialDisplayName(cred);
         const issuedDate = cred.metadata?.issuedAt ? formatDate(new Date(cred.metadata.issuedAt).getTime()) : '';
-        const previewClaims = ['given_name', 'family_name', 'birth_date']
+        const previewClaims = ['given_name', 'family_name', 'birth_date', 'birthdate']
             .filter(k => cred.claims[k])
             .map(k => `<span class="claim-value">${esc(String(cred.claims[k]))}</span>`)
             .join(' ');

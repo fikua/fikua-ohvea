@@ -12,7 +12,7 @@ All lists are signed by *Sandbox EU Scheme Operator (TEST)*, scheme territory `E
 | --- | --- | --- | --- |
 | `pid-providers` | Annex D | `http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList` | Sandbox PID Provider (TEST): issuance and revocation, both with the seal certificate |
 | `pub-eaa-providers` | Annex H | `http://uri.etsi.org/19602/LoTEType/EUPubEAAProvidersList` | Sandbox PuB-EAA Provider (TEST), seal certificate |
-| `wallet-providers` | Annex E | `http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList` | Sandbox Wallet Provider (TEST), wallet certificate |
+| `wallet-providers` | Annex E | `http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList` | Sandbox Wallet Provider (TEST): issuance and revocation, both with the wallet certificate |
 | `access-certificate-providers` | Annex F | `http://uri.etsi.org/19602/LoTEType/EUWRPACProvidersList` | Sandbox Access Certificate Authority (TEST): the issuing CA `Sandbox Access CA OHVEA (TEST)`, never the root, for issuance and revocation (it signs its CRL) |
 | `registration-certificate-providers` | Annex G | `http://uri.etsi.org/19602/LoTEType/EUWRPRCProvidersList` | Sandbox Registration Certificate Provider (TEST), seal certificate |
 | `lists` | own (list of lists) | `https://ohvea-trust.fikua.com/lote-type/list-of-lotes` | none: `PointersToOtherLoTE` points to the five lists above |
@@ -63,8 +63,8 @@ A `revocation` service says which certificate signs the validity status informat
 | --- | --- | --- |
 | `pid-providers` | The seal of the PID provider | The issuer signs its status list with that seal |
 | `access-certificate-providers` | The access CA | The CA signs its own CRL |
-| `wallet-providers` | None | The wallet provider does not revoke WIAs yet (fikua-ohvea#94, #106) |
-| `registration-certificate-providers` | None | No registration certificate is issued yet (#56) |
+| `wallet-providers` | The wallet certificate | The provider signs the status lists of its wallets with it. Without this service, the issuer refuses every wallet |
+| `registration-certificate-providers` | The seal of the provider | It signs the status list of its certificates with that seal |
 | `pub-eaa-providers` | None | The Padró is short-lived (24 h) and needs no revocation |
 
 An entity has one issuance service and at most one service of each kind. Every service certificate must name the entity (organizationName and organizationIdentifier).

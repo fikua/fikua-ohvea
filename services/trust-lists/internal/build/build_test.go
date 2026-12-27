@@ -259,12 +259,13 @@ func TestEntityMustMatchItsCertificate(t *testing.T) {
 }
 
 // TestRevocationServices: the lists say which certificate signs the validity
-// status information (ARF 3.0 PPNot_03a, RPACANot_03b). The PID provider signs
-// its status list with its seal; the access CA signs its own CRL.
+// status information (ARF 3.0 PPNot_03a, WPNot_03a, RPACANot_03b). Every entity
+// signs it with the certificate of its issuance service.
 func TestRevocationServices(t *testing.T) {
 	const etsi = "http://uri.etsi.org/19602/SvcType/"
 	b := builder(t)
-	for list, kind := range map[string]string{"pid-providers": "PID", "access-certificate-providers": "WRPAC"} {
+	for list, kind := range map[string]string{"pid-providers": "PID", "access-certificate-providers": "WRPAC", "wallet-providers": "WalletSolution",
+		"registration-certificate-providers": "WRPRC"} {
 		l, err := b.Build(list)
 		if err != nil {
 			t.Fatal(err)

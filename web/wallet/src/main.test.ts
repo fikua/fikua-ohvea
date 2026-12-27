@@ -325,6 +325,10 @@ describe('receiving a credential', () => {
                     pid: { format: 'dc+sd-jwt', vct: 'urn:pid', scope: 'pid' },
                     'pid.mdoc': { format: 'mso_mdoc', doctype: 'pid', scope: 'pid' },
                     old: { format: 'jwt_vc_json', scope: 'pid' },
+                    'urn:padro:1': {
+                        format: 'dc+sd-jwt', vct: 'urn:pid', scope: 'padro',
+                        credential_metadata: { display: [{ name: 'Register of residents' }] },
+                    },
                 },
             }),
             '/.well-known/oauth-authorization-server': () => ({ issuer: base, token_endpoint: base + '/token', authorization_endpoint: 'about:blank' }),
@@ -364,6 +368,14 @@ describe('receiving a credential', () => {
         $('btn-consent-accept').click();
         await vi.waitFor(() => expect(posted).toHaveBeenCalledWith('credential_accepted'));
         expect(await getAllCredentials()).toHaveLength(1);
+    });
+
+    it('shows the name that the issuer gives to the credential, and the date of birth', async () => {
+        const by = await issuer();
+        await receive(async jwk => signedSdJwt(by, await holder(), { cnf: { jwk }, birthdate: '1992-03-14' }), ['urn:padro:1']);
+        $('btn-consent-accept').click();
+        await vi.waitFor(() => expect($('credentials-list').querySelector('strong')?.textContent).toBe('Register of residents'));
+        expect($('credentials-list').textContent).toContain('1992-03-14');
     });
 
     it('asks for the copies that the issuer wants, each with its own key, with the attestation of the keys', async () => {

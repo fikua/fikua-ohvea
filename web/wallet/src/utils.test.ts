@@ -3,6 +3,7 @@ import {
     base64urlEncode, base64urlDecode, base64urlDecodeJson, base64urlEncodeJson,
     esc, formatTime, formatDate, generateRandomString, isHttpUrl,
 } from './utils';
+import { initI18n } from './i18n';
 
 describe('base64urlEncode / base64urlDecode', () => {
     it('round-trips binary data', () => {
@@ -89,6 +90,12 @@ describe('formatTime', () => {
         // Should contain at least a colon (from time) and some digits
         expect(result).toMatch(/\d/);
         expect(result).toMatch(/:/);
+    });
+
+    it('writes the date as in the language of the wallet', () => {
+        localStorage.setItem('ohvea-lang', 'ca');
+        initI18n();
+        expect(formatTime(new Date(2026, 11, 27, 13, 5).getTime())).toBe('27/12/2026 13:05');
     });
 });
 
