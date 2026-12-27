@@ -72,8 +72,8 @@ credential_scopes:
 	login := NewLoginHandler(storage, registry, newTestVerifierService(t, sessions), op.AuthCallbackURL(provider), retentionOrigin+BasePath)
 	mux := http.NewServeMux()
 	mux.Handle("GET "+LoginPath, login)
-	mux.Handle(BasePath+"/", http.StripPrefix(BasePath, provider))
-	return &retentionBridge{handler: mux, sessions: sessions, storage: storage}
+	mux.Handle(BasePath+"/", http.StripPrefix(BasePath, BindBrowser(provider)))
+	return &retentionBridge{handler: &oneBrowser{server: mux}, sessions: sessions, storage: storage}
 }
 
 func (b *retentionBridge) get(t *testing.T, target string, wantStatus int) *httptest.ResponseRecorder {

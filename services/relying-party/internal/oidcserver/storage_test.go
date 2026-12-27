@@ -81,7 +81,7 @@ func TestDiscoveryAndAuthorizeRedirectToLogin(t *testing.T) {
 		t.Fatalf("NewProvider: %v", err)
 	}
 
-	srv := httptest.NewServer(http.StripPrefix(BasePath, provider))
+	srv := httptest.NewServer(http.StripPrefix(BasePath, BindBrowser(provider)))
 	defer srv.Close()
 
 	// Discovery must advertise this AS's own endpoints and succeed —

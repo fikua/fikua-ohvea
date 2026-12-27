@@ -77,7 +77,13 @@ func (s *Storage) CreateAuthRequest(ctx context.Context, req *oidc.AuthRequest, 
 		return nil, oidc.ErrInvalidRequest().WithDescription("only S256 code_challenge_method is supported")
 	}
 
+	browserKey, _ := ctx.Value(browserKeyContext{}).(string)
+	if browserKey == "" {
+		return nil, oidc.ErrServerError().WithDescription("the login is not bound to a browser")
+	}
+
 	ar := &authRequest{
+		browserKey:   browserKey,
 		id:           randomToken(16),
 		clientID:     req.ClientID,
 		redirectURI:  req.RedirectURI,
@@ -95,9 +101,12 @@ func (s *Storage) CreateAuthRequest(ctx context.Context, req *oidc.AuthRequest, 
 	return ar, nil
 }
 
+// AuthRequestByID is how op reads a login before it gives the authorization
+// code: only to the browser that started it.
 func (s *Storage) AuthRequestByID(ctx context.Context, id string) (op.AuthRequest, error) {
 	ar, ok := s.store.getAuthRequest(id)
-	if !ok {
+	browserKey, _ := ctx.Value(browserKeyContext{}).(string)
+	if !ok || !ar.startedWith(browserKey) {
 		return nil, errAuthRequestNotFound
 	}
 	return ar, nil

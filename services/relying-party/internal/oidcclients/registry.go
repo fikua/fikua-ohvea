@@ -92,6 +92,13 @@ type Client struct {
 	// purpose, for a client whose job is to show or use those claims; the
 	// wallet shows the holder what is disclosed before it is sent.
 	ReleaseClaims bool `yaml:"release_claims"`
+
+	// SameDeviceOnly takes the QR code out of the login page: the wallet has
+	// to be on the device of the browser. HAIP §5.1 recommends it, because
+	// with a QR code nobody can check that the person who presents is the one
+	// who is signing in. Off by default: a wallet on the phone and the
+	// browser on a computer is the common case.
+	SameDeviceOnly bool `yaml:"same_device_only"`
 }
 
 // CredentialScope is one OpenID4VP §5.5 scope-to-DCQL alias this bridge

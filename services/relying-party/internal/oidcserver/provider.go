@@ -3,6 +3,7 @@ package oidcserver
 import (
 	"crypto/rand"
 	"fmt"
+	"net/http"
 
 	"github.com/zitadel/oidc/v3/pkg/op"
 
@@ -24,7 +25,7 @@ const LoginPath = BasePath + "/login"
 // discovery, JWKS, userinfo, etc. under BasePath) and the LoginHandler
 // (mounted separately at LoginPath, since op has no concept of it).
 type Server struct {
-	Provider *op.Provider
+	Provider http.Handler
 	Login    *LoginHandler
 }
 
@@ -75,5 +76,5 @@ func New(clientsPath string, signingKey *fikuacrypto.SigningKey, verifierService
 	}
 
 	login := NewLoginHandler(storage, registry, verifierService, op.AuthCallbackURL(provider), baseURL+BasePath)
-	return &Server{Provider: provider, Login: login}, nil
+	return &Server{Provider: BindBrowser(provider), Login: login}, nil
 }

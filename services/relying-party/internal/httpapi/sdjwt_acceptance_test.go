@@ -861,9 +861,15 @@ credential_scopes:
 	}
 	api.mux.Handle("GET "+oidcserver.LoginPath, bridge.Login)
 	api.mux.Handle(oidcserver.BasePath+"/", http.StripPrefix(oidcserver.BasePath, bridge.Provider))
+	var cookies []*http.Cookie // of the one browser of this test (#115)
 	follow := func(target string, wantStatus int) *httptest.ResponseRecorder {
 		t.Helper()
-		rec := api.do(httptest.NewRequest(http.MethodGet, target, nil))
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		for _, cookie := range cookies {
+			req.AddCookie(cookie)
+		}
+		rec := api.do(req)
+		cookies = append(cookies, rec.Result().Cookies()...)
 		if rec.Code != wantStatus {
 			t.Fatalf("GET %s = %d %s, want %d", target, rec.Code, rec.Body, wantStatus)
 		}
@@ -875,7 +881,8 @@ credential_scopes:
 		"client_id": {"test-client"}, "response_type": {"code"}, "scope": {"openid pid"}, "redirect_uri": {redirect},
 		"state": {"xyz"}, "code_challenge": {sdjwtAccHash(codeVerifier)}, "code_challenge_method": {"S256"},
 	}.Encode(), http.StatusFound).Header().Get("Location")
-	link := regexp.MustCompile(`href="(openid4vp://[^"]+)"`).FindStringSubmatch(follow(login, http.StatusOK).Body.String())
+	page := follow(login, http.StatusOK)
+	link := regexp.MustCompile(`href="(openid4vp://[^"]+)"`).FindStringSubmatch(page.Body.String())
 	if link == nil {
 		t.Fatal("the login page has no link for the wallet")
 	}
@@ -890,12 +897,16 @@ credential_scopes:
 	card := sdjwtAccNewCard(t, sdjwtAccDisclose("given_name", sdjwtAccGiven), sdjwtAccDisclose("family_name", sdjwtAccFamily))
 	card.claims["address"] = sdjwtAccObject{"country": "XX", "_sd": sdjwtAccDigests(locality, street)}
 	card.sent = append(card.sent, locality, street)
-	if rec := api.postForm("/oid4vp/v1/response", url.Values{"state": {request.State}, "vp_token": {card.presentation(t, request)}}); rec.Code != http.StatusOK {
+	var answer struct {
+		RedirectURI string `json:"redirect_uri"`
+	}
+	if rec := api.postForm("/oid4vp/v1/response", url.Values{"state": {request.State}, "vp_token": {card.presentation(t, request)}}); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &answer) != nil {
 		t.Fatalf("the wallet got %d %s, want 200", rec.Code, rec.Body)
 	}
 
-	// The browser finishes the login and the client redeems the code.
-	callback := follow(login, http.StatusSeeOther).Header().Get("Location")
+	// The wallet sends the person back to the same browser (#115), which
+	// finishes the login, and the client redeems the code.
+	callback := follow(answer.RedirectURI, http.StatusSeeOther).Header().Get("Location")
 	back, err := url.Parse(follow(callback, http.StatusFound).Header().Get("Location"))
 	if err != nil {
 		t.Fatal(err)

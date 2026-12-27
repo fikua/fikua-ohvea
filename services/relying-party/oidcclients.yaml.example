@@ -26,6 +26,9 @@ clients:
     # sub. true: it also carries the claims the login's credential scope
     # lists, as the holder disclosed them (see internal/oidcclients).
     # release_claims: false
+    # Optional, false by default. true: no QR code, only a wallet on the same
+    # device, whose return to this browser is checked (HAIP §5.1).
+    # same_device_only: false
 
 # Per OpenID4VP 1.0 §5.5 ("Using Scope Parameter to Request
 # Presentations"): each entry here is a scope value a Relying Party's own

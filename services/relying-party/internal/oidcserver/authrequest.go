@@ -38,6 +38,9 @@ type authRequest struct {
 	// one with a nil challenge.
 	codeChallenge *oidc.CodeChallenge
 	createdAt     time.Time
+	// browserKey is the secret in the cookie of the browser that started this
+	// login (browser.go).
+	browserKey string
 
 	// subject and doneAt are set exactly once, by completeAuthRequest, when the
 	// Verifier session behind this AuthRequest resolves to "verified".

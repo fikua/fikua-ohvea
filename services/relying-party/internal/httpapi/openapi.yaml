@@ -98,6 +98,16 @@ paths:
                   description: >-
                     Namespace of the claims of an mdoc. By default, the one of
                     its type: the docType, or org.iso.18013.5.1 for the mDL.
+                redirect_uri:
+                  type: string
+                  format: uri
+                  description: >-
+                    For a presentation on the same device (HAIP §5.1): the
+                    https page of the client where the person comes back, with
+                    a response_code in the query. The result is "pending"
+                    until the client sends that code. The client must first
+                    find the session in that same browser, for example with a
+                    cookie. Not for a QR code.
                 trusted_authorities:
                   type: array
                   description: >-
@@ -232,6 +242,13 @@ paths:
           in: header
           required: false
           description: "Bearer <result_token> from the session creation."
+          schema: { type: string }
+        - name: response_code
+          in: query
+          required: false
+          description: >-
+            The code that came back with the person to the redirect_uri of the
+            session. Needed once, with the result_token.
           schema: { type: string }
       responses:
         "200":
