@@ -3,14 +3,15 @@
 //
 // There is one certificate for each service that issues attestations, and one
 // for each intended use of a service that asks for data (ARF RPRC_09, 13).
-// They come from the register each time, so nothing is stored. The status list
-// has the certificates of today as valid and every other index as revoked: a
-// change in the register revokes what was issued before it.
+// They come from the register each time: only their indexes in the status list
+// are stored (Ledger). The status list has the certificates of today as valid
+// and every other index as revoked: a change in the register revokes what was
+// issued before it.
 package regcert
 
 import (
+	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -27,8 +28,7 @@ const (
 	PolicyID = "0.4.0.19475.3.1"
 	// Validity of a certificate. TS 119 475 allows 12 months.
 	Validity = 30 * 24 * time.Hour
-	// ListSize is the number of indexes of the status list. A hash of the
-	// content chooses the index of a certificate.
+	// ListSize is the number of indexes of the status list.
 	ListSize = 1 << 17
 )
 
@@ -111,41 +111,69 @@ func New(baseURL string) Issuer { return Issuer{baseURL: baseURL} }
 // ListURI is the address of the status list.
 func (i Issuer) ListURI() string { return i.baseURL + "/status-lists/1" }
 
-// Find returns the certificate of a service, or of one of its intended uses.
-// use is empty for a service that issues attestations. ok is false when the
-// register has none in force at now.
-func (i Issuer) Find(r *register.Register, identifier, service, use string, now time.Time) (cert Certificate, ok bool) {
-	p, ok := r.Service(identifier, service)
-	if !ok {
-		return Certificate{}, false
+// InForce are the certificates of r in force at now, with their indexes in the
+// status list.
+type InForce struct{ certs []Certificate }
+
+// InForce gets the certificates of r at now and their indexes from ledger. A
+// certificate that was in force before and is not now is revoked for ever.
+func (i Issuer) InForce(ctx context.Context, r *register.Register, ledger Ledger, now time.Time) (InForce, error) {
+	var certs []Certificate
+	var ids []string
+	for _, p := range r.Parties() {
+		for _, c := range i.of(p, now) {
+			certs, ids = append(certs, c), append(ids, c.ID)
+		}
 	}
-	for _, c := range i.of(p, now) {
-		if c.IntendedUse == use {
+	indexes, err := ledger.Sync(ctx, ids)
+	if err != nil {
+		return InForce{}, err
+	}
+	for at := range certs {
+		certs[at].Status.StatusList = statusRef{Idx: indexes[certs[at].ID], URI: i.ListURI()}
+	}
+	return InForce{certs: certs}, nil
+}
+
+// Find returns the certificate of a service, or of one of its intended uses.
+// use is empty for a service that issues attestations. ok is false when there
+// is none in force.
+func (f InForce) Find(p model.WalletRelyingParty, service, use string, now time.Time) (cert Certificate, ok bool) {
+	for _, c := range f.certs {
+		if c.Subject == p.ID() && c.ServiceID == service && c.IntendedUse == use {
 			return c.at(now), true
 		}
 	}
 	return Certificate{}, false
 }
 
-// StatusList is the packed list (statuslist.Bits for each index) at now: 0 for
-// the certificates in force, 1 for the rest.
-func (i Issuer) StatusList(r *register.Register, now time.Time) ([]byte, error) {
+// StatusList is the packed list (statuslist.Bits for each index): 0 for the
+// certificates in force, 1 for the rest.
+func (f InForce) StatusList() []byte {
 	raw := make([]byte, ListSize/4)
 	for at := range raw {
 		raw[at] = 0b01010101
 	}
-	taken := map[int64]string{}
+	for _, c := range f.certs {
+		idx := c.Status.StatusList.Idx
+		raw[idx/4] &^= 1 << (idx % 4 * 2)
+	}
+	return raw
+}
+
+// Changed says whether the certificates of r at now are not those of f: one
+// starts or ends on a date.
+func (i Issuer) Changed(f InForce, r *register.Register, now time.Time) bool {
+	at := 0
 	for _, p := range r.Parties() {
 		for _, c := range i.of(p, now) {
-			idx := c.Status.StatusList.Idx
-			if other, repeated := taken[idx]; repeated {
-				return nil, fmt.Errorf("regcert: %s and %s have the same index", other, c.ID)
+			if at == len(f.certs) || f.certs[at].ID != c.ID {
+				return true
 			}
-			taken[idx] = c.ID
-			raw[idx/4] &^= 1 << (idx % 4 * 2)
+			at++
 		}
 	}
-	return raw, nil
+	return at != len(f.certs)
 }
 
 // of returns the certificates of p that are in force, without their dates.
@@ -204,12 +232,11 @@ func (i Issuer) base(p model.WalletRelyingParty, s model.Service) Certificate {
 	return c
 }
 
-// identified gives c its identifier and its index: a hash of its content.
+// identified gives c its identifier: a hash of its content.
 func (i Issuer) identified(c Certificate) Certificate {
 	content, _ := json.Marshal(c) // only strings, numbers and lists
 	hash := sha256.Sum256(content)
 	c.ID = fmt.Sprintf("%x", hash[:16])
-	c.Status.StatusList = statusRef{Idx: int64(binary.BigEndian.Uint64(hash[16:24]) % ListSize), URI: i.ListURI()}
 	return c
 }
 

@@ -162,7 +162,7 @@ func refuse(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, changes.ErrNotFound):
 		notFound(w)
-	case errors.Is(err, changes.ErrDecided):
+	case errors.Is(err, changes.ErrDecided), errors.Is(err, changes.ErrStale):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, changes.ErrStore):
 		slog.Error("the change was not kept", "error", err)

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"net/http"
@@ -32,18 +33,21 @@ func policy(w http.ResponseWriter, _ *http.Request) {
 // provider, which is not the registrar's.
 type certificates struct {
 	issuer regcert.Issuer
+	ledger regcert.Ledger
 	seal   *sign.Seal
 	signed *sign.Answers
 
-	mu   sync.Mutex
-	of   *register.Register
-	made time.Time
-	list string
+	mu      sync.Mutex
+	of      *register.Register
+	inForce regcert.InForce
+	made    time.Time // of list; zero: it needs a new one
+	list    string
 }
 
-// WithCertificates makes h issue registration certificates signed by seal.
-func (h *Handler) WithCertificates(seal *sign.Seal) *Handler {
-	c := &certificates{issuer: regcert.New(h.baseURL), seal: seal}
+// WithCertificates makes h issue registration certificates signed by seal, with
+// the indexes of ledger.
+func (h *Handler) WithCertificates(seal *sign.Seal, ledger regcert.Ledger) *Handler {
+	c := &certificates{issuer: regcert.New(h.baseURL), ledger: ledger, seal: seal}
 	c.signed = sign.NewAnswers(func(payload []byte) ([]byte, error) {
 		return seal.SignJAdES(regcert.Type, payload, h.now())
 	}, h.now)
@@ -54,8 +58,17 @@ func (h *Handler) WithCertificates(seal *sign.Seal) *Handler {
 // registrationCertificate serves the certificate of a service, or of its
 // intended use of the query.
 func (h *Handler) registrationCertificate(w http.ResponseWriter, r *http.Request) {
-	cert, ok := h.certs.issuer.Find(h.live.Now(), r.PathValue("identifier"), r.PathValue("serviceIdentifier"),
-		r.URL.Query().Get("intendedUseIdentifier"), h.certs.signed.Start())
+	party, ok := h.live.Now().Party(r.PathValue("identifier"))
+	if !ok {
+		notFound(w)
+		return
+	}
+	inForce, err := h.certs.current(r.Context(), h.live, h.now())
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	cert, ok := inForce.Find(party, r.PathValue("serviceIdentifier"), r.URL.Query().Get("intendedUseIdentifier"), h.certs.signed.Start())
 	if !ok {
 		notFound(w)
 		return
@@ -78,7 +91,7 @@ func (h *Handler) registrationCertificate(w http.ResponseWriter, r *http.Request
 
 // statusList serves the status of every certificate.
 func (h *Handler) statusList(w http.ResponseWriter, r *http.Request) {
-	token, err := h.certs.statusList(h.live.Now(), h.now())
+	token, err := h.certs.statusList(r.Context(), h.live, h.now())
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -89,20 +102,43 @@ func (h *Handler) statusList(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(token))
 }
 
-func (c *certificates) statusList(reg *register.Register, now time.Time) (string, error) {
+// current returns the certificates in force at now.
+func (c *certificates) current(ctx context.Context, live *register.Live, now time.Time) (regcert.InForce, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.of == reg && now.Sub(c.made) < listLife {
+	err := c.sync(ctx, live, now)
+	return c.inForce, err
+}
+
+// sync gives the certificates of the register their indexes, when they are not
+// those of before. The caller holds mu, so an old register never comes after a
+// new one: that would end the new certificates.
+func (c *certificates) sync(ctx context.Context, live *register.Live, now time.Time) error {
+	reg := live.Now()
+	if c.of == reg && !c.issuer.Changed(c.inForce, reg, now) {
+		return nil
+	}
+	inForce, err := c.issuer.InForce(ctx, reg, c.ledger, now)
+	if err != nil {
+		return err
+	}
+	c.of, c.inForce, c.made = reg, inForce, time.Time{}
+	return nil
+}
+
+func (c *certificates) statusList(ctx context.Context, live *register.Live, now time.Time) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.sync(ctx, live, now); err != nil {
+		return "", err
+	}
+	if now.Sub(c.made) < listLife {
 		return c.list, nil
 	}
-	raw, err := c.issuer.StatusList(reg, now)
+	list, err := statuslist.Sign(c.inForce.StatusList(), c.issuer.ListURI(), c.seal)
 	if err != nil {
 		return "", err
 	}
-	list, err := statuslist.Sign(raw, c.issuer.ListURI(), c.seal)
-	if err != nil {
-		return "", err
-	}
-	c.of, c.made, c.list = reg, now, list
+	c.made, c.list = now, list
 	return list, nil
 }

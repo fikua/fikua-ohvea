@@ -23,6 +23,7 @@ import (
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/changes"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/config"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/httpapi"
+	"github.com/fikua/fikua-ohvea/services/registrar/internal/regcert"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/register"
 )
 
@@ -66,7 +67,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	store, err := openChanges(ctx, cfg.DatabaseURL)
+	store, ledger, err := openChanges(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
@@ -82,20 +83,22 @@ func run() error {
 	}
 
 	mux := http.NewServeMux()
-	api := httpapi.New(live, seal, telemetry.NewOperations(), cfg.BaseURL, cfg.InfoURL, time.Now).WithCertificates(provider)
+	api := httpapi.New(live, seal, telemetry.NewOperations(), cfg.BaseURL, cfg.InfoURL, time.Now).WithCertificates(provider, ledger)
 	api.Routes(mux, health.Handler("", nil))
 	httpapi.NewDesk(desk, time.Now).Routes(mux, guard)
 	slog.Info("registrar listening", "addr", cfg.Addr, "base_url", cfg.BaseURL, "relying_parties", live.Now().Len())
 	return httpserver.Run(ctx, cfg.Addr, httpapi.WithCORS(mux))
 }
 
-// openChanges opens the log of changes: in PostgreSQL, or in memory in a local run.
-func openChanges(ctx context.Context, url string) (changes.Store, error) {
+// openChanges opens the log of changes and the indexes of the certificates: in
+// PostgreSQL, or in memory in a local run.
+func openChanges(ctx context.Context, url string) (changes.Store, regcert.Ledger, error) {
 	if url == "" {
-		slog.Warn("no REGISTRAR_DB_URL: the changes of the register are lost on restart")
-		return &changes.Memory{}, nil
+		slog.Warn("no REGISTRAR_DB_URL: the changes of the register are lost on restart; never use this outside a local run")
+		return &changes.Memory{}, &regcert.Memory{}, nil
 	}
-	return changes.OpenPostgres(ctx, url)
+	pg, err := changes.OpenPostgres(ctx, url)
+	return pg, pg, err
 }
 
 // loadSeal gets the seal of r from Fikua Sign, or a throw-away one

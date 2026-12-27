@@ -64,33 +64,6 @@ func build(base *Register, parties []model.WalletRelyingParty) (*Register, error
 	return &Register{Registrar: base.Registrar, CertificateProvider: base.CertificateProvider, uri: base.uri, parties: parties}, nil
 }
 
-// With returns the register with p in the place of the entity that has its
-// identifier, or added. It refuses p when a service or an intended use that is
-// registered is not in it: they end with a status, and are never deleted.
-func (r *Register) With(p model.WalletRelyingParty) (*Register, error) {
-	if len(p.Identifier) == 0 {
-		return nil, errors.New("register: the entity has no identifier")
-	}
-	parties := slices.Clone(r.parties)
-	at := slices.IndexFunc(parties, func(old model.WalletRelyingParty) bool { return old.ID() == p.ID() })
-	if at < 0 {
-		return build(r, append(parties, p))
-	}
-	for _, old := range parties[at].Services {
-		i := slices.IndexFunc(p.Services, func(s model.Service) bool { return s.ServiceIdentifier == old.ServiceIdentifier })
-		if i < 0 {
-			return nil, fmt.Errorf("register: the service %q cannot be deleted, only revoked", old.ServiceIdentifier)
-		}
-		for _, use := range old.IntendedUses {
-			if !slices.ContainsFunc(p.Services[i].IntendedUses, func(u model.IntendedUse) bool { return u.IntendedUseIdentifier == use.IntendedUseIdentifier }) {
-				return nil, fmt.Errorf("register: the intended use %q cannot be deleted, only revoked", use.IntendedUseIdentifier)
-			}
-		}
-	}
-	parties[at] = p
-	return build(r, parties)
-}
-
 // Parties are all the entities, in the order of their identifiers.
 func (r *Register) Parties() []model.WalletRelyingParty { return slices.Clone(r.parties) }
 
