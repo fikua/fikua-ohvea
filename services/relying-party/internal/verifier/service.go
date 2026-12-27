@@ -180,8 +180,17 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 
 	for _, credential := range req.Credentials {
 		for _, name := range credential.Claims {
-			if !IsMdocFormat(credential.Format) && slices.Contains(strings.Split(name, "."), "") {
+			if IsMdocFormat(credential.Format) {
+				continue
+			}
+			path := strings.Split(name, ".")
+			if slices.Contains(path, "") {
 				return CreateSessionResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "A requested claim has an empty name")
+			}
+			if path[0] == "cnf" || path[0] == "status" {
+				// The key of the holder and the entry in the status list are
+				// unique to the credential, and say nothing of the person.
+				return CreateSessionResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "The claim "+path[0]+" is for this verifier only")
 			}
 		}
 		if err := checkAuthoritiesQuery(credential.TrustedAuthorities); err != nil {

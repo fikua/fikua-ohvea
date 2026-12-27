@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"rsc.io/qr"
 
@@ -90,6 +89,7 @@ func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing id", http.StatusBadRequest)
 		return
 	}
+	defer h.storage.internalStore().lockLoginPage(authRequestID)()
 	ar, ok := h.storage.internalStore().getAuthRequest(authRequestID)
 	if !ok {
 		http.Error(w, "unknown or expired login request", http.StatusNotFound)
@@ -223,16 +223,8 @@ const (
 // presentation is verified, it completes the AuthRequest: it sets the
 // subject from SubjectID, and deletes the session. errMsg is set for loginFailed.
 func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string, release releasedClaims) (state loginState, errMsg string) {
-	if ar.Done() {
-		return loginDone, ""
-	}
 	v, found := h.verifier.Session(verificationSessionID)
 	if !found {
-		// Another load of the page can complete the login, and delete the
-		// session, between the two reads.
-		if ar.Done() {
-			return loginDone, ""
-		}
 		return loginPending, ""
 	}
 	switch v.Status {
@@ -242,9 +234,7 @@ func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string, re
 			// presentation. An ID Token with no subject is not acceptable.
 			return loginFailed, "verification succeeded but produced no subject identifier"
 		}
-		ar.claims = release.from(v.VerifiedClaims[requestedCredentialID])
-		ar.subject = v.SubjectID
-		ar.doneAt = time.Now()
+		h.storage.internalStore().completeAuthRequest(ar.id, v.SubjectID, release.from(v.VerifiedClaims[requestedCredentialID]))
 		h.verifier.Discard(verificationSessionID)
 		return loginDone, ""
 	case "failed":
