@@ -61,6 +61,21 @@ paths:
             schema:
               type: object
               properties:
+                credentials:
+                  type: array
+                  description: >-
+                    To ask for more than one credential, instead of the fields
+                    below. Each one has those fields and its own id.
+                  items: { type: object, required: [id, credential_type] }
+                same_person:
+                  type: array
+                  items: { type: string }
+                  description: >-
+                    With credentials: claims that every credential must have
+                    with the same single value (not an object nor a list), for
+                    example birthdate. Each credential
+                    must ask for them. Without it, being presented together is
+                    enough.
                 credential_type:
                   type: string
                   default: urn:eudi:pid:1
@@ -75,7 +90,24 @@ paths:
                     address.locality. A presentation without one of them is
                     refused.
                   default: [given_name, family_name, birthdate]
-                format: { type: string }
+                format:
+                  type: string
+                  description: dc+sd-jwt (default) or mso_mdoc.
+                namespace:
+                  type: string
+                  description: >-
+                    Namespace of the claims of an mdoc. By default, the one of
+                    its type: the docType, or org.iso.18013.5.1 for the mDL.
+                redirect_uri:
+                  type: string
+                  format: uri
+                  description: >-
+                    For a presentation on the same device (HAIP §5.1): the
+                    https page of the client where the person comes back, with
+                    a response_code in the query. The result is "pending"
+                    until the client sends that code. The client must first
+                    find the session in that same browser, for example with a
+                    cookie. Not for a QR code.
                 trusted_authorities:
                   type: array
                   description: >-
@@ -211,6 +243,13 @@ paths:
           required: false
           description: "Bearer <result_token> from the session creation."
           schema: { type: string }
+        - name: response_code
+          in: query
+          required: false
+          description: >-
+            The code that came back with the person to the redirect_uri of the
+            session. Needed once, with the result_token.
+          schema: { type: string }
       responses:
         "200":
           description: Current session result (possibly "pending").
@@ -231,6 +270,24 @@ components:
       type: object
       properties:
         status: { type: string, enum: [pending, success, error] }
-        claims: { type: object }
+        claims:
+          type: object
+          description: >-
+            The claims of every credential together. When two have the same
+            claim, it is the one of the first credential of the request.
+        credentials:
+          type: object
+          description: >-
+            Only with more than one credential: the claims of each one, by its
+            id in the request.
+          additionalProperties: { type: object }
+        same_person_by:
+          type: string
+          enum: [presentation, attributes]
+          description: >-
+            Only with more than one credential: how they are known to be of the
+            same person (ARF 3.0 §6.6.3.10). presentation: one wallet
+            presented them together. attributes: the claims of same_person are
+            equal.
         error: { type: string }
         error_description: { type: string }

@@ -30,6 +30,9 @@ const authCodeTTL = time.Minute
 const refreshTokenTTL = 30 * time.Minute
 
 type authRequestEntry struct {
+	// page is held for a whole load of the login page: two loads at the same
+	// time must not start two sessions, nor read one that the other deletes.
+	page      sync.Mutex
 	req       *authRequest
 	expiresAt time.Time
 	// verificationSessionID is the OID4VP session login.go started for
@@ -38,6 +41,8 @@ type authRequestEntry struct {
 	// has no slot for bridge-specific bookkeeping and authRequest already
 	// implements that interface exactly, no more.
 	verificationSessionID string
+	// sameDeviceSessionID is the session for a wallet on this device.
+	sameDeviceSessionID string
 }
 
 type authCodeEntry struct {
@@ -63,7 +68,7 @@ type refreshTokenEntry struct {
 //
 // Every entry is deleted when it expires, also when nobody reads it again:
 // an AuthRequest can hold the person's claims, and a refresh token holds
-// their pseudonym (RGPD art. 5.1.e).
+// their subject (RGPD art. 5.1.e).
 type store struct {
 	mu            sync.Mutex
 	authRequests  map[string]*authRequestEntry
@@ -89,6 +94,28 @@ func (s *store) putAuthRequest(req *authRequest) {
 	time.AfterFunc(authRequestTTL, func() { s.deleteAuthRequest(id) })
 }
 
+// lockLoginPage waits for the other loads of the login page of an AuthRequest.
+func (s *store) lockLoginPage(id string) (unlock func()) {
+	s.mu.Lock()
+	entry, ok := s.authRequests[id]
+	s.mu.Unlock()
+	if !ok {
+		return func() {}
+	}
+	entry.page.Lock()
+	return entry.page.Unlock
+}
+
+// completeAuthRequest records who logged in. The login is done after it.
+func (s *store) completeAuthRequest(id, subject string, claims map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry, ok := s.authRequests[id]; ok {
+		entry.req.subject, entry.req.claims, entry.req.doneAt = subject, claims, time.Now()
+	}
+}
+
+// getAuthRequest returns a copy: completeAuthRequest can run at the same time.
 func (s *store) getAuthRequest(id string) (*authRequest, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -97,7 +124,8 @@ func (s *store) getAuthRequest(id string) (*authRequest, bool) {
 		delete(s.authRequests, id)
 		return nil, false
 	}
-	return entry.req, true
+	req := *entry.req
+	return &req, true
 }
 
 func (s *store) deleteAuthRequest(id string) {
@@ -126,6 +154,24 @@ func (s *store) getVerificationSession(authRequestID string) (string, bool) {
 		return "", false
 	}
 	return entry.verificationSessionID, true
+}
+
+func (s *store) linkSameDevice(authRequestID, verificationSessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry, ok := s.authRequests[authRequestID]; ok {
+		entry.sameDeviceSessionID = verificationSessionID
+	}
+}
+
+func (s *store) getSameDevice(authRequestID string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.authRequests[authRequestID]
+	if !ok || entry.sameDeviceSessionID == "" {
+		return "", false
+	}
+	return entry.sameDeviceSessionID, true
 }
 
 func (s *store) putAuthCode(code, authRequestID string) {

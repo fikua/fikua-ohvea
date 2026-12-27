@@ -43,7 +43,12 @@ type Provider struct {
 	Name       string
 	issuance   []*x509.Certificate
 	revocation []*x509.Certificate
+	forTests   bool
 }
+
+// ForTests tells whether this provider is in no trusted list, and is accepted
+// only because of Config.TestProvidersFile.
+func (p Provider) ForTests() bool { return p.forTests }
 
 // CheckStatusSigner checks the certificate chain (leaf first) that signed the
 // revocation information of a credential of this issuer, against the
@@ -140,7 +145,7 @@ func New(cfg Config) (*Lists, error) {
 		}
 		for _, c := range certs {
 			anchor := []*x509.Certificate{c}
-			testProviders = append(testProviders, Provider{Name: c.Subject.String(), issuance: anchor, revocation: anchor})
+			testProviders = append(testProviders, Provider{Name: c.Subject.String(), issuance: anchor, revocation: anchor, forTests: true})
 		}
 	}
 

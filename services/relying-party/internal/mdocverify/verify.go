@@ -19,7 +19,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
-	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,11 +43,41 @@ func failf(format string, args ...any) error {
 	return &Error{Reason: fmt.Sprintf(format, args...)}
 }
 
-// Verify checks an OID4VP mso_mdoc DeviceResponse and returns the disclosed
-// element values. In order:
+// Result is what a verified DeviceResponse says.
+type Result struct {
+	// Claims are the disclosed element values, by namespace.
+	Claims map[string]map[string]any
+	// DeviceKey is the key of the holder, which signed the presentation.
+	DeviceKey *ecdsa.PublicKey
+	// Status is the status of the MSO, with the reference to its status list,
+	// or nil when the issuer gave none.
+	Status map[string]any
+	// ShortLived is true when the issuer signed a validity of 24 hours or less,
+	// from validFrom to validUntil (ARF 3.0 VCR_01).
+	ShortLived bool
+}
+
+// Select returns the elements of the paths ([namespace, element]) by the name
+// of the element, and refuses a presentation without one of them.
+func (r Result) Select(paths [][]string) (map[string]any, error) {
+	selected := make(map[string]any, len(paths))
+	for _, path := range paths {
+		if len(path) != 2 {
+			return nil, failf("the claim %v is not a namespace and an element", path)
+		}
+		value, ok := r.Claims[path[0]][path[1]]
+		if !ok {
+			return nil, failf("the requested claim %q is not in the presentation", path[1])
+		}
+		selected[path[1]] = value
+	}
+	return selected, nil
+}
+
+// Verify checks an OID4VP mso_mdoc DeviceResponse. In order:
 //
-//  1. DeviceResponse structure: version 1.0, status OK, at least one
-//     Document;
+//  1. DeviceResponse structure: version 1.0, status OK, exactly one
+//     Document (HAIP 1.0 §5.3.1: each mdoc in its own DeviceResponse);
 //  2. issuerAuth's COSE_Sign1 signature against its x5chain leaf, and that
 //     chain's own integrity, then checkIssuer;
 //  3. MSO version and digestAlgorithm, and docType agreement across the
@@ -63,48 +93,60 @@ func failf(format string, args ...any) error {
 // encrypted response, nil otherwise. checkIssuer says whether the issuer
 // chain (leaf first) is trusted for the docType asked for; its error refuses
 // the presentation.
-func Verify(vpToken, expectedDocType, clientID, nonce string, encJWKThumbprint []byte, responseURI string, checkIssuer func(chain []*x509.Certificate) error) (map[string]any, error) {
+func Verify(vpToken, expectedDocType, clientID, nonce string, encJWKThumbprint []byte, responseURI string, checkIssuer func(chain []*x509.Certificate) error) (Result, error) {
 	document, err := parseSingleDocument(vpToken)
 	if err != nil {
-		return nil, err
+		return Result{}, err
 	}
 
 	docType, _ := document["docType"].(string)
 	issuerSigned, err := requireMap(document, "issuerSigned", "Document missing issuerSigned")
 	if err != nil {
-		return nil, err
+		return Result{}, err
 	}
 	deviceSigned, err := requireMap(document, "deviceSigned", "Document missing deviceSigned")
 	if err != nil {
-		return nil, err
+		return Result{}, err
 	}
 
 	mso, err := verifyIssuerAuthAndExtractMSO(issuerSigned, checkIssuer)
 	if err != nil {
-		return nil, err
+		return Result{}, err
 	}
 	if err := verifyMSOMeta(mso); err != nil {
-		return nil, err
+		return Result{}, err
 	}
 	if err := verifyDocType(docType, mso, expectedDocType); err != nil {
-		return nil, err
+		return Result{}, err
 	}
 
 	claims, err := verifyDigestsAndCollectClaims(issuerSigned, mso)
 	if err != nil {
-		return nil, err
+		return Result{}, err
 	}
-	if err := verifyValidity(mso); err != nil {
-		return nil, err
+	validity, err := verifyValidity(mso)
+	if err != nil {
+		return Result{}, err
 	}
-	if err := verifyDeviceSignature(deviceSigned, mso, docType, clientID, nonce, encJWKThumbprint, responseURI); err != nil {
-		return nil, err
+	deviceKey, err := deviceKeyFromMSO(mso)
+	if err != nil {
+		return Result{}, err
 	}
-	return claims, nil
+	if err := verifyDeviceSignature(deviceSigned, deviceKey, docType, clientID, nonce, encJWKThumbprint, responseURI); err != nil {
+		return Result{}, err
+	}
+	result := Result{Claims: claims, DeviceKey: deviceKey, ShortLived: validity <= 24*time.Hour}
+	if _, ok := mso["status"]; ok {
+		if result.Status, err = requireMap(mso, "status", "MSO status"); err != nil {
+			return Result{}, err
+		}
+		result.Status, _ = cborToGo(result.Status).(map[string]any)
+	}
+	return result, nil
 }
 
 // parseSingleDocument decodes the base64url DeviceResponse and returns its
-// first Document, after the structural checks.
+// only Document, after the structural checks.
 func parseSingleDocument(vpToken string) (map[string]any, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(vpToken, "="))
 	if err != nil {
@@ -124,10 +166,10 @@ func parseSingleDocument(vpToken string) (map[string]any, error) {
 		}
 	}
 	documents, ok := deviceResponse["documents"].([]any)
-	if !ok || len(documents) == 0 {
-		return nil, failf("DeviceResponse has no documents")
+	if !ok || len(documents) != 1 {
+		return nil, failf("DeviceResponse has %d documents, want 1", len(documents))
 	}
-	document, ok := documents[0].(map[string]any)
+	document, ok := asMap(documents[0])
 	if !ok {
 		return nil, failf("DeviceResponse document is not a CBOR map")
 	}
@@ -218,7 +260,7 @@ func verifyDocType(docType string, mso map[string]any, expectedDocType string) e
 // pass. This is the mdoc counterpart of SD-JWT's _sd check: the issuer
 // signed only the MSO, so an element is trustworthy exactly when its digest
 // is the one the MSO committed to.
-func verifyDigestsAndCollectClaims(issuerSigned, mso map[string]any) (map[string]any, error) {
+func verifyDigestsAndCollectClaims(issuerSigned, mso map[string]any) (map[string]map[string]any, error) {
 	nameSpaces, err := requireMap(issuerSigned, "nameSpaces", "issuerSigned missing nameSpaces")
 	if err != nil {
 		return nil, err
@@ -228,7 +270,7 @@ func verifyDigestsAndCollectClaims(issuerSigned, mso map[string]any) (map[string
 		return nil, err
 	}
 
-	claims := make(map[string]any)
+	claims := make(map[string]map[string]any, len(nameSpaces))
 	for ns, rawItems := range nameSpaces {
 		items, ok := rawItems.([]any)
 		if !ok {
@@ -239,6 +281,7 @@ func verifyDigestsAndCollectClaims(issuerSigned, mso map[string]any) (map[string
 			return nil, failf("MSO has no valueDigests for namespace %s", ns)
 		}
 
+		claims[ns] = make(map[string]any, len(items))
 		for _, rawItem := range items {
 			tagged, ok := rawItem.(cbor.Tag)
 			if !ok || tagged.Number != tagEncodedCBOR {
@@ -278,7 +321,10 @@ func verifyDigestsAndCollectClaims(issuerSigned, mso map[string]any) (map[string
 			if !bytesEqual(expected, digest[:]) {
 				return nil, failf("digest mismatch for %q (tampered IssuerSignedItem)", elementID)
 			}
-			claims[elementID] = cborToGo(item["elementValue"])
+			if _, repeated := claims[ns][elementID]; repeated || elementID == "" {
+				return nil, failf("element %q in namespace %s has no name or comes twice", elementID, ns)
+			}
+			claims[ns][elementID] = cborToGo(item["elementValue"])
 		}
 	}
 	return claims, nil
@@ -300,27 +346,32 @@ func lookupDigest(nsDigests map[any]any, digestID int64) ([]byte, error) {
 	return nil, fmt.Errorf("not found")
 }
 
-func verifyValidity(mso map[string]any) error {
+func verifyValidity(mso map[string]any) (time.Duration, error) {
 	validity, err := requireMap(mso, "validityInfo", "MSO missing validityInfo")
 	if err != nil {
-		return err
+		return 0, err
 	}
+	// Both are mandatory (ISO/IEC 18013-5 §9.1.2.4): without them, nothing
+	// says that the credential is valid today.
 	now := time.Now()
 	validFrom, err := parseTdate(validity["validFrom"])
 	if err != nil {
-		return err
+		return 0, err
 	}
 	validUntil, err := parseTdate(validity["validUntil"])
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if !validFrom.IsZero() && now.Add(validitySkew).Before(validFrom) {
-		return failf("credential is not yet valid (validFrom %s)", validFrom.Format(time.RFC3339))
+	if validFrom.IsZero() || validUntil.IsZero() {
+		return 0, failf("MSO validityInfo has no validFrom or no validUntil")
 	}
-	if !validUntil.IsZero() && now.Add(-validitySkew).After(validUntil) {
-		return failf("credential is expired (validUntil %s)", validUntil.Format(time.RFC3339))
+	if now.Add(validitySkew).Before(validFrom) {
+		return 0, failf("credential is not yet valid (validFrom %s)", validFrom.Format(time.RFC3339))
 	}
-	return nil
+	if now.Add(-validitySkew).After(validUntil) {
+		return 0, failf("credential is expired (validUntil %s)", validUntil.Format(time.RFC3339))
+	}
+	return validUntil.Sub(validFrom), nil
 }
 
 // verifyDeviceSignature checks the holder's signature over the
@@ -329,7 +380,7 @@ func verifyValidity(mso map[string]any) error {
 // thumbprint, response_uri) is ours and none of it travels in the response,
 // a presentation captured from another session — or replayed at another
 // Verifier — cannot make this verify.
-func verifyDeviceSignature(deviceSigned, mso map[string]any, docType, clientID, nonce string, encJWKThumbprint []byte, responseURI string) error {
+func verifyDeviceSignature(deviceSigned map[string]any, deviceKey *ecdsa.PublicKey, docType, clientID, nonce string, encJWKThumbprint []byte, responseURI string) error {
 	deviceAuth, err := requireMap(deviceSigned, "deviceAuth", "deviceSigned missing deviceAuth")
 	if err != nil {
 		return err
@@ -344,11 +395,6 @@ func verifyDeviceSignature(deviceSigned, mso map[string]any, docType, clientID, 
 	sign1, err := decodeCoseSign1(rawSignature)
 	if err != nil {
 		return failf("malformed deviceSignature: %v", err)
-	}
-
-	deviceKey, err := deviceKeyFromMSO(mso)
-	if err != nil {
-		return err
 	}
 
 	// DeviceNameSpacesBytes must be the verbatim bytes the wallet signed
@@ -390,26 +436,31 @@ func deviceKeyFromMSO(mso map[string]any) (*ecdsa.PublicKey, error) {
 	if !ok {
 		return nil, failf("deviceKeyInfo missing deviceKey")
 	}
-	x, okX := coseKeyBytes(coseKey, -2)
-	y, okY := coseKeyBytes(coseKey, -3)
-	if !okX || !okY {
+	kty, _ := toInt64(coseKeyValue(coseKey, 1))
+	crv, _ := toInt64(coseKeyValue(coseKey, -1))
+	if kty != 2 || crv != 1 {
+		return nil, failf("deviceKey is not an EC key of the curve P-256")
+	}
+	x, okX := coseKeyValue(coseKey, -2).([]byte)
+	y, okY := coseKeyValue(coseKey, -3).([]byte)
+	if !okX || !okY || len(x) != 32 || len(y) != 32 {
 		return nil, failf("deviceKey is missing its x or y coordinate")
 	}
-	return &ecdsa.PublicKey{
-		Curve: elliptic.P256(),
-		X:     new(big.Int).SetBytes(x),
-		Y:     new(big.Int).SetBytes(y),
-	}, nil
+	// The uncompressed point (SEC 1 §2.3.3); it must be on the curve.
+	key, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), slices.Concat([]byte{4}, x, y))
+	if err != nil {
+		return nil, failf("deviceKey is not a valid key: %v", err)
+	}
+	return key, nil
 }
 
-func coseKeyBytes(coseKey map[any]any, label int64) ([]byte, bool) {
+func coseKeyValue(coseKey map[any]any, label int64) any {
 	for k, v := range coseKey {
 		if n, ok := toInt64(k); ok && n == label {
-			b, ok := v.([]byte)
-			return b, ok
+			return v
 		}
 	}
-	return nil, false
+	return nil
 }
 
 // parseTdate reads an ISO 18013-5 tdate — an RFC 3339 string, normally
@@ -488,24 +539,33 @@ func decodeCoseSign1(raw any) (coseSign1, error) {
 	return sign1, nil
 }
 
-// requireMap fetches a nested CBOR map, normalising the two map shapes
-// fxamacker produces (map[string]any at the top level, map[any]any nested).
+// requireMap fetches a nested CBOR map.
 func requireMap(parent map[string]any, key, errMsg string) (map[string]any, error) {
 	value, ok := parent[key]
 	if !ok {
 		return nil, failf("%s", errMsg)
 	}
+	m, ok := asMap(value)
+	if !ok {
+		return nil, failf("%s: not a CBOR map (%T)", errMsg, value)
+	}
+	return m, nil
+}
+
+// asMap normalises the two map shapes fxamacker produces: map[string]any at
+// the top level, map[any]any nested.
+func asMap(value any) (map[string]any, bool) {
 	switch m := value.(type) {
 	case map[string]any:
-		return m, nil
+		return m, true
 	case map[any]any:
 		out := make(map[string]any, len(m))
 		for k, v := range m {
 			out[fmt.Sprint(k)] = v
 		}
-		return out, nil
+		return out, true
 	default:
-		return nil, failf("%s: not a CBOR map (%T)", errMsg, value)
+		return nil, false
 	}
 }
 

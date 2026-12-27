@@ -372,7 +372,7 @@ func TestTestProviders(t *testing.T) {
 		t.Errorf("TestProviders = %d", lists.TestProviders())
 	}
 	issuer, err := lists.FindIssuer(context.Background(), pidType, []*x509.Certificate{suite.cert})
-	if err != nil || issuer.CheckStatusSigner([]*x509.Certificate{suite.cert}) != nil {
+	if err != nil || !issuer.ForTests() || issuer.CheckStatusSigner([]*x509.Certificate{suite.cert}) != nil {
 		t.Errorf("test issuer: %v", err)
 	}
 	if _, err := lists.FindIssuer(context.Background(), pidType, []*x509.Certificate{stranger.cert}); err == nil || !strings.Contains(err.Error(), "https") {

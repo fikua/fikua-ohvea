@@ -14,22 +14,21 @@
 package verifier
 
 import (
+	"cmp"
 	"context"
-	"crypto"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	"github.com/fikua/fikua-ohvea/internal/trust"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
@@ -135,6 +134,8 @@ type CredentialRequest struct {
 	CredentialType string
 	Claims         []string
 	Format         string
+	// Namespace of the claims of an mdoc. Empty: the one of its type.
+	Namespace string
 	// TrustedAuthorities limits the issuers, on top of the trusted lists.
 	TrustedAuthorities []session.DCQLTrustedAuthority
 }
@@ -148,9 +149,15 @@ type CredentialRequest struct {
 // naming all of them (see buildDCQLQuery).
 type CreateSessionRequest struct {
 	Credentials []CredentialRequest
+	// SamePerson names the claims that every credential has to have with the
+	// same value. Empty: being presented together is enough.
+	SamePerson []string
 	// Internal: the outcome is read in process only (the OpenID Connect
 	// bridge). See session.VerificationSession.Internal.
 	Internal bool
+	// RedirectURI is the page of the client where the person comes back, for
+	// a presentation on the same device. Empty for one on another device.
+	RedirectURI string
 }
 
 // CreateSessionResult is what the frontend gets back — everything it needs
@@ -177,11 +184,31 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 
 	for _, credential := range req.Credentials {
 		for _, name := range credential.Claims {
-			if !IsMdocFormat(credential.Format) && slices.Contains(strings.Split(name, "."), "") {
+			if IsMdocFormat(credential.Format) {
+				continue
+			}
+			path := strings.Split(name, ".")
+			if slices.Contains(path, "") {
 				return CreateSessionResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "A requested claim has an empty name")
+			}
+			if path[0] == "cnf" || path[0] == "status" {
+				// The key of the holder and the entry in the status list are
+				// unique to the credential, and say nothing of the person.
+				return CreateSessionResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "The claim "+path[0]+" is for this verifier only")
 			}
 		}
 		if err := checkAuthoritiesQuery(credential.TrustedAuthorities); err != nil {
+			return CreateSessionResult{}, err
+		}
+	}
+
+	if err := checkSamePersonQuery(req); err != nil {
+		return CreateSessionResult{}, err
+	}
+
+	if req.RedirectURI != "" {
+		// The bridge builds its own address; a client of the API sends it.
+		if err := checkRedirectURI(req.RedirectURI); err != nil && !req.Internal {
 			return CreateSessionResult{}, err
 		}
 	}
@@ -246,7 +273,9 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 		RequestJWT:    requestJWT,
 		EncryptionKey: encryptionKey,
 		Internal:      req.Internal,
+		SamePerson:    req.SamePerson,
 		ResultToken:   resultToken,
+		RedirectURI:   req.RedirectURI,
 		Status:        "pending",
 	})
 
@@ -297,10 +326,17 @@ type ResponseRequest struct {
 // verifier's VerificationResult record produced — the frontend polling
 // /result/{id} reads these exact field names.
 type Result struct {
-	Status           string         `json:"status"`
-	Claims           map[string]any `json:"claims,omitempty"`
-	Error            string         `json:"error,omitempty"`
-	ErrorDescription string         `json:"error_description,omitempty"`
+	Status string `json:"status"`
+	// Claims has those of every credential together. When two credentials have
+	// the same claim, it is the one of the first credential of the request.
+	Claims map[string]any `json:"claims,omitempty"`
+	// Credentials has the claims of each credential by its id, only when more
+	// than one was asked for.
+	Credentials map[string]map[string]any `json:"credentials,omitempty"`
+	// SamePersonBy is how the credentials are known to be of one person.
+	SamePersonBy     string `json:"same_person_by,omitempty"`
+	Error            string `json:"error,omitempty"`
+	ErrorDescription string `json:"error_description,omitempty"`
 }
 
 // Result status values.
@@ -309,8 +345,18 @@ const (
 	StatusError   = "error"
 )
 
-func successResult(claims map[string]any) Result {
-	return Result{Status: StatusSuccess, Claims: claims}
+// successResult says what was verified. With more than one credential, it says
+// also what each one says and how they are known to be of the same person.
+func successResult(v session.VerificationSession, claims map[string]map[string]any) Result {
+	result := Result{Status: StatusSuccess, Claims: map[string]any{}}
+	for _, cred := range slices.Backward(v.DCQLQuery.Credentials) {
+		maps.Copy(result.Claims, claims[cred.ID])
+	}
+	if len(v.DCQLQuery.Credentials) > 1 {
+		result.Credentials = claims
+		result.SamePersonBy = samePersonBy(v)
+	}
+	return result
 }
 
 func errorResult(code, description string) Result {
@@ -382,95 +428,41 @@ func (s *Service) HandleResponse(ctx context.Context, req ResponseRequest) (Resu
 	}
 
 	vpTokens := allVPTokens(parseVPToken(rawVPToken), v.DCQLQuery)
-	claims, holderKeys, err := s.verifyPresentations(ctx, v, vpTokens)
+	claims, err := s.verifyPresentations(ctx, v, vpTokens)
 	if err != nil {
 		s.sessions.UpdateVerificationResult(v.SessionID, "failed", nil, "", err.Error())
 		return errorResult("invalid_presentation", err.Error()), v, nil
 	}
 
-	subjectID, err := subjectIDFromHolderKeys(holderKeys)
-	if err != nil {
-		s.sessions.UpdateVerificationResult(v.SessionID, "failed", nil, "", err.Error())
-		return errorResult("invalid_presentation", err.Error()), v, nil
-	}
-
-	s.sessions.UpdateVerificationResult(v.SessionID, "verified", claims, subjectID, "")
-	return successResult(mergeClaims(claims)), v, nil
-}
-
-// subjectIDFromHolderKeys derives this presentation's stable subject
-// pseudonym: SHA-256 of the presented credential's holder-binding key
-// thumbprint, hex-encoded. Callers needing a "same person, next time"
-// identifier without any disclosed claim (see internal/oidcserver) use
-// this rather than anything derived from the credential's content — a
-// SubjectID never changes for the same physical credential and never
-// collides across different ones, independent of which (if any) claims
-// were requested. verifyPresentations already required every credential
-// in a multi-credential presentation to share one holder key
-// (verifyCrossCredentialBinding), so any single entry is representative;
-// an mdoc-only presentation has no holder key at all yet (see
-// verifyPresentation's doc comment) and cannot mint a SubjectID today.
-func subjectIDFromHolderKeys(holderKeys map[string]jwk.Key) (string, error) {
-	for _, key := range holderKeys {
-		thumb, err := jwkThumbprint(key)
-		if err != nil {
-			return "", fmt.Errorf("computing subject id: %w", err)
-		}
-		sum := sha256.Sum256([]byte(thumb))
-		return hex.EncodeToString(sum[:]), nil
-	}
-	return "", fmt.Errorf("no holder-bound credential in this presentation to derive a subject id from")
-}
-
-// mergeClaims flattens per-credential claims into the single map GetResult
-// and this response have always returned. A single-credential session's
-// result is unchanged from before this package supported more than one;
-// callers that care about *which* credential a claim came from should read
-// VerificationSession.VerifiedClaims/GetResultDetailed instead once that
-// distinction matters to them — nothing does yet.
-func mergeClaims(perCredential map[string]map[string]any) map[string]any {
-	merged := map[string]any{}
-	for _, claims := range perCredential {
-		for k, v := range claims {
-			merged[k] = v
-		}
-	}
-	return merged
+	v.ResponseCode = s.sessions.UpdateVerificationResult(v.SessionID, "verified", claims, session.RandomToken(16), "")
+	return successResult(v, claims), v, nil
 }
 
 // verifyPresentations verifies every credential in the session's DCQL
 // query against its matching entry in vpTokens (keyed by
-// DCQLCredentialQuery.ID — see allVPTokens), then, when more than one
-// credential was requested, checks they were all presented by the same
-// holder (verifyCrossCredentialBinding). A single failure — a missing
-// token, a bad signature, or a holder-key mismatch — fails the whole
-// presentation: this Verifier has no notion of a partially-successful
-// multi-credential response.
-func (s *Service) verifyPresentations(ctx context.Context, v session.VerificationSession, vpTokens map[string]string) (map[string]map[string]any, map[string]jwk.Key, error) {
+// DCQLCredentialQuery.ID — see allVPTokens), then that they are of the same
+// person (checkSamePerson). A single failure fails the whole presentation:
+// this Verifier has no notion of a partially-successful multi-credential
+// response.
+func (s *Service) verifyPresentations(ctx context.Context, v session.VerificationSession, vpTokens map[string]string) (map[string]map[string]any, error) {
 	claims := make(map[string]map[string]any, len(v.DCQLQuery.Credentials))
-	holderKeys := make(map[string]jwk.Key, len(v.DCQLQuery.Credentials))
 
 	for _, cred := range v.DCQLQuery.Credentials {
 		vpToken, ok := vpTokens[cred.ID]
 		if !ok || vpToken == "" {
-			return nil, nil, fmt.Errorf("no presentation received for requested credential %q", cred.ID)
+			return nil, fmt.Errorf("not exactly one presentation for the requested credential %q", cred.ID)
 		}
-		credClaims, holderKey, err := s.verifyPresentation(ctx, v, cred, vpToken)
+		credClaims, err := s.verifyPresentation(ctx, v, cred, vpToken)
 		if err != nil {
-			return nil, nil, fmt.Errorf("credential %q: %w", cred.ID, err)
+			return nil, fmt.Errorf("credential %q: %w", cred.ID, err)
 		}
 		claims[cred.ID] = credClaims
-		if holderKey != nil {
-			holderKeys[cred.ID] = holderKey
-		}
 	}
 
-	if len(v.DCQLQuery.Credentials) > 1 {
-		if err := verifyCrossCredentialBinding(holderKeys); err != nil {
-			return nil, nil, err
-		}
+	if err := checkSamePerson(v, claims); err != nil {
+		return nil, err
 	}
-	return claims, holderKeys, nil
+	return claims, nil
 }
 
 // verifyPresentation dispatches to the format-specific verifier for one
@@ -483,11 +475,14 @@ func (s *Service) verifyPresentations(ctx context.Context, v session.Verificatio
 // format and docType come off cred, the session's own stored DCQL query
 // for this credential ID, never off the response: a wallet must answer the
 // question that was asked, not pick the format whose verification it
-// prefers. holderKey is nil for mdoc (this Verifier does not yet extract a
-// comparable per-credential key from an mdoc DeviceResponse — cross-format
-// binding is future work, see verifyCrossCredentialBinding's doc comment).
-// The claims it returns are the requested ones and no other.
-func (s *Service) verifyPresentation(ctx context.Context, v session.VerificationSession, cred session.DCQLCredentialQuery, vpToken string) (map[string]any, jwk.Key, error) {
+// prefers.
+// The claims it returns are the requested ones and no other. The key of the
+// holder does not leave this package: it is a unique element of the
+// credential (ARF 3.0 OIA_16).
+//
+// Both formats answer the same questions: is it the type asked for, is its
+// issuer trusted and not revoked, and is the credential itself not revoked.
+func (s *Service) verifyPresentation(ctx context.Context, v session.VerificationSession, cred session.DCQLCredentialQuery, vpToken string) (map[string]any, error) {
 	if cred.Format == FormatMsoMdoc {
 		var thumbprint []byte
 		if v.ResponseMode == ResponseModeDirectPostJWT {
@@ -497,24 +492,26 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 			var err error
 			thumbprint, err = v.EncryptionKey.ThumbprintSHA256()
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 		}
 		docType := ""
 		if cred.Meta != nil {
 			docType = cred.Meta.DoctypeValue
 		}
-		// The status list of an mdoc is not checked yet
-		// (docs/issuer-trust-validation.md).
-		checkIssuer := func(chain []*x509.Certificate) error {
-			issuer, err := s.issuers.FindIssuer(ctx, docType, chain)
-			if err != nil {
-				return err
-			}
-			return checkAuthorities(cred, issuer, chain)
+		var issuer trust.Provider
+		checkIssuer := func(chain []*x509.Certificate) (err error) {
+			issuer, err = s.checkIssuer(ctx, cred, docType, chain)
+			return err
 		}
-		claims, err := mdocverify.Verify(vpToken, docType, v.ClientID, v.Nonce, thumbprint, v.ResponseURI, checkIssuer)
-		return claims, nil, err
+		result, err := mdocverify.Verify(vpToken, docType, v.ClientID, v.Nonce, thumbprint, v.ResponseURI, checkIssuer)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkStatus(ctx, result.Status, result.ShortLived, issuer); err != nil {
+			return nil, err
+		}
+		return result.Select(claimPaths(cred))
 	}
 
 	result, verifyErr := sdjwtverify.VerifyWithStatus(vpToken, v.ClientID, v.Nonce)
@@ -526,22 +523,7 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 	}
 	var issuer trust.Provider
 	if verifyErr == nil {
-		issuer, verifyErr = s.issuers.FindIssuer(ctx, result.VCT, result.IssuerChain)
-	}
-	if verifyErr == nil {
-		verifyErr = checkAuthorities(cred, issuer, result.IssuerChain)
-	}
-	if verifyErr == nil {
-		if err := s.revocation.Check(ctx, issuer, result.IssuerChain); err != nil {
-			verifyErr = errors.New("the revocation of the issuer certificate cannot be checked")
-			if errors.Is(err, trust.ErrRevoked) {
-				verifyErr = errors.New("the issuer certificate is revoked")
-			} else {
-				// The detail has addresses and network errors: for the
-				// operator, not for the wallet.
-				slog.WarnContext(ctx, verifyErr.Error(), "error.type", "issuer_revocation_unavailable", "error.message", err.Error())
-			}
-		}
+		issuer, verifyErr = s.checkIssuer(ctx, cred, result.VCT, result.IssuerChain)
 	}
 	// The status list fetch runs even when verifyErr is set: HAIP §7 point
 	// 2.2.2.2 requires the Verifier check revocation status regardless of
@@ -552,25 +534,73 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 	// sdjwtverify.unverifiedStatusClaim's doc comment on why that's safe.
 	// Without a trusted issuer, issuer names no signer and the answer is
 	// not used.
-	if ref, ok := statuslistcheck.ParseRef(result.Status); ok {
-		if err := statuslistcheck.CheckValid(ctx, ref, issuer.CheckStatusSigner); err != nil && verifyErr == nil {
-			verifyErr = err
-		}
-	} else if result.Status != nil && verifyErr == nil {
-		verifyErr = fmt.Errorf("the status claim of the credential has no valid status_list")
+	if err := checkStatus(ctx, result.Status, result.ShortLived, issuer); err != nil && verifyErr == nil {
+		verifyErr = err
 	}
 	if verifyErr != nil {
-		return nil, nil, verifyErr
+		return nil, verifyErr
 	}
+	return sdjwtverify.Select(result.Claims, claimPaths(cred))
+}
+
+func claimPaths(cred session.DCQLCredentialQuery) [][]string {
 	paths := make([][]string, 0, len(cred.Claims))
 	for _, claim := range cred.Claims {
 		paths = append(paths, claim.Path)
 	}
-	claims, err := sdjwtverify.Select(result.Claims, paths)
+	return paths
+}
+
+// checkIssuer requires the issuer to be one the query asked for, to be in the
+// trusted list of the credential type, and to have a certificate that is not
+// revoked.
+func (s *Service) checkIssuer(ctx context.Context, cred session.DCQLCredentialQuery, credentialType string, chain []*x509.Certificate) (trust.Provider, error) {
+	issuer, err := s.issuers.FindIssuer(ctx, credentialType, chain)
 	if err != nil {
-		return nil, nil, err
+		return trust.Provider{}, err
 	}
-	return claims, result.HolderKey, nil
+	if err := checkAuthorities(cred, issuer, chain); err != nil {
+		return issuer, err
+	}
+	err = s.revocation.Check(ctx, issuer, chain)
+	if errors.Is(err, trust.ErrRevoked) {
+		return issuer, errors.New("the issuer certificate is revoked")
+	}
+	if err != nil {
+		refusal := errors.New("the revocation of the issuer certificate cannot be checked")
+		// The detail has addresses and network errors: for the operator, not
+		// for the wallet.
+		slog.WarnContext(ctx, refusal.Error(), "error.type", "issuer_revocation_unavailable", "error.message", err.Error())
+		return issuer, refusal
+	}
+	return issuer, nil
+}
+
+// checkStatus checks the credential in the status list it names. This is the
+// policy for a credential without reliable status (ARF 3.0 VCR_13, VCR_14):
+//   - no status, and valid for 24 hours or less: accepted. It expires before
+//     a revocation would arrive (VCR_01, VCR_01b).
+//   - no status, and valid for longer: refused. Its issuer had to give one, and
+//     nobody can say whether it is revoked.
+//   - a status that cannot be read, or another mechanism: refused.
+//
+// The issuers of the conformance tests are not bound by the second point, and
+// their lists are read each time.
+func checkStatus(ctx context.Context, status map[string]any, shortLived bool, issuer trust.Provider) error {
+	if status == nil {
+		if shortLived || issuer.ForTests() {
+			return nil
+		}
+		return errors.New("the credential has no status and is valid for more than 24 hours: it cannot be known whether it is revoked")
+	}
+	ref, ok := statuslistcheck.ParseRef(status)
+	if !ok {
+		return errors.New("the status claim of the credential has no valid status_list")
+	}
+	if issuer.ForTests() {
+		return statuslistcheck.CheckValidNow(ctx, ref, issuer.CheckStatusSigner)
+	}
+	return statuslistcheck.CheckValid(ctx, ref, issuer.CheckStatusSigner)
 }
 
 // checkVCT refuses a credential whose vct is not one the query asked for.
@@ -584,53 +614,6 @@ func checkVCT(cred session.DCQLCredentialQuery, vct string) error {
 		}
 	}
 	return fmt.Errorf("credential vct %q is not one of the requested %v", vct, cred.Meta.VCTValues)
-}
-
-// verifyCrossCredentialBinding requires every credential in a
-// multi-credential presentation to have been presented by the same holder
-// — the check that gives meaning to a Rulebook's
-// `cryptographically_bound_to` claim (e.g. the Barcelona padró attestation
-// declaring it presupposes a verified PID): without it, a wallet could mix
-// a genuine padró attestation with a different person's PID and this
-// Verifier would accept both as individually valid. Compared by JWK
-// thumbprint (RFC 7638) rather than raw key material, so any two
-// equivalent encodings of the same key still match.
-//
-// Only covers SD-JWT VC credentials today — an mdoc presentation's
-// holderKeys entry is absent (see verifyPresentation), so a
-// multi-credential set mixing formats cannot have its binding checked yet.
-// That gap is acceptable for now: the Barcelona padró attestation this was
-// built for is dc+sd-jwt-only (see fikua-lab-attestation-registry's
-// padro-barcelona.json), so every credential this function is actually
-// called with today has a holder key. Revisit if a mixed-format
-// combination is ever requested.
-func verifyCrossCredentialBinding(holderKeys map[string]jwk.Key) error {
-	var firstID, firstThumb string
-	for id, key := range holderKeys {
-		thumb, err := jwkThumbprint(key)
-		if err != nil {
-			return fmt.Errorf("credential %q: computing holder key thumbprint: %w", id, err)
-		}
-		if firstThumb == "" {
-			firstID, firstThumb = id, thumb
-			continue
-		}
-		if thumb != firstThumb {
-			return fmt.Errorf("credential %q is not bound to the same holder key as credential %q", id, firstID)
-		}
-	}
-	return nil
-}
-
-// jwkThumbprint returns a JWK's RFC 7638 thumbprint as a base64url string,
-// suitable for comparing two keys for equality regardless of their exact
-// JSON encoding.
-func jwkThumbprint(key jwk.Key) (string, error) {
-	thumb, err := key.Thumbprint(crypto.SHA256)
-	if err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(thumb), nil
 }
 
 // decryptedResponse is the plaintext of a direct_post.jwt JWE. vpToken is
@@ -698,7 +681,7 @@ func allVPTokens(raw any, query session.DCQLQuery) map[string]string {
 	case map[string]any:
 		tokens := make(map[string]string, len(v))
 		for id, value := range v {
-			if token := firstOf(value); token != "" {
+			if token := onlyOne(value); token != "" {
 				tokens[id] = token
 			}
 		}
@@ -707,17 +690,18 @@ func allVPTokens(raw any, query session.DCQLQuery) map[string]string {
 	return nil
 }
 
-// firstOf unwraps a vp_token entry's value — a bare string, or (per OID4VP
-// §8.1) a one-or-more-element array of strings, of which only the first is
-// used since this Verifier never requests more than one instance of the
-// same credential.
-func firstOf(raw any) string {
+// onlyOne unwraps a vp_token entry's value — a bare string, or (per OID4VP
+// §8.1) an array of strings. This Verifier never asks for more than one
+// instance of a credential (DCQL multiple), so it takes no answer with
+// another number.
+func onlyOne(raw any) string {
 	switch v := raw.(type) {
 	case string:
 		return v
 	case []any:
-		if len(v) > 0 {
-			return firstOf(v[0])
+		if len(v) == 1 {
+			token, _ := v[0].(string)
+			return token
 		}
 	}
 	return ""
@@ -737,12 +721,15 @@ func (s *Service) GetResult(sessionID, resultToken string) (Result, error) {
 	if !ok {
 		return Result{}, oauth2.NotFound("not_found", "Session not found")
 	}
+	if v.AwaitsReturn() {
+		return errorResult("pending", "The person has not returned to the browser that started the session"), nil
+	}
 	switch v.Status {
 	case "verified":
 		if !resultTokenMatches(v.ResultToken, resultToken) {
 			return Result{Status: StatusSuccess}, nil
 		}
-		return successResult(mergeClaims(v.VerifiedClaims)), nil
+		return successResult(v, v.VerifiedClaims), nil
 	case "failed":
 		return errorResult("verification_failed", v.Error), nil
 	default:
@@ -754,6 +741,56 @@ func (s *Service) GetResult(sessionID, resultToken string) (Result, error) {
 // (an internal session) never matches.
 func resultTokenMatches(expected, got string) bool {
 	return expected != "" && subtle.ConstantTimeCompare([]byte(expected), []byte(got)) == 1
+}
+
+// checkRedirectURI accepts an https address without fragment, and http only on
+// this machine. The code goes in its query.
+func checkRedirectURI(raw string) error {
+	u, err := url.Parse(raw)
+	local := err == nil && u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1")
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || (u.Scheme != "https" && !local) {
+		return oauth2.BadRequest(oauth2.InvalidRequest, "redirect_uri must be an https address without a fragment")
+	}
+	return nil
+}
+
+// ReturnURI is where the wallet sends the person of a same-device session: the
+// page of its creator, with the response code (OID4VP §8.2, §14.2).
+func ReturnURI(v session.VerificationSession) string {
+	u, err := url.Parse(v.RedirectURI)
+	if err != nil {
+		return "" // cannot happen: checkRedirectURI parsed it
+	}
+	q := u.Query()
+	q.Set("response_code", v.ResponseCode)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// ConfirmClientReturn is the client of the API that says that the person came
+// back with code. The client has to look for the session in the browser of that
+// person first: that is what stops a presentation made by somebody else.
+func (s *Service) ConfirmClientReturn(sessionID, resultToken, code string) {
+	if v, ok := s.sessions.FindVerification(sessionID); ok && resultTokenMatches(v.ResultToken, resultToken) {
+		s.sessions.ConfirmReturn(sessionID, code)
+	}
+}
+
+// ConfirmReturn is ConfirmClientReturn for the bridge, in process.
+func (s *Service) ConfirmReturn(sessionID, code string) bool {
+	return s.sessions.ConfirmReturn(sessionID, code)
+}
+
+// RefuseReturn deletes the session when code is the right one, because the
+// person came back to the wrong browser.
+func (s *Service) RefuseReturn(sessionID, code string) bool {
+	return s.sessions.RefuseReturn(sessionID, code)
+}
+
+// Discard deletes a session whose outcome was delivered: nothing of the person
+// stays here, and no other response is accepted for it (ARF 3.0 RPI_10).
+func (s *Service) Discard(sessionID string) {
+	s.sessions.DeleteVerification(sessionID)
 }
 
 // Session returns the raw verification session state for sessionID,
@@ -822,7 +859,11 @@ func (s *Service) buildClientMetadata(dcql session.DCQLQuery, encryptionKey *fik
 		case FormatMsoMdoc:
 			// mso_mdoc advertises COSE algorithm identifiers, where ES256 is
 			// -7 (RFC 9053 §2.1) — not the JOSE "ES256" string.
-			vpFormats[FormatMsoMdoc] = map[string]any{"alg": []int{-7}}
+			// ES256, and ESP256: the same with the curve in the name.
+			vpFormats[FormatMsoMdoc] = map[string]any{
+				"issuerauth_alg_values": []int{-7, -9},
+				"deviceauth_alg_values": []int{-7, -9},
+			}
 		case FormatSDJWTVC:
 			vpFormats[FormatSDJWTVC] = map[string]any{
 				"sd-jwt_alg_values": []string{"ES256"},
@@ -849,7 +890,7 @@ func (s *Service) buildClientMetadata(dcql session.DCQLQuery, encryptionKey *fik
 // SD-JWT VC filters on vct_values, and a claim inside an object is named with
 // dots ("address.locality"); mso_mdoc
 // filters on a single doctype_value with two-segment [namespace, element]
-// paths, where the PID mdoc's namespace is its docType.
+// paths (see mdocNamespace).
 //
 // More than one credential adds a single CredentialSets entry naming every
 // requested ID as the one option — this Verifier always requires every
@@ -866,8 +907,9 @@ func buildDCQLQuery(requests []CredentialRequest) session.DCQLQuery {
 		query := session.DCQLCredentialQuery{ID: req.ID, TrustedAuthorities: req.TrustedAuthorities}
 
 		if mdoc {
+			namespace := cmp.Or(req.Namespace, mdocNamespace(req.CredentialType))
 			for _, name := range req.Claims {
-				claims = append(claims, session.DCQLClaimQuery{Path: []string{req.CredentialType, name}})
+				claims = append(claims, session.DCQLClaimQuery{Path: []string{namespace, name}})
 			}
 			query.Format = FormatMsoMdoc
 			query.Meta = &session.DCQLMeta{DoctypeValue: req.CredentialType}
@@ -889,6 +931,15 @@ func buildDCQLQuery(requests []CredentialRequest) session.DCQLQuery {
 		dcql.CredentialSets = []session.DCQLCredentialSet{{Options: [][]string{ids}}}
 	}
 	return dcql
+}
+
+// mdocNamespace is the namespace of the elements of an mdoc type: the docType
+// itself, as in the PID, except for the mDL (ISO/IEC 18013-5 §7.2.1).
+func mdocNamespace(docType string) string {
+	if docType == "org.iso.18013.5.1.mDL" {
+		return "org.iso.18013.5.1"
+	}
+	return docType
 }
 
 // IsMdocFormat maps the frontend's requested format onto this Verifier's

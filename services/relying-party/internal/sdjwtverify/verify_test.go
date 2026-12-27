@@ -101,6 +101,36 @@ func sign(t *testing.T, key *ecdsa.PrivateKey, header, claims map[string]any) st
 	return string(signed)
 }
 
+func TestShortLived(t *testing.T) {
+	in := func(d time.Duration) int64 { return time.Now().Add(d).Unix() }
+	const year = 365 * 24 * time.Hour
+	for name, tt := range map[string]struct {
+		claims map[string]any
+		want   bool
+	}{
+		"24 hours":          {map[string]any{"iat": in(-time.Hour), "exp": in(23 * time.Hour)}, true},
+		"more":              {map[string]any{"iat": in(-time.Hour), "exp": in(23*time.Hour + time.Minute)}, false},
+		"no iat":            {map[string]any{"exp": in(time.Hour)}, false},
+		"no exp":            {map[string]any{"iat": in(0)}, false},
+		"iat in the future": {map[string]any{"iat": in(year - time.Hour), "exp": in(year)}, false},
+		"iat after exp":     {map[string]any{"iat": in(2 * year), "exp": in(year)}, false},
+	} {
+		result, err := VerifyWithStatus(presentationWith(t, tt.claims), testAudience, testNonce)
+		if err != nil || result.ShortLived != tt.want {
+			t.Errorf("%s: %t, %v", name, result.ShortLived, err)
+		}
+	}
+}
+
+func TestAStatusThatIsNotAnObjectIsNotAMissingOne(t *testing.T) {
+	for _, status := range []any{"revoked", []any{1}, nil, map[string]any{}} {
+		result, err := VerifyWithStatus(presentationWith(t, map[string]any{"status": status}), testAudience, testNonce)
+		if err != nil || result.Status == nil || len(result.Status) != 0 {
+			t.Errorf("%v: %v, %v", status, result.Status, err)
+		}
+	}
+}
+
 func TestCredentialValidityPeriod(t *testing.T) {
 	in := func(d time.Duration) int64 { return time.Now().Add(d).Unix() }
 

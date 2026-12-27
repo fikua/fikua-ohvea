@@ -8,7 +8,10 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"math/big"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -214,66 +217,6 @@ func TestHandleResponseMultiCredentialSameHolderSucceeds(t *testing.T) {
 	}
 	if result.Claims["given_name"] != "Alex" || result.Claims["resident_municipality"] != "Barcelona" {
 		t.Fatalf("expected merged claims from both credentials, got: %+v", result.Claims)
-	}
-}
-
-// TestHandleResponseMultiCredentialDifferentHolderFails is the negative
-// counterpart: two individually-valid credentials from DIFFERENT holders
-// must be rejected as a whole — this is the actual security property
-// cryptographically_bound_to depends on (see verifyCrossCredentialBinding).
-func TestHandleResponseMultiCredentialDifferentHolderFails(t *testing.T) {
-	svc := newTestService(t)
-	issuer := newTestIssuerKey(t)
-	holderAPriv, holderAPub := testHolderKey(t)
-	holderBPriv, holderBPub := testHolderKey(t)
-
-	created, nonce := createMultiCredentialSession(t, svc)
-
-	pidPresentation := buildSDJWTPresentation(t, issuer, sdJWTPresentationOpts{
-		vct:             "eu.europa.ec.eudi.pid.1",
-		claims:          map[string]any{"given_name": "Alex"},
-		holderPublicJWK: holderAPub,
-		holderPrivKey:   holderAPriv,
-		audience:        created.ClientID,
-		nonce:           nonce,
-	})
-	// A genuine, individually-valid padró attestation — but bound to a
-	// DIFFERENT holder key than the PID above.
-	padroPresentation := buildSDJWTPresentation(t, issuer, sdJWTPresentationOpts{
-		vct:             "urn:fikua:padro:barcelona:1",
-		claims:          map[string]any{"resident_municipality": "Barcelona"},
-		holderPublicJWK: holderBPub,
-		holderPrivKey:   holderBPriv,
-		audience:        created.ClientID,
-		nonce:           nonce,
-	})
-
-	vpTokenJSON := map[string]any{
-		"pid":               []any{pidPresentation},
-		"padro_attestation": []any{padroPresentation},
-	}
-	rawBytes, err := json.Marshal(vpTokenJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	result, _, err := svc.HandleResponse(context.Background(), ResponseRequest{
-		VPToken: string(rawBytes),
-		State:   created.State,
-	})
-	if err != nil {
-		t.Fatalf("HandleResponse returned a protocol error: %v", err)
-	}
-	if result.Status != StatusError {
-		t.Fatal("expected the presentation to be rejected for a holder-key mismatch, got success")
-	}
-
-	polled, err := svc.GetResult(created.SessionID, "")
-	if err != nil {
-		t.Fatalf("GetResult: %v", err)
-	}
-	if polled.Status != StatusError {
-		t.Fatalf("expected GetResult to report the failure, got: %+v", polled)
 	}
 }
 
@@ -527,6 +470,11 @@ func (f *fakeIssuers) FindIssuer(_ context.Context, credentialType string, chain
 // presentPID answers a new PID session with a credential of issuer.
 func presentPID(t *testing.T, svc *Service, issuer testIssuerKey, status map[string]any) Result {
 	t.Helper()
+	return presentPIDValidFor(t, svc, issuer, status, time.Hour)
+}
+
+func presentPIDValidFor(t *testing.T, svc *Service, issuer testIssuerKey, status map[string]any, validFor time.Duration) Result {
+	t.Helper()
 	holderPriv, holderPub := testHolderKey(t)
 	created, nonce := createSingleCredentialSession(t, svc)
 	presentation := buildSDJWTPresentation(t, issuer, sdJWTPresentationOpts{
@@ -537,6 +485,7 @@ func presentPID(t *testing.T, svc *Service, issuer testIssuerKey, status map[str
 		audience:        created.ClientID,
 		nonce:           nonce,
 		status:          status,
+		validFor:        validFor,
 	})
 	result, _, err := svc.HandleResponse(context.Background(), ResponseRequest{VPToken: presentation, State: created.State})
 	if err != nil {
@@ -573,6 +522,37 @@ func TestHandleResponseRefusesAStatusItCannotRead(t *testing.T) {
 		if result := presentPID(t, svc, newTestIssuerKey(t), status); result.Status != StatusError || !strings.Contains(result.ErrorDescription, "status") {
 			t.Errorf("%s: %+v", name, result)
 		}
+	}
+}
+
+// Without status, only a credential that expires before a revocation would
+// arrive is accepted (ARF 3.0 VCR_01b, VCR_14).
+func TestHandleResponseWithoutStatus(t *testing.T) {
+	svc := newTestService(t)
+	issuer := newTestIssuerKey(t)
+	if result := presentPIDValidFor(t, svc, issuer, nil, 24*time.Hour); result.Status != StatusSuccess {
+		t.Errorf("24 hours: %+v", result)
+	}
+	if result := presentPIDValidFor(t, svc, issuer, nil, 24*time.Hour+time.Second); result.Status != StatusError || !strings.Contains(result.ErrorDescription, "no status") {
+		t.Errorf("more than 24 hours: %+v", result)
+	}
+}
+
+// The issuers of the conformance tests do not have to give a status.
+func TestAnIssuerOfTheConformanceTestsNeedsNoStatus(t *testing.T) {
+	suite := newTestIssuerKey(t)
+	file := filepath.Join(t.TempDir(), "suite.pem")
+	if err := os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: suite.leafDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lists, err := trust.New(trust.Config{TestProvidersFile: file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newTestService(t)
+	svc.issuers = lists
+	if result := presentPIDValidFor(t, svc, suite, nil, 48*time.Hour); result.Status != StatusSuccess {
+		t.Errorf("got %+v", result)
 	}
 }
 

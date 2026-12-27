@@ -19,6 +19,7 @@ type credentialRequest struct {
 	CredentialType string   `json:"credential_type"`
 	Claims         []string `json:"claims"`
 	Format         string   `json:"format"`
+	Namespace      string   `json:"namespace"` // of an mdoc, when it is not the one of its type
 	// TrustedAuthorities limits the issuers (OID4VP §6.1.1, type aki).
 	TrustedAuthorities []session.DCQLTrustedAuthority `json:"trusted_authorities"`
 }
@@ -32,9 +33,12 @@ type credentialRequest struct {
 // given, the PID request this ecosystem exists to make by default applies.
 type createSessionRequest struct {
 	Credentials    []credentialRequest `json:"credentials"`
+	SamePerson     []string            `json:"same_person"` // claims equal in every credential
 	CredentialType string              `json:"credential_type"`
 	Claims         []string            `json:"claims"`
 	Format         string              `json:"format"`
+	Namespace      string              `json:"namespace"`
+	RedirectURI    string              `json:"redirect_uri"` // same device: where the person comes back
 
 	TrustedAuthorities []session.DCQLTrustedAuthority `json:"trusted_authorities"`
 }
@@ -85,6 +89,7 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 			CredentialType: req.CredentialType,
 			Claims:         req.Claims,
 			Format:         req.Format,
+			Namespace:      req.Namespace,
 
 			TrustedAuthorities: req.TrustedAuthorities,
 		}
@@ -99,6 +104,7 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 			CredentialType: c.CredentialType,
 			Claims:         c.Claims,
 			Format:         c.Format,
+			Namespace:      c.Namespace,
 
 			TrustedAuthorities: c.TrustedAuthorities,
 		})
@@ -106,6 +112,8 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 
 	result, err := h.verifier.CreateSession(verifier.CreateSessionRequest{
 		Credentials: verifierCredentials,
+		SamePerson:  req.SamePerson,
+		RedirectURI: req.RedirectURI,
 	})
 	// A wrong request is a 400. The rest is the verifier's own failure
 	// (building or signing the request object): 500.
@@ -197,11 +205,14 @@ func (h *Handler) oid4vpResponse(w http.ResponseWriter, r *http.Request) {
 }
 
 // responseBody is the answer to a wallet's accepted presentation: the
-// redirect_uri of the result (OID4VP §8.2, same device), or nothing for an
-// internal session. A bridge login continues on the page that showed the QR
+// page where the person comes back (same device, with the response code), the
+// result, or nothing for an internal session. A bridge login by QR code continues on the page that showed the QR
 // code (it reloads itself), maybe on another device: the wallet is sent
 // nowhere and shows that the presentation is done.
 func responseBody(v session.VerificationSession, resultURI func(string) string) map[string]string {
+	if v.RedirectURI != "" {
+		return map[string]string{"redirect_uri": verifier.ReturnURI(v)}
+	}
 	if v.Internal {
 		return map[string]string{}
 	}
@@ -212,8 +223,13 @@ func responseBody(v session.VerificationSession, resultURI func(string) string) 
 // for a session's outcome. A live but unpresented session answers 200 with
 // a "pending" error status rather than 404 — the frontend is asking "is it
 // done yet", and 404 is reserved for a session id that is genuinely gone.
-// The claims come only with the session's result token as a Bearer token.
+// The claims come only with the session's result token as a Bearer token. A
+// session with a redirect_uri is pending until its creator sends the
+// response_code that came back with the person.
 func (h *Handler) oid4vpResult(w http.ResponseWriter, r *http.Request) {
+	if code := r.URL.Query().Get("response_code"); code != "" {
+		h.verifier.ConfirmClientReturn(r.PathValue("id"), bearerToken(r), code)
+	}
 	result, err := h.verifier.GetResult(r.PathValue("id"), bearerToken(r))
 	if err != nil {
 		writeOAuthError(w, err)

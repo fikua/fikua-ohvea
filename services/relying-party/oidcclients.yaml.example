@@ -22,10 +22,13 @@ clients:
     redirect_uris:
       - "https://decidim.fikua.com/users/auth/fikua_verifier/callback"
     scope: "openid"
-    # Optional, false by default: the ID Token carries only the pseudonymous
+    # Optional, false by default: the ID Token carries only the random
     # sub. true: it also carries the claims the login's credential scope
     # lists, as the holder disclosed them (see internal/oidcclients).
     # release_claims: false
+    # Optional, false by default. true: no QR code, only a wallet on the same
+    # device, whose return to this browser is checked (HAIP §5.1).
+    # same_device_only: false
 
 # Per OpenID4VP 1.0 §5.5 ("Using Scope Parameter to Request
 # Presentations"): each entry here is a scope value a Relying Party's own
@@ -39,7 +42,7 @@ credential_scopes:
   - name: padro_barcelona
     credential_type: "urn:fikua:padro:barcelona:1"
     # Empty is deliberate, not a placeholder to fill in: a login using
-    # this scope only ever learns a stable pseudonymous `sub`, never any
+    # this scope only ever learns a random `sub`, new for each login, never any
     # disclosed claim — see CredentialScope.Claims's doc comment.
     claims: []
 

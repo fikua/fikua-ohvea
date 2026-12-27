@@ -97,6 +97,9 @@ type Result struct {
 	// IssuerChain is the x5c of the issuer JWT, leaf first. The leaf's key
 	// verified the signature; nothing here says the issuer is trusted.
 	IssuerChain []*x509.Certificate
+	// ShortLived is true when the issuer signed a validity of 24 hours or less,
+	// from iat to exp (ARF 3.0 VCR_01b).
+	ShortLived bool
 }
 
 // VerifyWithStatus is Verify plus the issuer JWT's own "status" claim
@@ -149,9 +152,9 @@ func VerifyWithStatus(presentation, expectedAud, expectedNonce string) (Result, 
 	// from the unverified read above unless the issuer JWT's signature
 	// check just failed to catch a tampered status claim, which the
 	// caller relies on not happening.
-	status, _ = issuerClaims["status"].(map[string]any)
+	status = statusOf(issuerClaims)
 	vct, _ := issuerClaims["vct"].(string)
-	return Result{Claims: claims, Status: status, HolderKey: holderKey, VCT: vct, IssuerChain: issuerChain}, nil
+	return Result{Claims: claims, Status: status, HolderKey: holderKey, VCT: vct, IssuerChain: issuerChain, ShortLived: shortLived(issuerClaims)}, nil
 }
 
 // unverifiedStatusClaim reads the "status" claim straight off an issuer
@@ -166,8 +169,20 @@ func unverifiedStatusClaim(issuerJWT string) map[string]any {
 	if err := json.Unmarshal(msg.Payload(), &claims); err != nil {
 		return nil
 	}
-	status, _ := claims["status"].(map[string]any)
-	return status
+	return statusOf(claims)
+}
+
+// statusOf returns the status claim, nil only when there is none. A claim that
+// is not an object is a status that says nothing, never a missing one.
+func statusOf(claims map[string]any) map[string]any {
+	value, ok := claims["status"]
+	if !ok {
+		return nil
+	}
+	if status, ok := value.(map[string]any); ok && status != nil {
+		return status
+	}
+	return map[string]any{}
 }
 
 // presentationParts is a parsed SD-JWT compact serialization:
@@ -275,6 +290,15 @@ func verifyValidity(issuerClaims map[string]any) error {
 		return failf("credential is expired (exp %s)", exp.Format(time.RFC3339))
 	}
 	return nil
+}
+
+// shortLived says whether the credential is valid for 24 hours or less. An iat
+// in the future does not count: it would make a long validity look short.
+func shortLived(issuerClaims map[string]any) bool {
+	iat, hasIAT, err1 := numericDate(issuerClaims, "iat")
+	exp, hasEXP, err2 := numericDate(issuerClaims, "exp")
+	return hasIAT && hasEXP && err1 == nil && err2 == nil &&
+		!iat.After(time.Now().Add(validitySkew)) && exp.Sub(iat) <= 24*time.Hour
 }
 
 // maxNumericDate is 9999-12-31T23:59:59Z, the last second RFC 3339 can show.
