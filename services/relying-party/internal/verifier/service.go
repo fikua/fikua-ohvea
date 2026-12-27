@@ -526,7 +526,7 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 		if err != nil {
 			return nil, err
 		}
-		if err := checkStatus(ctx, result.Status, result.ShortLived, issuer); err != nil {
+		if err := checkStatus(ctx, result.Status, result.ShortLived, issuer, checkMdocStatus); err != nil {
 			return nil, err
 		}
 		return result.Select(claimPaths(cred))
@@ -552,7 +552,7 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 	// sdjwtverify.unverifiedStatusClaim's doc comment on why that's safe.
 	// Without a trusted issuer, issuer names no signer and the answer is
 	// not used.
-	if err := checkStatus(ctx, result.Status, result.ShortLived, issuer); err != nil && verifyErr == nil {
+	if err := checkStatus(ctx, result.Status, result.ShortLived, issuer, checkSDJWTStatus); err != nil && verifyErr == nil {
 		verifyErr = err
 	}
 	if verifyErr != nil {
@@ -600,17 +600,30 @@ func (s *Service) checkIssuer(ctx context.Context, cred session.DCQLCredentialQu
 //     a revocation would arrive (VCR_01, VCR_01b).
 //   - no status, and valid for longer: refused. Its issuer had to give one, and
 //     nobody can say whether it is revoked.
-//   - a status that cannot be read, or another mechanism: refused.
+//   - a status that cannot be read, or a mechanism that is not known: refused.
+//
+// An mdoc can name a status list or an identifier list (VCR_12); an SD-JWT VC, a
+// status list.
 //
 // The issuers of the conformance tests are not bound by the second point, and
 // their lists are read each time.
-func checkStatus(ctx context.Context, status map[string]any, shortLived bool, issuer trust.Provider) error {
+func checkStatus(ctx context.Context, status map[string]any, shortLived bool, issuer trust.Provider, check statusCheck) error {
 	if status == nil {
 		if shortLived || issuer.ForTests() {
 			return nil
 		}
 		return errors.New("the credential has no status and is valid for more than 24 hours: it cannot be known whether it is revoked")
 	}
+	return check(ctx, status, issuer)
+}
+
+type statusCheck func(ctx context.Context, status map[string]any, issuer trust.Provider) error
+
+func checkMdocStatus(ctx context.Context, status map[string]any, issuer trust.Provider) error {
+	return statuslistcheck.CheckMdoc(ctx, status, issuer.ForTests(), issuer.CheckStatusSigner)
+}
+
+func checkSDJWTStatus(ctx context.Context, status map[string]any, issuer trust.Provider) error {
 	ref, ok := statuslistcheck.ParseRef(status)
 	if !ok {
 		return errors.New("the status claim of the credential has no valid status_list")

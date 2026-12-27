@@ -101,6 +101,7 @@ make run          # http://localhost:8080
 - `POST /oid4vci/v1/token` — authorization_code and refresh_token grants, DPoP-bound RFC 9068 JWT. The refresh token gets new copies of the credential for 30 days, only for the same wallet.
 - `POST /oid4vci/v1/credential/revoke` — the wallet revokes its credentials: form `refresh_token`, with the wallet attestation and DPoP headers of the token endpoint.
 - `GET /wallets`, `GET /disclosure-policies/{name}` — public pages: the accepted wallets, and who may ask for a credential.
+- `GET /oid4vci/v1/status-list/pid` — the status list, public. A JWT; with `Accept: application/statuslist+cwt`, a CWT for the credentials in mdoc, with one bit for each status. The status of an mdoc is in its MSO, not in an element.
 - `POST /oid4vci/v1/issuance/{id}/revoke` — *operator* — revoke an issued credential (status list entry INVALID). A short-lived credential (Rulebook `revocation: not_applicable_short_lived`, such as the padró) has no status list entry and cannot be revoked.
 - `GET /operator/login`, `GET /operator/callback` — the portal's sign-in (code flow with PKCE against the realm, then `303` back to the portal).
 - `GET /operator/session` — `{"name"}` of the signed-in operator, or `401`.

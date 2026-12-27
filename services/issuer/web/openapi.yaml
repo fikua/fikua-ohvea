@@ -290,6 +290,10 @@ paths:
             application/statuslist+jwt:
               schema:
                 type: string
+            application/statuslist+cwt:
+              schema:
+                type: string
+                format: binary
         "400":
           $ref: "#/components/responses/OAuthError"
   /oid4vci/v1/issuance/{id}/revoke:
