@@ -186,4 +186,7 @@ type AttestationRulebook struct {
 type Definition struct {
 	Rulebook AttestationRulebook `json:"rulebook"`
 	Scheme   AttestationScheme   `json:"scheme"`
+	// Documents are the published schema documents of this version, byte for
+	// byte: their hashes are in the catalogue and in the credentials.
+	Documents map[CredentialFormat][]byte `json:"-"`
 }

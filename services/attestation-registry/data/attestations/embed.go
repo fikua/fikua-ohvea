@@ -4,5 +4,5 @@ package attestations
 
 import "embed"
 
-//go:embed *.json previous/*.json
+//go:embed *.json previous/*.json published/*.json
 var FS embed.FS

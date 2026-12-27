@@ -47,10 +47,17 @@ format. `/api/v1/schemes/{id}/type-metadata` is: it's a real [SD-JWT VC
 Type Metadata Document](https://www.ietf.org/archive/id/draft-ietf-oauth-sd-jwt-vc-latest.html#name-sd-jwt-vc-type-metadata),
 suitable for a Wallet or Verifier to fetch via the spec's "Registry"
 retrieval method — this service acts as that registry for any `vct` it
-defines. 
+defines.
+
 To change a definition: copy the current file to
 `data/attestations/previous/<name>-<version>.json`, then change the current one
-with a new `scheme.version` (SemVer).
+with a new `scheme.version` (SemVer). Then write its schema documents with
+`go test ./internal/catalogue -publish` and commit them.
+
+`data/attestations/published/` has the schema documents of every version, as
+they are served. A published file never changes: its hash is in the catalogue
+and in issued credentials. The tests refuse a definition that changed without a
+new version.
 
 ## UI
 
