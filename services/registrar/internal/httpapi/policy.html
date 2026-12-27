@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fikua Ohvea: registration and certificate policy</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1c1c1c;background:#fff}h1{font-size:1.6rem}h2{font-size:1.2rem;margin-top:2rem}.lab{border-left:4px solid #b45309;padding:.5rem 1rem;background:#fff7ed}li{margin:.3rem 0}</style></head><body>
+<h1>Registration policy and policy of the registration certificates</h1>
+<p>Version 1, 27 December 2026. Policy identifier of the certificates: <code>0.4.0.19475.3.1</code>.</p>
+<p class="lab"><strong>Simulation.</strong> Fikua Ohvea is a laboratory. No entity of this register is real, and nobody has audited this policy. Do not rely on it. It follows the structure that Regulation (EU) 2025/848 and ETSI TS 119 475 ask for. It is not a declaration of conformity.</p>
+<h2>1. Who can register</h2>
+<ul><li>A fictitious entity that takes part in the tests of Fikua Ohvea: an issuer of PID or of attestations, or a relying party.</li>
+<li>An entity registers each of its services. A service that asks for data registers each intended use: the purpose, the privacy policy, and the credentials and claims.</li>
+<li>An entity asks only for the data that the purpose needs.</li></ul>
+<h2>2. How to register</h2>
+<ol><li>Send the data to <code>POST /applications</code>, with the data model of TS5. The answer has the number of the application.</li>
+<li>An operator of Fikua checks that the entity takes part in the tests, that its identifier is not of a real organisation, and that the data are complete. There is no check of a legal identity, because the entities do not exist.</li>
+<li>The operator approves or rejects, always with a reason. <code>GET /applications/{number}</code> gives the decision. The aim is to decide in 10 working days.</li></ol>
+<h2>3. Changes</h2>
+<ul><li>The entity reports a change without delay, with a new application that has all its data.</li>
+<li>A service or an intended use is never deleted. It gets a status and a date.</li>
+<li>The registrar reviews the register once a year.</li></ul>
+<h2>4. Suspension and cancellation</h2>
+<p>The registrar <strong>suspends</strong> a service when there are signs of one of these cases, while it checks them. It <strong>cancels</strong> the registration when the case is confirmed:</p>
+<ul><li>the data of the register are false, out of date or misleading;</li>
+<li>the service asks for more data than it registered, or uses them for another purpose;</li>
+<li>the service does not follow this policy;</li>
+<li>a supervisory or a data protection authority asks for it;</li>
+<li>the entity asks for it, or ends its activity.</li></ul>
+<p>The registrar weighs the effect on the persons and on the entity before it decides. It tells the entity the reason and how to object within 24 hours. The entity objects by e-mail to <a href="mailto:hola@fikua.com">hola@fikua.com</a>. A cancelled service cannot come back: it registers again.</p>
+<h2>5. What is published and kept</h2>
+<ul><li>The register is public, signed, and open to machines (TS5) and to persons (the explorer). The postal address is not published.</li>
+<li>Each application, decision and change stays for 10 years after the end of the registration.</li></ul>
+<h2>6. Registration certificates</h2>
+<ul><li><strong>One certificate</strong> for each service that issues attestations, and one for each intended use. Their data are those of the register. They are valid for 30 days.</li>
+<li><strong>Issued by</strong> Sandbox Registration Certificate Provider (TEST). Its certificate is in the list of providers of registration certificates of Ohvea, which is the trust anchor.</li>
+<li><strong>Bound to the access certificate</strong> by the identifier of the entity and the identifier of the service.</li></ul>
+<h2>7. Revocation of the registration certificates</h2>
+<ul><li>A certificate is revoked at once when the register changes any of its data, or when the service or the intended use is suspended or ends.</li>
+<li>The registrar, the entity, or a supervisory or data protection authority can ask for it, with a reason, at <a href="mailto:hola@fikua.com">hola@fikua.com</a>. The registrar checks who asks, with the contact data of the register, and writes it down.</li>
+<li>The status list is at <code>/status-lists/1</code>. Its addresses not in use are revoked too. A new list is signed every 30 minutes, and at each change. A reader may keep it for one hour.</li></ul>
+<h2>8. Contact and authority</h2>
+<p>Registrar: Sandbox Registrar (TEST), <a href="mailto:hola@fikua.com">hola@fikua.com</a>. The supervisory authority of the register is fictitious.</p>
+</body></html>

@@ -14,9 +14,12 @@ import (
 
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/internal/platform/httpserver"
+	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
+	"github.com/fikua/fikua-ohvea/internal/platform/settings"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/registrar/data"
+	"github.com/fikua/fikua-ohvea/services/registrar/internal/changes"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/config"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/register"
@@ -55,20 +58,49 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	seal, err := loadSeal(ctx, cfg, reg.Registrar)
+	seal, err := loadSeal(ctx, cfg.Sign, reg.Registrar)
 	if err != nil {
 		return err
 	}
+	provider, err := loadSeal(ctx, cfg.Certificates, reg.CertificateProvider)
+	if err != nil {
+		return err
+	}
+	store, err := openChanges(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	live := register.NewLive(reg)
+	desk, err := changes.Open(ctx, store, live, time.Now)
+	if err != nil {
+		return err
+	}
+	guard := operatorauth.Closed
+	if cfg.Operators.Issuer != "" {
+		cfg.Operators.HTTPClient = telemetry.HTTPClient(10 * time.Second)
+		guard = operatorauth.New(cfg.Operators).Wrap
+	}
 
 	mux := http.NewServeMux()
-	httpapi.New(reg, seal, telemetry.NewOperations(), cfg.BaseURL, cfg.InfoURL, time.Now).Routes(mux, health.Handler("", nil))
-	slog.Info("registrar listening", "addr", cfg.Addr, "base_url", cfg.BaseURL, "relying_parties", reg.Len())
+	api := httpapi.New(live, seal, telemetry.NewOperations(), cfg.BaseURL, cfg.InfoURL, time.Now).WithCertificates(provider)
+	api.Routes(mux, health.Handler("", nil))
+	httpapi.NewDesk(desk, time.Now).Routes(mux, guard)
+	slog.Info("registrar listening", "addr", cfg.Addr, "base_url", cfg.BaseURL, "relying_parties", live.Now().Len())
 	return httpserver.Run(ctx, cfg.Addr, httpapi.WithCORS(mux))
 }
 
-// loadSeal gets the seal of the registrar from Fikua Sign, or a throw-away one
+// openChanges opens the log of changes: in PostgreSQL, or in memory in a local run.
+func openChanges(ctx context.Context, url string) (changes.Store, error) {
+	if url == "" {
+		slog.Warn("no REGISTRAR_DB_URL: the changes of the register are lost on restart")
+		return &changes.Memory{}, nil
+	}
+	return changes.OpenPostgres(ctx, url)
+}
+
+// loadSeal gets the seal of r from Fikua Sign, or a throw-away one
 // in a local run.
-func loadSeal(ctx context.Context, cfg config.Config, r register.Registrar) (*sign.Seal, error) {
+func loadSeal(ctx context.Context, cfg settings.Sign, r register.Registrar) (*sign.Seal, error) {
 	if cfg.UsesDevSigner() {
 		slog.Warn("REGISTRAR_DEV_SIGNER=1: the answers are signed with a throw-away key; never use this outside a local run")
 		return sign.NewDev(r.Name, r.Identifier)

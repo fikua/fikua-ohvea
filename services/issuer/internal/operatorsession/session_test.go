@@ -19,7 +19,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 
-	"github.com/fikua/fikua-ohvea/services/issuer/internal/operatorauth"
+	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
 )
 
 const (

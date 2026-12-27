@@ -1,14 +1,23 @@
 package statuslist
 
 import (
+	"crypto"
+	"encoding/base64"
 	"fmt"
 	"time"
 
+	joseCert "github.com/lestrrat-go/jwx/v3/cert"
+	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
-
-	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 )
+
+// Key signs a list (ES256), with its certificates, leaf first.
+type Key interface {
+	KID() string
+	Signer() crypto.Signer
+	X5CChain() [][]byte
+}
 
 // ttlSeconds and validitySeconds are deliberately short — unlike an
 // issued credential's 1-year validity, a status list token's whole point
@@ -20,12 +29,15 @@ const (
 )
 
 // Build assembles and signs a Status List Token JWT (§5.1) for entries,
-// covering idx range [0,size), served at listURI (used as both the
-// token's "sub" claim and, via issuerKey, signed with the same key/x5c
-// chain the issuer signs credentials with — the spec's same-entity
-// key-reuse guidance, §11.3).
-func Build(entries map[int64]uint8, size int64, listURI string, issuerKey *fikuacrypto.SigningKey) (string, error) {
-	lst, err := compressAndEncode(packBitstring(entries, size))
+// covering idx range [0,size), served at listURI (the token's "sub" claim).
+// The key is the one that signs the credentials (§11.3).
+func Build(entries map[int64]uint8, size int64, listURI string, key Key) (string, error) {
+	return Sign(packBitstring(entries, size), listURI, key)
+}
+
+// Sign is Build for a list that is already packed, with Bits for each status.
+func Sign(raw []byte, listURI string, key Key) (string, error) {
+	lst, err := compressAndEncode(raw)
 	if err != nil {
 		return "", fmt.Errorf("statuslist: compressing bitstring: %w", err)
 	}
@@ -46,20 +58,22 @@ func Build(entries map[int64]uint8, size int64, listURI string, issuerKey *fikua
 	if err := headers.Set(jws.TypeKey, "statuslist+jwt"); err != nil {
 		return "", err
 	}
-	if err := headers.Set(jws.KeyIDKey, issuerKey.KID()); err != nil {
+	if err := headers.Set(jws.KeyIDKey, key.KID()); err != nil {
 		return "", err
 	}
-	if chain := issuerKey.X5CChain(); len(chain) > 0 {
-		x5c, err := fikuacrypto.BuildX5CChain(chain)
-		if err != nil {
-			return "", err
+	if chain := key.X5CChain(); len(chain) > 0 {
+		var x5c joseCert.Chain
+		for _, der := range chain {
+			if err := x5c.AddString(base64.StdEncoding.EncodeToString(der)); err != nil {
+				return "", err
+			}
 		}
-		if err := headers.Set(jws.X509CertChainKey, x5c); err != nil {
+		if err := headers.Set(jws.X509CertChainKey, &x5c); err != nil {
 			return "", err
 		}
 	}
 
-	signed, err := jwt.Sign(token, jwt.WithKey(fikuacrypto.Algorithm, issuerKey.Signer(), jws.WithProtectedHeaders(headers)))
+	signed, err := jwt.Sign(token, jwt.WithKey(jwa.ES256(), key.Signer(), jws.WithProtectedHeaders(headers)))
 	if err != nil {
 		return "", fmt.Errorf("statuslist: signing: %w", err)
 	}

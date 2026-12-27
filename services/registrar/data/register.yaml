@@ -17,6 +17,12 @@ registrar:
   name: Sandbox Registrar (TEST)
   identifier: NTRES-SANDBOXREG
 
+# Who signs the registration certificates (WRPRC): the entity of the trusted
+# list of providers of registration certificates.
+certificateProvider:
+  name: Sandbox Registration Certificate Provider (TEST)
+  identifier: NTRES-SANDBOXRCP
+
 relyingParties:
   - legalPerson:
       legalName: [Sandbox PID Provider (TEST)]

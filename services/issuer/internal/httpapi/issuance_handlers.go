@@ -7,12 +7,12 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
-	"github.com/fikua/fikua-ohvea/services/issuer/internal/operatorauth"
 )
 
 func (h *Handler) jwks(w http.ResponseWriter, r *http.Request) {

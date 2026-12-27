@@ -20,6 +20,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
+	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"github.com/fikua/fikua-ohvea/internal/trust"
 	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
@@ -33,7 +34,6 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
-	"github.com/fikua/fikua-ohvea/services/issuer/internal/operatorauth"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/operatorsession"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"

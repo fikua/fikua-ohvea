@@ -1,12 +1,12 @@
 // Package statuslist builds and signs IETF Token Status List tokens
 // (draft-ietf-oauth-status-list-21): the bitstring encoding, DEFLATE/ZLIB
-// compression, and JWT assembly/signing, reusing the issuer's own signing
-// key (same-entity key reuse, per the spec's §11.3 guidance).
+// compression, and JWT assembly/signing, for the issuer, the
+// registrar and the wallet provider. Each one signs with its own key.
 package statuslist
 
 // Bits is the status list's bit width — 2 bits per entry, enough for
-// VALID(0)/INVALID(1)/SUSPENDED(2) with one value spare, per this
-// issuer's status model.
+// VALID(0)/INVALID(1)/SUSPENDED(2) with one value spare, in every
+// list of Ohvea.
 const Bits = 2
 
 // packBitstring builds the raw (uncompressed) status list byte array for

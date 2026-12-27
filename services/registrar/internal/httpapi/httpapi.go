@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
@@ -21,19 +22,20 @@ const (
 
 // Handler serves the register.
 type Handler struct {
-	register *register.Register
-	seal     *sign.Seal
-	answers  *sign.Answers
-	ops      *telemetry.Operations
-	baseURL  string
-	infoURL  string
-	now      func() time.Time
+	live    *register.Live
+	seal    *sign.Seal
+	answers *sign.Answers
+	certs   *certificates
+	ops     *telemetry.Operations
+	baseURL string
+	infoURL string
+	now     func() time.Time
 }
 
 // New returns the handler of reg, whose answers seal signs. baseURL is the
 // public URL of the API and infoURL the page for people.
-func New(reg *register.Register, seal *sign.Seal, ops *telemetry.Operations, baseURL, infoURL string, now func() time.Time) *Handler {
-	return &Handler{register: reg, seal: seal, answers: sign.NewAnswers(seal.Sign, now), ops: ops, baseURL: baseURL, infoURL: infoURL, now: now}
+func New(live *register.Live, seal *sign.Seal, ops *telemetry.Operations, baseURL, infoURL string, now func() time.Time) *Handler {
+	return &Handler{live: live, seal: seal, answers: sign.NewAnswers(seal.Sign, now), ops: ops, baseURL: baseURL, infoURL: infoURL, now: now}
 }
 
 // Routes registers the routes on mux. health answers GET /health.
@@ -45,12 +47,21 @@ func (h *Handler) Routes(mux *http.ServeMux, health http.HandlerFunc) {
 	mux.HandleFunc("GET /wrp/check-intended-use", h.checkIntendedUse)
 	mux.HandleFunc("GET /wrp/{identifier}", h.party)
 	mux.HandleFunc("GET /wrp/{identifier}/services/{serviceIdentifier}", h.service)
+	mux.HandleFunc("GET /policy", policy)
+	if h.certs != nil {
+		mux.HandleFunc("GET /wrp/{identifier}/services/{serviceIdentifier}/registration-certificate", h.registrationCertificate)
+		mux.HandleFunc("GET /status-lists/1", h.statusList)
+	}
 }
 
 // WithCORS lets any origin read the register: it is public, read-only and
 // carries no credentials. The explorer reads it from another origin.
 func WithCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, operatorPath) {
+			next.ServeHTTP(w, r) // no browser of another origin calls these
+			return
+		}
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Expose-Headers", headerJKU)
 		next.ServeHTTP(w, r)
@@ -77,7 +88,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	page := h.register.Find(q, limit, after)
+	page := h.live.Now().Find(q, limit, after)
 	p := &pagination{}
 	if page.Next != "" {
 		p.NextCursor, p.HasNextPage = encodeCursor(page.Next), true
@@ -86,7 +97,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) party(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.register.Party(r.PathValue("identifier"))
+	p, ok := h.live.Now().Party(r.PathValue("identifier"))
 	if !ok {
 		notFound(w)
 		return
@@ -95,7 +106,7 @@ func (h *Handler) party(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) service(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.register.Service(r.PathValue("identifier"), r.PathValue("serviceIdentifier"))
+	p, ok := h.live.Now().Service(r.PathValue("identifier"), r.PathValue("serviceIdentifier"))
 	if !ok {
 		notFound(w)
 		return
@@ -110,12 +121,12 @@ func (h *Handler) checkIntendedUse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if q.identifier != "" {
-		if _, ok := h.register.Party(q.identifier); !ok {
+		if _, ok := h.live.Now().Party(q.identifier); !ok {
 			notFound(w)
 			return
 		}
 	}
-	h.answer(w, r, map[string]bool{"isRegistered": h.register.Covers(q.identifier, q.serviceIdentifier, q.use, h.now())}, nil)
+	h.answer(w, r, map[string]bool{"isRegistered": h.live.Now().Covers(q.identifier, q.serviceIdentifier, q.use, h.now())}, nil)
 }
 
 // answer signs data and writes it.
