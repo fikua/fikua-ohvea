@@ -3,6 +3,7 @@ package issuance
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,13 +14,14 @@ import (
 // the table it expects — applied idempotently at boot by the caller
 // (cmd/issuer/main.go), not by this type.
 type PostgresStore struct {
-	db *sql.DB
+	db     *sql.DB
+	newIdx func() (int64, error) // randomIdx, but in tests
 }
 
 // NewPostgresStore builds a PostgresStore around an already-open,
 // already-pinged *sql.DB.
 func NewPostgresStore(db *sql.DB) *PostgresStore {
-	return &PostgresStore{db: db}
+	return &PostgresStore{db: db, newIdx: randomIdx}
 }
 
 const recordColumns = "id, credential_type, credential_data, source_type, source_ref, status, issuer_state, created_at, updated_at"
@@ -150,64 +152,109 @@ func scanRecordRows(row rowScanner) (Record, error) {
 	return rec, err
 }
 
-// AllocateIdx implements StatusListStore: get-or-create inside a single
-// transaction, so a concurrent allocation for a different record can't
-// observe or clobber this one, and a retried call for the same record
-// always reuses its existing idx (enforced by
-// idx_status_list_entries_record, not just this lookup).
-func (s *PostgresStore) AllocateIdx(issuanceRecordID string) (int64, error) {
-	ctx := context.Background()
+// withRecordLocked runs do in a transaction that holds the record. An
+// allocation and a revocation of one record go one after the other: at the same
+// time, neither would see the other, and the new entry would stay valid.
+func (s *PostgresStore) withRecordLocked(issuanceRecordID string, do func(*sql.Tx) error) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`SELECT 1 FROM issuance_records WHERE id = $1 FOR UPDATE`, issuanceRecordID); err != nil {
+		return err
+	}
+	if err := do(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// AllocateIdx implements StatusListStore.
+func (s *PostgresStore) AllocateIdx(issuanceRecordID string, expires time.Time) (idx int64, err error) {
+	err = s.withRecordLocked(issuanceRecordID, func(tx *sql.Tx) error {
+		idx, err = s.insertEntry(tx, issuanceRecordID, expires)
+		return err
+	})
+	return idx, err
+}
+
+// insertEntry: the primary key decides between two allocations of the same idx.
+// The second one inserts nothing and tries again.
+func (s *PostgresStore) insertEntry(tx *sql.Tx, issuanceRecordID string, expires time.Time) (int64, error) {
+	for range allocateTries {
+		idx, err := s.newIdx()
+		if err != nil {
+			return 0, err
+		}
+		res, err := tx.Exec(`
+			INSERT INTO status_list_entries (idx, issuance_record_id, status, expires_at)
+			SELECT $1::bigint, $2::text, COALESCE(max(status), $3::smallint), $4::timestamptz
+			FROM status_list_entries WHERE issuance_record_id = $2
+			ON CONFLICT (idx) DO NOTHING`,
+			idx, issuanceRecordID, StatusValid, expires)
+		if err != nil {
+			return 0, err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 1 {
+			return idx, err
+		}
+	}
+	return 0, errStatusListFull
+}
+
+// SetStatus implements StatusListStore.
+func (s *PostgresStore) SetStatus(issuanceRecordID string, value uint8) bool {
+	var n int64
+	err := s.withRecordLocked(issuanceRecordID, func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE status_list_entries SET status = $1, updated_at = now() WHERE issuance_record_id = $2`,
+			value, issuanceRecordID)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
+	return err == nil && n > 0
+}
+
+// StatusOf implements StatusListStore.
+func (s *PostgresStore) StatusOf(issuanceRecordID string) (uint8, bool) {
+	var status sql.NullInt16
+	err := s.db.QueryRowContext(context.Background(),
+		`SELECT max(status) FROM status_list_entries WHERE issuance_record_id = $1`, issuanceRecordID).Scan(&status)
+	return uint8(status.Int16), err == nil && status.Valid
+}
+
+// PurgeExpiredStatuses implements SubjectDataPurger.
+func (s *PostgresStore) PurgeExpiredStatuses(ctx context.Context, now time.Time) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-
-	var existing int64
-	err = tx.QueryRowContext(ctx, `SELECT idx FROM status_list_entries WHERE issuance_record_id = $1`, issuanceRecordID).Scan(&existing)
-	if err == nil {
-		return existing, tx.Commit()
-	}
-	if err != sql.ErrNoRows {
+	rows, err := tx.QueryContext(ctx, `DELETE FROM status_list_entries WHERE expires_at < $1 RETURNING issuance_record_id`, now)
+	if err != nil {
 		return 0, err
 	}
-
-	var idx int64
-	if err := tx.QueryRowContext(ctx, `UPDATE status_list_seq SET next_idx = next_idx + 1 WHERE id = 1 RETURNING next_idx - 1`).Scan(&idx); err != nil {
+	var records []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		records = append(records, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO status_list_entries (idx, issuance_record_id, status) VALUES ($1, $2, $3)`,
-		idx, issuanceRecordID, StatusValid,
-	); err != nil {
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM issuance_records r WHERE id = ANY($1)
+		  AND NOT EXISTS (SELECT 1 FROM status_list_entries e WHERE e.issuance_record_id = r.id)`, records); err != nil {
 		return 0, err
 	}
-	return idx, tx.Commit()
-}
-
-// SetStatus implements StatusListStore.
-func (s *PostgresStore) SetStatus(issuanceRecordID string, value uint8) (int64, bool) {
-	row := s.db.QueryRowContext(context.Background(),
-		`UPDATE status_list_entries SET status = $1, updated_at = now() WHERE issuance_record_id = $2 RETURNING idx`,
-		value, issuanceRecordID,
-	)
-	var idx int64
-	if err := row.Scan(&idx); err != nil {
-		return 0, false
-	}
-	return idx, true
-}
-
-// FindByRecordID implements StatusListStore.
-func (s *PostgresStore) FindByRecordID(issuanceRecordID string) (int64, uint8, bool) {
-	row := s.db.QueryRowContext(context.Background(),
-		`SELECT idx, status FROM status_list_entries WHERE issuance_record_id = $1`, issuanceRecordID)
-	var idx int64
-	var status uint8
-	if err := row.Scan(&idx, &status); err != nil {
-		return 0, 0, false
-	}
-	return idx, status, true
+	return int64(len(records)), tx.Commit()
 }
 
 // AllEntries implements StatusListStore.
@@ -247,8 +294,8 @@ func (s *PostgresStore) PurgeSubjectData(ctx context.Context, issuedBefore, crea
 	}
 	_, err = s.db.ExecContext(ctx, `
 		DELETE FROM issuance_records r
-		WHERE status <> $1 AND created_at < $2
+		WHERE created_at < $1
 		  AND NOT EXISTS (SELECT 1 FROM status_list_entries e WHERE e.issuance_record_id = r.id)`,
-		statusIssued, createdBefore)
+		createdBefore)
 	return n, err
 }

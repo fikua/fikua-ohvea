@@ -7,8 +7,7 @@
 -- that triggered its credential offer, and has no Java counterpart.
 --
 -- Applied idempotently at boot (see cmd/issuer/main.go) — no migration
--- tool, just CREATE TABLE/INDEX IF NOT EXISTS, appropriate for a single
--- table with no schema evolution yet.
+-- tool: every statement can run again.
 CREATE TABLE IF NOT EXISTS issuance_records (
     id              TEXT PRIMARY KEY,
     credential_type TEXT NOT NULL,
@@ -28,17 +27,14 @@ CREATE INDEX IF NOT EXISTS idx_issuance_records_status ON issuance_records(statu
 CREATE UNIQUE INDEX IF NOT EXISTS idx_issuance_records_issuer_state
     ON issuance_records(issuer_state) WHERE issuer_state != '';
 
--- status_list_entries: bit allocation for the IETF Token Status List
--- (draft-ietf-oauth-status-list-21). One global, monotonically-growing
--- list (bits=2: 0=VALID, 1=INVALID/revoked, 2=SUSPENDED — unused for now)
--- shared by both SD-JWT and mdoc PID credentials issued by this issuer —
--- a single list is enough at this scale, no per-format/per-expiry
--- splitting, no aggregation_uri. An idx is assigned only at actual
--- credential issuance (issuance_records.status = 'credential_issued'),
--- never at 'pending'/'offer_created' — those "draft" states have no
--- status-list bit at all, and credentials issued before this feature
--- shipped have no entry and can never be revoked (a known, accepted
--- limitation for this lab issuer — no backfill).
+-- status_list_entries: the entries in use of the IETF Token Status List
+-- (draft-ietf-oauth-status-list-21; bits=2: 0=VALID, 1=INVALID/revoked,
+-- 2=SUSPENDED — unused for now). One list, for the PID in both formats: the
+-- other schemes are short-lived and have no status. Each issued credential
+-- has its own random idx, so a record has one entry for each credential
+-- (issuance.StatusListStore). Credentials issued before this feature shipped
+-- have no entry and can never be revoked (a known, accepted limitation for
+-- this lab issuer — no backfill).
 CREATE TABLE IF NOT EXISTS status_list_entries (
     idx                 BIGINT PRIMARY KEY,
     issuance_record_id  TEXT NOT NULL REFERENCES issuance_records(id),
@@ -47,16 +43,26 @@ CREATE TABLE IF NOT EXISTS status_list_entries (
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- At most one status-list entry per issuance record — AllocateIdx is
--- get-or-create against this, so a credential re-issued for the same
--- record (e.g. both formats requested, or a retried /credential call)
--- reuses its existing idx rather than leaking a fresh one.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_status_list_entries_record
+-- expires_at: when the entry can go. An entry of an earlier version has none:
+-- its credential lasted a year at most from the day of its record.
+ALTER TABLE status_list_entries ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+UPDATE status_list_entries SET expires_at = created_at + interval '367 days' WHERE expires_at IS NULL;
+
+-- Until 0.1.26 this index was unique: one entry per record. It keeps its name
+-- so that an earlier version, after a rollback, finds it and does not try to
+-- make it unique again, which would stop its start.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_index
+               WHERE indexrelid = to_regclass('idx_status_list_entries_record') AND indisunique) THEN
+        DROP INDEX idx_status_list_entries_record;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_status_list_entries_record
     ON status_list_entries(issuance_record_id);
 
--- status_list_seq: the monotonically-growing idx allocator — a
--- single-row counter table rather than a SEQUENCE, so the in-memory and
--- Postgres stores share the same "next idx" mental model.
+-- status_list_seq: the counter that gave the idx until 0.1.26. Not used; it
+-- stays for a rollback.
 CREATE TABLE IF NOT EXISTS status_list_seq (
     id       SMALLINT PRIMARY KEY DEFAULT 1,
     next_idx BIGINT NOT NULL DEFAULT 0,
