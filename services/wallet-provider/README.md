@@ -55,8 +55,10 @@ All paths start with `/wallet-provider`. A passkey ceremony has two calls:
 | `WALLET_URL` | `https://ohvea-wallet.fikua.com` | the wallet: `client_id` of its attestations and origin of its passkeys |
 | `WALLET_NAME` | `Fikua Ohvea Wallet` | name of the wallet solution, as in the trusted list |
 | `WALLET_VERSIONS_REFUSED` | *(empty)* | withdrawn versions, separated by commas |
-| `WALLET_PROVIDER_DB_URL` | *(empty)* | PostgreSQL; empty: units and keys are lost on restart |
-| `WSCD_PIN` | *(empty)* | secret, the user PIN of the token with the credential keys; required with a database. Empty: the keys are in memory |
+| `WALLET_PROVIDER_DB_URL` | *(empty)* | PostgreSQL, required |
+| `WSCD_PIN` | *(empty)* | secret, the user PIN of the token with the credential keys; required |
+| `WALLET_PROVIDER_LOCAL` | *(empty)* | `1` starts without a database and a PIN, for a local run: a restart loses the wallets, their keys and their revocations |
+| `WALLET_PROVIDER_MAX_KEYS` | `3000` | credential keys of all the wallets together. SoftHSM2 keeps them in memory, about 8 MB for each 1000: give the container 128 MB. When there is no room, a wallet gets no new keys and the log has `wscd.full` |
 | `WSCD_LABEL` | `ohvea-wallet-units` | label of the token |
 | `WSCD_LIBRARY` | `/usr/lib/softhsm/libsofthsm2.so` | PKCS#11 library. An HSM is another library |
 | `OPERATOR_ISSUER`, `OPERATOR_JWKS_URL`, `OPERATOR_AUDIENCE`, `OPERATOR_GROUP` | *(empty)* | who may revoke a unit; empty: nobody |

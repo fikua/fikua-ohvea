@@ -60,7 +60,15 @@ type Attestation struct {
 var (
 	ErrNotFound = errors.New("units: not found")
 	ErrTaken    = errors.New("units: this index is taken")
+	ErrRevoked  = errors.New("units: the unit is revoked")
+	ErrFull     = errors.New("units: too many keys")
 )
+
+// Limits of the number of keys.
+type Limits struct{ Unit, All int }
+
+// Pass says whether these numbers of keys are over a limit.
+func (l Limits) Pass(unit, all int) bool { return unit > l.Unit || all > l.All }
 
 // Store keeps the units.
 type Store interface {
@@ -75,10 +83,14 @@ type Store interface {
 	// or nothing. Revoking twice keeps the first reason.
 	Revoke(ctx context.Context, id, reason string, at time.Time) error
 
-	AddKeys(ctx context.Context, keys []Key) error
+	// AddKeys keeps new keys of one unit, all or none: ErrRevoked for a revoked
+	// unit, and ErrFull when the unit or all of them would pass their limit.
+	AddKeys(ctx context.Context, unitID string, keys []Key, limits Limits) error
 	Keys(ctx context.Context, unitID string, ids []string) ([]Key, error)
-	CountKeys(ctx context.Context, unitID string) (int, error)
-	DeleteKeys(ctx context.Context, unitID string, ids []string) error
+	// CountKeys are the keys of the unit, and of all the units.
+	CountKeys(ctx context.Context, unitID string) (unit, all int, err error)
+	// DeleteKeys returns the keys that it deleted. An unknown one is not an error.
+	DeleteKeys(ctx context.Context, unitID string, ids []string) ([]Key, error)
 
 	// AddAttestation returns ErrTaken when the list has the index.
 	AddAttestation(ctx context.Context, a Attestation) error
@@ -174,9 +186,15 @@ func (m *Memory) Revoke(_ context.Context, id, reason string, at time.Time) erro
 }
 
 // AddKeys implements Store.
-func (m *Memory) AddKeys(_ context.Context, keys []Key) error {
+func (m *Memory) AddKeys(_ context.Context, unitID string, keys []Key, limits Limits) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.units[unitID].Revoked() {
+		return ErrRevoked
+	}
+	if limits.Pass(m.count(unitID)+len(keys), len(m.keys)+len(keys)) {
+		return ErrFull
+	}
 	for _, k := range keys {
 		m.keys[k.ID] = k
 	}
@@ -199,24 +217,34 @@ func (m *Memory) Keys(_ context.Context, unitID string, ids []string) ([]Key, er
 }
 
 // CountKeys implements Store.
-func (m *Memory) CountKeys(_ context.Context, unitID string) (int, error) {
+func (m *Memory) CountKeys(_ context.Context, unitID string) (int, int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.count(unitID), len(m.keys), nil
+}
+
+func (m *Memory) count(unitID string) int {
 	n := 0
 	for _, k := range m.keys {
 		if k.UnitID == unitID {
 			n++
 		}
 	}
-	return n, nil
+	return n
 }
 
 // DeleteKeys implements Store.
-func (m *Memory) DeleteKeys(_ context.Context, unitID string, ids []string) error {
+func (m *Memory) DeleteKeys(_ context.Context, unitID string, ids []string) ([]Key, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	maps.DeleteFunc(m.keys, func(id string, k Key) bool { return k.UnitID == unitID && slices.Contains(ids, id) })
-	return nil
+	var deleted []Key
+	for _, id := range ids {
+		if k, ok := m.keys[id]; ok && k.UnitID == unitID {
+			deleted = append(deleted, k)
+			delete(m.keys, id)
+		}
+	}
+	return deleted, nil
 }
 
 // AddAttestation implements Store.

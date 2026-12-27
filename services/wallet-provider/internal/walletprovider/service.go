@@ -55,10 +55,16 @@ const (
 	ceremonyLife = 5 * time.Minute
 	// sessionIdle ends a session that nobody uses.
 	sessionIdle = 5 * time.Minute
+	// passkeyLife ends a session in use: after it, the person confirms again. So
+	// an attestation is never far from a passkey (TS3 §2.2.1.1).
+	passkeyLife = time.Hour
+	// revokePasskeyLife is the same for a revocation, that has no way back.
+	revokePasskeyLife = 5 * time.Minute
 
-	maxBatch  = 50
-	maxKeys   = 2000
-	maxLength = 16 * 1024
+	maxBatch = 50
+	// maxUnitKeys is for some credentials of 10 copies each, in two formats.
+	maxUnitKeys = 200
+	maxLength   = 16 * 1024
 )
 
 // Config of a Service.
@@ -71,6 +77,8 @@ type Config struct {
 	// RefusedVersions are wallet versions that get no attestation: the way to
 	// withdraw one with a vulnerability.
 	RefusedVersions []string
+	// MaxKeys is the number of keys of all the units together. Zero: 3000.
+	MaxKeys int
 }
 
 // Service is the wallet provider.
@@ -104,6 +112,8 @@ type toSign struct {
 type session struct {
 	unitID string
 	last   time.Time
+	// passkey is when the person used the passkey.
+	passkey time.Time
 }
 
 type signedList struct {
@@ -118,6 +128,9 @@ func NewService(cfg Config, key *SigningKey, store units.Store, device wscd.Devi
 		return nil, fmt.Errorf("walletprovider: the wallet URL %q is not valid", cfg.WalletURL)
 	}
 	host, _, _ = strings.Cut(host, ":")
+	if cfg.MaxKeys == 0 {
+		cfg.MaxKeys = 3000
+	}
 	w, err := webauthn.New(&webauthn.Config{RPID: host, RPDisplayName: "Fikua Ohvea Wallet", RPOrigins: []string{cfg.WalletURL}})
 	if err != nil {
 		return nil, err
@@ -208,12 +221,36 @@ func (s *Service) open(unitID string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, old := range s.sessions {
-		if now.Sub(old.last) > sessionIdle {
+		if old.over(now) {
 			delete(s.sessions, k)
 		}
 	}
-	s.sessions[string(hash(token))] = session{unitID: unitID, last: now}
+	s.sessions[string(hash(token))] = session{unitID: unitID, last: now, passkey: now}
 	return token
+}
+
+func (s session) over(now time.Time) bool {
+	return now.Sub(s.last) > sessionIdle || now.Sub(s.passkey) > passkeyLife
+}
+
+// confirmed notes that the person of a session has just used the passkey.
+func (s *Service) confirmed(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if se, ok := s.sessions[string(hash(token))]; ok {
+		se.passkey = s.now()
+		s.sessions[string(hash(token))] = se
+	}
+}
+
+// justConfirmed refuses a session whose passkey is not of the last minutes.
+func (s *Service) justConfirmed(token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if se, ok := s.sessions[string(hash(token))]; !ok || s.now().Sub(se.passkey) > revokePasskeyLife {
+		return refused("login_required", nil)
+	}
+	return nil
 }
 
 // Close ends a session.
@@ -228,7 +265,7 @@ func (s *Service) unit(ctx context.Context, token string) (units.Unit, error) {
 	s.mu.Lock()
 	k := string(hash(token))
 	se, ok := s.sessions[k]
-	if ok && s.now().Sub(se.last) > sessionIdle {
+	if ok && se.over(s.now()) {
 		delete(s.sessions, k)
 		ok = false
 	}
@@ -366,7 +403,7 @@ type WIA struct {
 
 // IssueWIA attests a wallet unit that has a session. The integrity check of a
 // web application is what a provider can see: the account is active, the person
-// has just used the passkey at the origin of the wallet, and this version is not
+// used the passkey at the origin of the wallet in the last hour, and this version is not
 // withdrawn.
 func (s *Service) IssueWIA(ctx context.Context, token string, req WIARequest) (WIA, error) {
 	u, err := s.unit(ctx, token)
@@ -463,6 +500,7 @@ type Keys struct {
 
 // CreateKeys makes keys in the WSCD and attests them. A key is only in one KA.
 func (s *Service) CreateKeys(ctx context.Context, token string, req KeysRequest) (Keys, error) {
+	var made []units.Key
 	u, err := s.unit(ctx, token)
 	if err != nil {
 		return Keys{}, err
@@ -470,21 +508,33 @@ func (s *Service) CreateKeys(ctx context.Context, token string, req KeysRequest)
 	if req.Count < 1 || req.Count > maxBatch || req.Nonce == "" || len(req.Nonce) > 1024 {
 		return Keys{}, refused("request_not_valid", nil)
 	}
-	have, err := s.store.CountKeys(ctx, u.ID)
+	limits := units.Limits{Unit: maxUnitKeys, All: s.cfg.MaxKeys}
+	unit, all, err := s.store.CountKeys(ctx, u.ID)
 	if err != nil {
 		return Keys{}, err
 	}
-	if have+req.Count > maxKeys {
-		return Keys{}, refused("too_many_keys", nil)
+	if limits.Pass(unit+req.Count, all+req.Count) {
+		return Keys{}, s.full(ctx, all, req.Count)
 	}
+	kept := false
+	defer func() {
+		if kept {
+			return
+		}
+		// The person has none of these keys: they do not stay in the device.
+		for _, key := range made {
+			s.destroy(ctx, u.ID, key.Sealed)
+		}
+	}()
 	out := Keys{Keys: make([]NewKey, req.Count)}
-	stored := make([]units.Key, req.Count)
 	attested := make([]jwk.Key, req.Count)
 	for i := range out.Keys {
 		public, sealed, err := s.device.Create(u.ID)
 		if err != nil {
 			return Keys{}, err
 		}
+		id := random(16)
+		made = append(made, units.Key{ID: id, UnitID: u.ID, Sealed: sealed})
 		key, err := jwk.Import(public)
 		if err != nil {
 			return Keys{}, err
@@ -492,8 +542,7 @@ func (s *Service) CreateKeys(ctx context.Context, token string, req KeysRequest)
 		if err := key.Set(jwk.AlgorithmKey, s.key.Algorithm()); err != nil {
 			return Keys{}, err
 		}
-		id := random(16)
-		out.Keys[i], stored[i], attested[i] = NewKey{ID: id, JWK: key}, units.Key{ID: id, UnitID: u.ID, Sealed: sealed}, key
+		out.Keys[i], attested[i] = NewKey{ID: id, JWK: key}, key
 	}
 	status, err := s.attest(ctx, units.ListKA, u.ID, req.StatusPeriod)
 	if err != nil {
@@ -509,7 +558,30 @@ func (s *Service) CreateKeys(ctx context.Context, token string, req KeysRequest)
 	if err != nil {
 		return Keys{}, err
 	}
-	return out, s.store.AddKeys(ctx, stored)
+	err = s.store.AddKeys(ctx, u.ID, made, limits)
+	switch {
+	case errors.Is(err, units.ErrRevoked):
+		// Revoked while its keys were made.
+		if u, err = s.store.Unit(ctx, u.ID); err == nil {
+			err = valid(u)
+		}
+		return Keys{}, err
+	case errors.Is(err, units.ErrFull):
+		return Keys{}, s.full(ctx, all, req.Count)
+	case err != nil:
+		return Keys{}, err
+	}
+	kept = true
+	return out, nil
+}
+
+// full is the answer to a unit with too many keys, or to any unit when the
+// device has no room for more: an operator has to know that one.
+func (s *Service) full(ctx context.Context, all, more int) error {
+	if all+more > s.cfg.MaxKeys {
+		slog.ErrorContext(ctx, "no room for more credential keys", "error.type", "wscd.full", "keys", all, "limit", s.cfg.MaxKeys)
+	}
+	return refused("too_many_keys", nil)
 }
 
 // DeleteKeys destroys keys of the unit.
@@ -518,11 +590,8 @@ func (s *Service) DeleteKeys(ctx context.Context, token string, ids []string) er
 	if err != nil {
 		return err
 	}
-	keys, err := s.store.Keys(ctx, u.ID, ids)
+	keys, err := s.store.DeleteKeys(ctx, u.ID, ids)
 	if err != nil {
-		return err
-	}
-	if err := s.store.DeleteKeys(ctx, u.ID, ids); err != nil {
 		return err
 	}
 	for _, key := range keys {
@@ -606,6 +675,7 @@ func (s *Service) FinishSign(ctx context.Context, token, id string, answer []byt
 	if err := s.store.Seen(ctx, u.ID, *passkey, s.now()); err != nil {
 		return nil, err
 	}
+	s.confirmed(token)
 	out := make([]string, len(c.signs))
 	for i, item := range c.signs {
 		signature, err := s.device.Sign(u.ID, item.key.Sealed, item.digest)
@@ -627,6 +697,9 @@ const (
 func (s *Service) RevokeOwn(ctx context.Context, token string) (string, error) {
 	u, err := s.unit(ctx, token)
 	if err != nil {
+		return "", err
+	}
+	if err := s.justConfirmed(token); err != nil {
 		return "", err
 	}
 	s.Close(token)

@@ -51,7 +51,7 @@ func main() {
 		telemetry.Fatal("key storage not opened", "startup.wscd", err)
 	}
 	service, err := walletprovider.NewService(walletprovider.Config{
-		BaseURL: cfg.BaseURL, WalletURL: cfg.WalletURL, WalletName: cfg.WalletName, RefusedVersions: cfg.RefusedVersions,
+		BaseURL: cfg.BaseURL, WalletURL: cfg.WalletURL, WalletName: cfg.WalletName, RefusedVersions: cfg.RefusedVersions, MaxKeys: cfg.MaxKeys,
 	}, signingKey, store, device)
 	if err != nil {
 		telemetry.Fatal("wallet provider not started", "startup.service", err)
@@ -111,8 +111,8 @@ func loadSigningKey(cfg config.Config) (*walletprovider.SigningKey, error) {
 	return walletprovider.NewSigningKey(signer, [][]byte{leafDER})
 }
 
-// openDevice opens the token with the credential keys. Without a PIN they are in
-// memory: a local run.
+// openDevice opens the token with the credential keys. Without a PIN (only a local
+// run, see config.Load) they are in memory.
 func openDevice(cfg config.Config) (wscd.Device, error) {
 	if cfg.WSCDPin == "" {
 		slog.Warn("the credential keys are in memory: they are lost on restart")

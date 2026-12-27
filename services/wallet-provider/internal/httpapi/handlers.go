@@ -195,7 +195,7 @@ func (h *Handler) statusList(w http.ResponseWriter, r *http.Request) {
 func certification(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"wallet_solution": map[string]any{"certified": false, "note": "Fikua Ohvea is a test environment. No conformity assessment body has certified this wallet solution."},
-		"key_storage":     map[string]any{"certified": false, "is_wscd": false, "type": "remote, software", "note": "The keys are sealed in a database. This is not a certified WSCD."},
+		"key_storage":     map[string]any{"certified": false, "is_wscd": false, "type": "remote, software", "note": "The keys are in a SoftHSM2 token, which is software. This is not a certified WSCD."},
 	})
 }
 

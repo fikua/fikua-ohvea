@@ -6,7 +6,7 @@ What this provider decides when the norm leaves the decision to it. It is a sand
 
 | Subject | WIA | KA (remote key store) | Norm |
 |---|---|---|---|
-| Who gets it | An active wallet unit, with a passkey confirmation of the last five minutes and a wallet version that is not withdrawn | The same | ARF WURevocation_03, WIAM |
+| Who gets it | An active wallet unit, with a passkey confirmation of the last hour and a wallet version that is not withdrawn | The same | ARF WURevocation_03, WIAM |
 | Life | 1 hour | 10 minutes | TS3: a WIA lives less than 24 hours |
 | Use | One per authorization | One per issuance, for all the keys of the batch | ARF WUA_17: an issuer cannot follow a person from one issuance to the next |
 | Status entry | One random entry each, never reused | The same | TS3 §2.4, ARF VCR_17 |
@@ -17,7 +17,7 @@ There are no attestations for a local key store: the wallet keeps no credential 
 
 ## Revocation
 
-A revocation is for ever. It destroys the keys, and the lists change at once.
+A revocation is for ever. From the wallet, it needs a passkey confirmation of the last five minutes. It destroys the keys, and the lists change at once.
 
 | Cause | Who decides |
 |---|---|
@@ -41,4 +41,4 @@ Not collected: name, address or e-mail of the person; issuers and verifiers they
 
 ## Data of the person
 
-A wallet unit is a random identifier, a passkey public key and the sealed keys. The provider does not know who the person is. To sign, the wallet sends only a SHA-256 digest: the provider learns when a key is used, not for which verifier nor with which data.
+A wallet unit is a random identifier, a passkey public key and its credential keys, in a SoftHSM2 token. A unit has at most 200 keys. The provider does not know who the person is. To sign, the wallet sends only a SHA-256 digest: the provider learns when a key is used, not for which verifier nor with which data.

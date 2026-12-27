@@ -4,6 +4,7 @@ import "testing"
 
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv("FIKUA_BASE_URL", "")
+	t.Setenv("WALLET_PROVIDER_LOCAL", "1")
 	t.Setenv("FIKUA_DSS_WALLET_PROVIDER_CREDENTIAL_ID", "")
 	c, err := Load()
 	if err != nil {
@@ -14,10 +15,23 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
-func TestStoredKeysNeedTheMasterKey(t *testing.T) {
-	t.Setenv("WALLET_PROVIDER_DB_URL", "postgres://db")
-	t.Setenv("WSCD_PIN", "")
-	if _, err := Load(); err == nil {
-		t.Fatal("a database without the token loses the keys on restart")
+func TestADeploymentKeepsItsState(t *testing.T) {
+	for _, tc := range []struct {
+		db, pin, local string
+		ok             bool
+	}{
+		{"", "", "", false},
+		{"", "1234", "", false},
+		{"postgres://db", "", "", false},
+		{"postgres://db", "", "1", false},
+		{"postgres://db", "1234", "", true},
+		{"", "", "1", true},
+	} {
+		t.Setenv("WALLET_PROVIDER_DB_URL", tc.db)
+		t.Setenv("WSCD_PIN", tc.pin)
+		t.Setenv("WALLET_PROVIDER_LOCAL", tc.local)
+		if _, err := Load(); (err == nil) != tc.ok {
+			t.Errorf("%+v: %v", tc, err)
+		}
 	}
 }

@@ -137,12 +137,42 @@ func (p *Postgres) Revoke(ctx context.Context, id, reason string, at time.Time) 
 	})
 }
 
-// AddKeys implements Store.
-func (p *Postgres) AddKeys(ctx context.Context, keys []Key) error {
-	_, err := p.pool.CopyFrom(ctx, pgx.Identifier{"unit_keys"}, []string{"id", "unit_id", "sealed"},
-		pgx.CopyFromSlice(len(keys), func(i int) ([]any, error) { return []any{keys[i].ID, keys[i].UnitID, keys[i].Sealed}, nil }))
-	return err
+// addKeysLock makes the additions of keys one after the other: the limit of all
+// the units needs a count that nobody changes.
+const addKeysLock = 0x6f68766561 // "ohvea"
+
+// AddKeys implements Store. The lock of the unit makes a revocation wait, and
+// then it finds these keys too.
+func (p *Postgres) AddKeys(ctx context.Context, unitID string, keys []Key, limits Limits) error {
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(addKeysLock)); err != nil {
+			return err
+		}
+		var revoked bool
+		err := tx.QueryRow(ctx, `SELECT revoked_at IS NOT NULL FROM units WHERE id = $1 FOR UPDATE`, unitID).Scan(&revoked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if revoked {
+			return ErrRevoked
+		}
+		var unit, all int
+		if err := tx.QueryRow(ctx, countKeys, unitID).Scan(&unit, &all); err != nil {
+			return err
+		}
+		if limits.Pass(unit+len(keys), all+len(keys)) {
+			return ErrFull
+		}
+		_, err = tx.CopyFrom(ctx, pgx.Identifier{"unit_keys"}, []string{"id", "unit_id", "sealed"},
+			pgx.CopyFromSlice(len(keys), func(i int) ([]any, error) { return []any{keys[i].ID, unitID, keys[i].Sealed}, nil }))
+		return err
+	})
 }
+
+const countKeys = `SELECT count(*) FILTER (WHERE unit_id = $1), count(*) FROM unit_keys`
 
 // Keys implements Store.
 func (p *Postgres) Keys(ctx context.Context, unitID string, ids []string) ([]Key, error) {
@@ -170,16 +200,18 @@ func (p *Postgres) Keys(ctx context.Context, unitID string, ids []string) ([]Key
 }
 
 // CountKeys implements Store.
-func (p *Postgres) CountKeys(ctx context.Context, unitID string) (int, error) {
-	var n int
-	err := p.pool.QueryRow(ctx, `SELECT count(*) FROM unit_keys WHERE unit_id = $1`, unitID).Scan(&n)
-	return n, err
+func (p *Postgres) CountKeys(ctx context.Context, unitID string) (unit, all int, err error) {
+	err = p.pool.QueryRow(ctx, countKeys, unitID).Scan(&unit, &all)
+	return unit, all, err
 }
 
 // DeleteKeys implements Store.
-func (p *Postgres) DeleteKeys(ctx context.Context, unitID string, ids []string) error {
-	_, err := p.pool.Exec(ctx, `DELETE FROM unit_keys WHERE unit_id = $1 AND id = ANY($2)`, unitID, ids)
-	return err
+func (p *Postgres) DeleteKeys(ctx context.Context, unitID string, ids []string) ([]Key, error) {
+	rows, err := p.pool.Query(ctx, `DELETE FROM unit_keys WHERE unit_id = $1 AND id = ANY($2) RETURNING id, unit_id, sealed`, unitID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Key])
 }
 
 // AddAttestation implements Store.

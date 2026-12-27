@@ -12,9 +12,12 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/asn1"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
+	"slices"
 	"sync"
 
 	"github.com/miekg/pkcs11"
@@ -34,6 +37,8 @@ type Device struct {
 	ctx     *pkcs11.Ctx
 	mu      sync.Mutex
 	session pkcs11.SessionHandle
+	// handles are the keys that were found: a search reads the whole token.
+	handles map[string]pkcs11.ObjectHandle
 }
 
 // Open logs in to the token with that label. A process can open one library
@@ -53,7 +58,7 @@ func Open(library, label, pin string) (*Device, error) {
 		ctx.Destroy()
 		return nil, err
 	}
-	return &Device{ctx: ctx, session: session}, nil
+	return &Device{ctx: ctx, session: session, handles: map[string]pkcs11.ObjectHandle{}}, nil
 }
 
 func login(ctx *pkcs11.Ctx, label, pin string) (pkcs11.SessionHandle, error) {
@@ -119,8 +124,11 @@ func (d *Device) Create(owner string) (*ecdsa.PublicKey, []byte, error) {
 	if err != nil {
 		return nil, nil, errors.Join(err, d.ctx.DestroyObject(d.session, private))
 	}
+	d.handles[name(owner, id)] = private
 	return key, id, nil
 }
+
+func name(owner string, id []byte) string { return owner + "/" + hex.EncodeToString(id) }
 
 // point reads a public key and forgets it.
 func (d *Device) point(public pkcs11.ObjectHandle) (*ecdsa.PublicKey, error) {
@@ -148,14 +156,20 @@ func (d *Device) Sign(owner string, sealed, digest []byte) ([]byte, error) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	keys, err := d.find(owner, sealed)
-	if err != nil {
-		return nil, err
+	key, known := d.handles[name(owner, sealed)]
+	if !known {
+		keys, err := d.find(owner, sealed)
+		if err != nil {
+			return nil, err
+		}
+		if len(keys) != 1 || sealed == nil {
+			return nil, errors.New("wscd: the unit has no such key")
+		}
+		key = keys[0]
+		d.handles[name(owner, sealed)] = key
 	}
-	if len(keys) != 1 {
-		return nil, errors.New("wscd: the unit has no such key")
-	}
-	if err := d.ctx.SignInit(d.session, []*pkcs11.Mechanism{pkcs11.NewMechanism(pkcs11.CKM_ECDSA, nil)}, keys[0]); err != nil {
+	if err := d.ctx.SignInit(d.session, []*pkcs11.Mechanism{pkcs11.NewMechanism(pkcs11.CKM_ECDSA, nil)}, key); err != nil {
+		delete(d.handles, name(owner, sealed))
 		return nil, fmt.Errorf("wscd: sign: %w", err)
 	}
 	signature, err := d.ctx.Sign(d.session, digest)
@@ -176,6 +190,7 @@ func (d *Device) Destroy(owner string, sealed []byte) error {
 	if err != nil {
 		return err
 	}
+	maps.DeleteFunc(d.handles, func(_ string, handle pkcs11.ObjectHandle) bool { return slices.Contains(keys, handle) })
 	for _, key := range keys {
 		err = errors.Join(err, d.ctx.DestroyObject(d.session, key))
 	}

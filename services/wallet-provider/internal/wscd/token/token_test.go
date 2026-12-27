@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/miekg/pkcs11"
+
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/wscd"
 )
 
@@ -95,6 +97,23 @@ func TestDevice(t *testing.T) {
 	} {
 		if _, err := sign(); err == nil {
 			t.Error(name)
+		}
+	}
+
+	private, err := d.find("unit-a", id)
+	if err != nil || len(private) != 1 {
+		t.Fatalf("%v, %d keys", err, len(private))
+	}
+	attributes, err := d.ctx.GetAttributeValue(d.session, private[0], []*pkcs11.Attribute{
+		pkcs11.NewAttribute(pkcs11.CKA_SENSITIVE, nil), pkcs11.NewAttribute(pkcs11.CKA_EXTRACTABLE, nil)})
+	if err != nil || attributes[0].Value[0] != 1 || attributes[1].Value[0] != 0 {
+		t.Errorf("the private key can leave the token: %v %v", attributes, err)
+	}
+	// A key made before this process: it is searched in the token.
+	clear(d.handles)
+	for range 2 {
+		if _, err := d.Sign("unit-a", id, digest[:]); err != nil {
+			t.Error(err)
 		}
 	}
 
