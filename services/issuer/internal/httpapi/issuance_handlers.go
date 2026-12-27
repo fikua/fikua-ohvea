@@ -121,6 +121,10 @@ func (h *Handler) nonce(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"c_nonce": nonce})
 }
 
+// maxCredentialRequest is much more than a request with one proof and its
+// certificates.
+const maxCredentialRequest = 256 << 10
+
 func (h *Handler) credential(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	reject := func(err error) {
@@ -147,7 +151,7 @@ func (h *Handler) credential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCredentialRequest))
 	if err != nil {
 		reject(oauth2.BadRequest(oauth2.InvalidCredentialRequest, "Failed to read request body: "+err.Error()))
 		return

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -194,6 +195,13 @@ func TestSDJWTFollowsTheScheme(t *testing.T) {
 		}
 		disclosed[arr[1].(string)] = arr[2]
 	}
+	// Each part of a place is disclosed on its own (PID_21).
+	if place := fmt.Sprint(disclosed["place_of_birth"]); strings.Contains(place, "Barcelona") || strings.Contains(place, "country") || !strings.Contains(place, "_sd") {
+		t.Errorf("place_of_birth = %s", place)
+	}
+	if disclosed["country"] != "ES" {
+		t.Errorf("no disclosure of the country of birth: %v", disclosed)
+	}
 	if disclosed["birthdate"] != "1990-06-15" || !reflect.DeepEqual(elements, []any{"ES"}) ||
 		disclosed["picture"] != "" || disclosed["sex"] != float64(2) || disclosed["locality"] != "Barcelona" {
 		t.Errorf("disclosures = %v", disclosed)
@@ -257,5 +265,22 @@ func TestASchemeSignsWithItsOwnSigner(t *testing.T) {
 	}
 	if keys := s.SigningKeys(); len(keys) != 2 || keys[0] != def || keys[1] != other {
 		t.Errorf("signing keys = %v", keys)
+	}
+}
+
+// Two formats are two credentials: with the same entry in the status list, two
+// verifiers could know that they saw the same person.
+func TestEachFormatHasItsOwnStatus(t *testing.T) {
+	s, _ := statusService(t)
+	def := pidScheme()
+	def.Rulebook.Revocation = "attestation_status_list"
+	res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err1 := s.allocateStatus(def, res.IssuanceID)
+	second, err2 := s.allocateStatus(def, res.IssuanceID)
+	if err1 != nil || err2 != nil || first.idx == second.idx {
+		t.Errorf("%+v and %+v, %v, %v", first, second, err1, err2)
 	}
 }

@@ -122,19 +122,23 @@ func TestEncryptionIsRefused(t *testing.T) {
 		enc      jwa.ContentEncryptionAlgorithm
 		options  []jwe.EncryptOption
 		otherKey bool
+		change   func(t *testing.T, message []byte) []byte
 	}{
-		"a response key in a plain request": {response: params{"jwk": good, "enc": "A256GCM"}, plain: true},
-		"another enc for the response":      {response: params{"jwk": good, "enc": "A128CBC-HS256"}},
-		"compression of the response":       {response: params{"jwk": good, "enc": "A256GCM", "zip": "DEF"}},
-		"no key":                            {response: params{"enc": "A256GCM"}},
-		"a key of another curve":            {response: params{"jwk": p384, "enc": "A256GCM"}},
-		"a key off the curve":               {response: params{"jwk": change("x", good["y"]), "enc": "A256GCM"}},
-		"a key of another alg":              {response: params{"jwk": change("alg", "ECDH-ES+A128KW"), "enc": "A256GCM"}},
-		"a private key":                     {response: params{"jwk": change("d", good["x"]), "enc": "A256GCM"}},
-		"not an object":                     {response: "yes"},
-		"another enc for the request":       {enc: jwa.A128CBC_HS256()},
-		"compression of the request":        {options: []jwe.EncryptOption{jwe.WithCompress(jwa.Deflate())}},
-		"a key that is not the current one": {otherKey: true},
+		"a response key in a plain request":        {response: params{"jwk": good, "enc": "A256GCM"}, plain: true},
+		"another enc for the response":             {response: params{"jwk": good, "enc": "A128CBC-HS256"}},
+		"compression of the response":              {response: params{"jwk": good, "enc": "A256GCM", "zip": "DEF"}},
+		"no key":                                   {response: params{"enc": "A256GCM"}},
+		"a key of another curve":                   {response: params{"jwk": p384, "enc": "A256GCM"}},
+		"a key off the curve":                      {response: params{"jwk": change("x", good["y"]), "enc": "A256GCM"}},
+		"a key of another alg":                     {response: params{"jwk": change("alg", "ECDH-ES+A128KW"), "enc": "A256GCM"}},
+		"a private key":                            {response: params{"jwk": change("d", good["x"]), "enc": "A256GCM"}},
+		"not an object":                            {response: "yes"},
+		"another enc for the request":              {enc: jwa.A128CBC_HS256()},
+		"compression of the request":               {options: []jwe.EncryptOption{jwe.WithCompress(jwa.Deflate())}},
+		"a key that is not the current one":        {otherKey: true},
+		"a key to sign":                            {response: params{"jwk": change("use", "sig"), "enc": "A256GCM"}},
+		"the JSON form":                            {change: jsonForm(nil)},
+		"compression outside the protected header": {change: jsonForm(params{"zip": "DEF"})},
 	} {
 		t.Run(name, func(t *testing.T) {
 			req, s := newCredentialRequest(t, "attestation_status_list")
@@ -153,11 +157,50 @@ func TestEncryptionIsRefused(t *testing.T) {
 				body, _ = json.Marshal(req.body)
 				mediaType = "application/json"
 			}
+			if tc.change != nil {
+				body = tc.change(t, body)
+			}
 			_, _, err := s.Credential(context.Background(), req.token, req.dpop, mediaType, body)
 			var status *oauth2.Exception
 			if !errors.As(err, &status) || status.Err.Code != "invalid_encryption_parameters" {
 				t.Errorf("err = %v", err)
 			}
+			// Nothing was issued: the record is as it was, with no status entry.
+			store := s.issuances.(*Store)
+			rec, _ := store.FindByID(onlyRecord(t, store))
+			if entries, err := store.AllEntries(); rec.Status == statusIssued || err != nil || len(entries) != 0 {
+				t.Errorf("record %s, status entries %v, %v", rec.Status, entries, err)
+			}
 		})
+	}
+}
+
+// jsonForm writes a compact JWE in the JSON form, with more in the header that
+// is not protected.
+func jsonForm(header map[string]any) func(*testing.T, []byte) []byte {
+	return func(t *testing.T, message []byte) []byte {
+		t.Helper()
+		parts := strings.Split(string(message), ".")
+		if len(parts) != 5 {
+			t.Fatalf("%d parts", len(parts))
+		}
+		form := map[string]any{"protected": parts[0], "iv": parts[2], "ciphertext": parts[3], "tag": parts[4]}
+		if header != nil {
+			form["header"] = header
+		}
+		out, err := json.Marshal(form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+}
+
+func TestANullResponseEncryptionIsNone(t *testing.T) {
+	req, s := newCredentialRequest(t, "attestation_status_list")
+	req.body["credential_response_encryption"] = nil
+	body, _ := json.Marshal(req.body)
+	if _, mediaType, err := s.Credential(context.Background(), req.token, req.dpop, "application/json", body); err != nil || mediaType != "application/json" {
+		t.Errorf("%s, %v", mediaType, err)
 	}
 }

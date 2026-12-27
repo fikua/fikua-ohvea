@@ -1,6 +1,7 @@
 package oid4vci
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdh"
 	"crypto/rand"
@@ -83,6 +84,12 @@ var errEncryptedRequest = oauth2.BadRequest(oauth2.InvalidEncryptionParameters,
 
 // Decrypt returns the Credential Request of a compact JWE.
 func (k *RequestKey) Decrypt(message []byte) ([]byte, error) {
+	// Only the compact form, as §10 asks. The JSON forms have headers without
+	// protection, where a compression could be.
+	message = bytes.TrimSpace(message)
+	if bytes.Count(message, []byte(".")) != 4 || bytes.ContainsAny(message, "{\"") {
+		return nil, errEncryptedRequest
+	}
 	msg, err := jwe.Parse(message)
 	if err != nil {
 		return nil, errEncryptedRequest
@@ -111,7 +118,7 @@ type ResponseEncryption struct {
 // has none. encrypted says whether the request was: without that, an attacker
 // could change the key, and OID4VCI 1.0 §8.2 forbids it.
 func (r CredentialRequest) ResponseEncryption(encrypted bool) (*ResponseEncryption, error) {
-	if r.CredentialResponseEncryption == nil {
+	if raw := string(r.CredentialResponseEncryption); raw == "" || raw == "null" {
 		return nil, nil
 	}
 	refuse := func(why string) (*ResponseEncryption, error) {
@@ -156,6 +163,9 @@ func publicEncryptionKey(raw []byte) (jwk.Key, error) {
 	}
 	if alg, ok := key.Algorithm(); !ok || alg.String() != jwa.ECDH_ES().String() {
 		return nil, errors.New("the alg of jwk must be ECDH-ES")
+	}
+	if use, ok := key.KeyUsage(); ok && use != "enc" {
+		return nil, errors.New("the use of jwk must be enc")
 	}
 	return key, nil
 }

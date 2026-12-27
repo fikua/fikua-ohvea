@@ -1,7 +1,8 @@
+import { Encoder, Tag } from 'cbor-x';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { exportPublicJwk, generateHolderKeyPair } from './crypto';
 import { checkReceived } from './received';
-import { hide, issuer, signedMdoc, signedSdJwt, type Issuer } from './test/credentials';
+import { hide, hideElement, issuer, signedMdoc, signedSdJwt, statusListToken, type Issuer } from './test/credentials';
 import { base64urlDecode, base64urlEncode, base64urlEncodeJson } from './utils';
 
 const WRONG = 'signature of the credential is not correct';
@@ -43,6 +44,41 @@ describe('a received SD-JWT VC', () => {
         await expect(check(await good({ cnf: undefined }))).rejects.toThrow(NOT_MINE);
     });
 
+    it.each<[string, () => Promise<object>]>([
+        ['a digest twice', async () => { const d = await hide('a', 1); return { _sd: [d, d] }; }],
+        ['a name that is already there', async () => ({ name: 'Ada', _sd: [await hide('name', 'Eve')] })],
+        ['a reserved name', async () => ({ _sd: [await hide('_sd', [])] })],
+        ['an element of a list as a member', async () => ({ _sd: [(await hideElement('x'))['...']] })],
+        ['a member as an element of a list', async () => ({ list: [{ '...': await hide('a', 1) }] })],
+        ['a date that is a text', async () => ({ exp: '99999999999' })],
+    ])('is refused with %s', async (_, payload) => {
+        await expect(check(await signedSdJwt(by, mine, await payload()))).rejects.toThrow(WRONG);
+    });
+
+    it('is refused when a disclosure comes twice', async () => {
+        const raw = await signedSdJwt(by, mine, { _sd: [await hide('a', 1)] });
+        await expect(check(raw + raw.split('~')[1] + '~')).rejects.toThrow(WRONG);
+    });
+
+    it('is taken with elements of a list, and with digests that point to nothing', async () => {
+        await expect(check(await good({ list: [await hideElement('x'), { '...': 'decoy' }], more: { _sd: ['other'] } }))).resolves.toBeUndefined();
+    });
+
+    it('is refused before its first day, with some room for the clock', async () => {
+        const inMinutes = (m: number) => ({ nbf: Date.now() / 1000 + m * 60 });
+        await expect(check(await good(inMinutes(60)))).rejects.toThrow('not valid yet');
+        await expect(check(await good(inMinutes(2)))).resolves.toBeUndefined();
+    });
+
+    it('is refused when only one half of the key is ours', async () => {
+        await expect(check(await good({ cnf: { jwk: { ...jwk, y: jwk.x } } }))).rejects.toThrow(NOT_MINE);
+    });
+
+    it('is refused when what is signed is not a credential', async () => {
+        const list = await statusListToken(by, 'https://issuer.test/list', [0]);
+        await expect(check(list + '~')).rejects.toThrow(WRONG);
+    });
+
     it('is refused when it, or the certificate of the issuer, has expired', async () => {
         await expect(check(await good({ exp: 1 }))).rejects.toThrow(EXPIRED);
         await expect(check(await signedSdJwt(await issuer(-1), mine))).rejects.toThrow(WRONG);
@@ -63,9 +99,29 @@ describe('a received mdoc', () => {
         await expect(check(base64urlEncode(flip(raw.slice(), raw.length - 1)))).rejects.toThrow(WRONG);
     });
 
+    it('is refused with an element that is not signed, or is there twice', async () => {
+        const encoder = new Encoder({ useRecords: false, mapsAsObjects: false, variableMapSize: true, tagUint8Array: false });
+        const change = async (elements: Record<string, unknown>, edit: (items: Tag[]) => void) => {
+            const doc = encoder.decode(base64urlDecode(await signedMdoc(by, mine, elements))) as Map<string, unknown>;
+            edit((doc.get('nameSpaces') as Map<string, Tag[]>).get('pid')!);
+            return base64urlEncode(new Uint8Array(encoder.encode(doc)));
+        };
+        const item = (digestID: number) => new Tag(new Uint8Array(encoder.encode(new Map<string, unknown>(
+            [['digestID', digestID], ['random', new Uint8Array(16)], ['elementIdentifier', 'age'], ['elementValue', 99]]))), 24);
+        await expect(check(await change({ name: 'Ada' }, () => {}))).resolves.toBeUndefined();
+        await expect(check(await change({ name: 'Ada' }, items => items.push(item(7))))).rejects.toThrow(WRONG);
+        await expect(check(await change({ name: 'Ada' }, items => items.push(items[0])))).rejects.toThrow(WRONG);
+    });
+
+    it('is refused with digests of another kind', async () => {
+        await expect(check(await signedMdoc(by, mine, {}, { digestAlgorithm: 'SHA-512' }))).rejects.toThrow(WRONG);
+    });
+
     it('is refused when it is for another key, or has expired', async () => {
         await expect(check(await signedMdoc(by, await generateHolderKeyPair(), {}))).rejects.toThrow(NOT_MINE);
-        const validityInfo = new Map([['validUntil', new Date(1000)]]);
+        const validityInfo = new Map([['validFrom', new Date(0)], ['validUntil', new Date(1000)]]);
+        const later = new Map([['validFrom', new Date(Date.now() + 9e6)], ['validUntil', new Date(Date.now() + 9e7)]]);
+        await expect(check(await signedMdoc(by, mine, {}, { validityInfo: later }))).rejects.toThrow('not valid yet');
         await expect(check(await signedMdoc(by, mine, {}, { validityInfo }))).rejects.toThrow(EXPIRED);
     });
 });

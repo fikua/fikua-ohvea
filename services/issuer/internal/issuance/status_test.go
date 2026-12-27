@@ -80,7 +80,7 @@ func TestARevocableCredentialHasAStatus(t *testing.T) {
 	if status == nil || status.uri != "https://issuer.test/oid4vci/v1/status-list/pid" {
 		t.Fatalf("status = %+v", status)
 	}
-	if _, _, ok := store.FindByRecordID("rec-pid"); !ok {
+	if _, ok := store.StatusOf("rec-pid"); !ok {
 		t.Error("no status list entry")
 	}
 
@@ -112,7 +112,7 @@ func TestAShortLivedCredentialHasNoStatus(t *testing.T) {
 	if status != nil {
 		t.Fatalf("status = %+v, want none", status)
 	}
-	if _, _, ok := store.FindByRecordID("rec-padro"); ok {
+	if _, ok := store.StatusOf("rec-padro"); ok {
 		t.Error("a short-lived credential took a status list entry")
 	}
 
@@ -251,7 +251,9 @@ func TestAShortLivedCredentialCannotBeRevoked(t *testing.T) {
 // brokenStatusList fails every allocation.
 type brokenStatusList struct{ StatusListStore }
 
-func (brokenStatusList) AllocateIdx(string) (int64, error) { return 0, errors.New("disk full") }
+func (brokenStatusList) AllocateIdx(string, time.Time) (int64, error) {
+	return 0, errors.New("disk full")
+}
 
 func TestAFailedAllocationIsReported(t *testing.T) {
 	s := NewService("https://issuer.test", newKey(t), session.NewStore(), NewStore(), brokenStatusList{NewStore()}, nil,
