@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PENDING_OFFER_KEY, PENDING_PRESENTATION_KEY, PRE_AUTH_GRANT, SESSION_KEY } from './constants';
 import { exportPublicJwk } from './crypto';
 import { _resetDbForTest, getAllActivity, getAllCredentials, saveCredential } from './storage';
-import { hide, issuer, sdJwt, signedSdJwt, statusListToken } from './test/credentials';
+import { hide, issuer, sdJwt, signedMdoc, signedSdJwt, statusListToken, type Issuer } from './test/credentials';
 import type { DcqlQuery } from './types';
 import { base64urlDecodeJson } from './utils';
 
@@ -159,21 +159,25 @@ describe('a credential that can no longer be used', () => {
 
 describe('receiving a credential', () => {
     // An issuer that answers with a credential for the key that make() chooses.
-    async function receive(make: (holder: JsonWebKey) => Promise<string>) {
+    async function receive(make: (holder: JsonWebKey, configId: string) => Promise<string>, configIds = ['pid']) {
         const base = 'https://issuer.test';
         const answers: Record<string, (init: RequestInit) => unknown> = {
             '/.well-known/openid-credential-issuer': () => ({
                 credential_issuer: base, credential_endpoint: base + '/credential', nonce_endpoint: base + '/nonce',
                 notification_endpoint: base + '/notification',
-                credential_configurations_supported: { pid: { format: 'dc+sd-jwt', vct: 'urn:pid', scope: 'pid' } },
+                credential_configurations_supported: {
+                    pid: { format: 'dc+sd-jwt', vct: 'urn:pid', scope: 'pid' },
+                    'pid.mdoc': { format: 'mso_mdoc', doctype: 'pid', scope: 'pid' },
+                    old: { format: 'jwt_vc_json', scope: 'pid' },
+                },
             }),
             '/.well-known/oauth-authorization-server': () => ({ issuer: base, token_endpoint: base + '/token' }),
             '/token': () => ({ access_token: 'at', token_type: 'Bearer' }),
             '/nonce': () => ({ c_nonce: 'a-nonce-of-the-issuer' }),
             '/credential': async init => {
-                const { proofs } = JSON.parse(init.body as string);
+                const { proofs, credential_configuration_id } = JSON.parse(init.body as string);
                 const { jwk } = base64urlDecodeJson(proofs.jwt[0].split('.')[0]) as { jwk: JsonWebKey };
-                return { credentials: [{ credential: await make(jwk) }], notification_id: 'n' };
+                return { credentials: [{ credential: await make(jwk, credential_configuration_id) }], notification_id: 'n' };
             },
             '/notification': init => { posted(JSON.parse(init.body as string).event); return {}; },
         };
@@ -181,7 +185,7 @@ describe('receiving a credential', () => {
             new Response(JSON.stringify(await answers[url.replace(base, '')](init))));
         sessionStorage.setItem(SESSION_KEY, '1');
         sessionStorage.setItem(PENDING_OFFER_KEY, JSON.stringify({
-            credential_issuer: base, credential_configuration_ids: ['pid'], grants: { [PRE_AUTH_GRANT]: { 'pre-authorized_code': 'c' } },
+            credential_issuer: base, credential_configuration_ids: configIds, grants: { [PRE_AUTH_GRANT]: { 'pre-authorized_code': 'c' } },
         }));
         await import('./main');
         await vi.waitFor(() => { if (!visible('flow-consent') && !visible('flow-error')) throw new Error('waiting'); });
@@ -194,6 +198,43 @@ describe('receiving a credential', () => {
         $('btn-consent-accept').click();
         await vi.waitFor(() => expect(posted).toHaveBeenCalledWith('credential_accepted'));
         expect(await getAllCredentials()).toHaveLength(1);
+    });
+
+    const both = (by: Issuer, mso: object = {}) => async (jwk: JsonWebKey, configId: string) => configId === 'pid'
+        ? signedSdJwt(by, await holder(), { cnf: { jwk }, _sd: [await hide('name', 'Ada')] })
+        : signedMdoc(by, { publicKey: await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['verify']) } as CryptoKeyPair,
+            { name: 'Ada' }, mso as Record<string, unknown>);
+
+    it('asks for every format that it knows, each with its own key, and shows the data once', async () => {
+        await receive(both(await issuer()), ['pid', 'old', 'pid.mdoc']);
+        expect($('consent-claims').textContent!.match(/Ada/g)).toHaveLength(1);
+        expect($('consent-claims').textContent).toContain('dc+sd-jwt, mso_mdoc');
+        $('btn-consent-accept').click();
+        await vi.waitFor(() => expect(posted.mock.calls).toEqual([['credential_accepted'], ['credential_accepted']]));
+        const stored = await getAllCredentials();
+        expect(stored.map(c => c.format).sort()).toEqual(['dc+sd-jwt', 'mso_mdoc']);
+        const keys = await Promise.all(stored.map(c => exportPublicJwk(c.holderKey)));
+        expect(keys[0].x).not.toBe(keys[1].x);
+    });
+
+    it('stores none when the person declines', async () => {
+        await receive(both(await issuer()), ['pid', 'pid.mdoc']);
+        $('btn-consent-reject').click();
+        await vi.waitFor(() => expect(posted.mock.calls).toEqual([['credential_deleted'], ['credential_deleted']]));
+        expect(await getAllCredentials()).toHaveLength(0);
+    });
+
+    it('offers the correct one when the other is wrong, and leaves it in the activity', async () => {
+        await receive(both(await issuer(), { docType: 'other' }), ['pid', 'pid.mdoc']);
+        $('btn-consent-accept').click();
+        await vi.waitFor(() => expect(posted.mock.calls).toEqual([['credential_failure'], ['credential_accepted']]));
+        expect((await getAllCredentials()).map(c => c.format)).toEqual(['dc+sd-jwt']);
+        expect((await getAllActivity()).some(a => a.type === 'failed')).toBe(true);
+    });
+
+    it('says that it knows none of the formats', async () => {
+        await receive(both(await issuer()), ['old']);
+        expect($('flow-error-msg').textContent).toContain('does not know the format');
     });
 
     it.each<[string, object, string]>([

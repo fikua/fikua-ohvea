@@ -7,8 +7,9 @@ import {
     analyzeGrant,
     getPreAuthCode,
     getPreAuthTxCode,
+    scopeOf,
 } from './protocol';
-import type { CredentialOffer } from './types';
+import type { CredentialIssuerMetadata, CredentialOffer } from './types';
 
 describe('parseCredentialOfferFromUrl', () => {
     it('parses credential_offer from query params (by_value)', () => {
@@ -204,5 +205,18 @@ describe('isPresentationRequest', () => {
     });
     it.each(['openid-credential-offer://?x=1', 'https://eu-eaap://', 'eu-eaapx://?x=1', ''])('does not take %s', (uri) => {
         expect(isPresentationRequest(uri)).toBe(false);
+    });
+});
+
+describe('scopeOf', () => {
+    const meta = (scopes: Record<string, string | undefined>) => ({
+        credential_configurations_supported: Object.fromEntries(Object.entries(scopes).map(([id, scope]) => [id, { format: 'dc+sd-jwt', scope }])),
+    }) as unknown as CredentialIssuerMetadata;
+
+    it('asks once for the formats of one credential, and for each credential', () => {
+        expect(scopeOf(meta({ a: 'pid', b: 'pid', c: 'padro' }), ['a', 'b', 'c'])).toBe('pid padro');
+    });
+    it('refuses a credential without scope', () => {
+        expect(() => scopeOf(meta({ a: 'pid', b: undefined }), ['a', 'b'])).toThrow('how to ask');
     });
 });

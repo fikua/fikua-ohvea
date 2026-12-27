@@ -134,6 +134,25 @@ func TestTriggerIssuanceChecksTheData(t *testing.T) {
 	}
 }
 
+// The offer has every format, and the one that was asked for is the first.
+func TestTheOfferHasEveryFormat(t *testing.T) {
+	const sdjwt, mdoc = "urn:eudi:pid:1", "urn:eudi:pid:1.mdoc"
+	for asked, want := range map[string][]string{sdjwt: {sdjwt, mdoc}, mdoc: {mdoc, sdjwt}} {
+		s := testService(t)
+		res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: asked, CredentialData: subjectInput()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, ok := s.GetCredentialOffer(res.CredentialOfferURI[strings.LastIndex(res.CredentialOfferURI, "/")+1:])
+		var offer struct {
+			IDs []string `json:"credential_configuration_ids"`
+		}
+		if err := json.Unmarshal([]byte(raw), &offer); err != nil || !ok || !reflect.DeepEqual(offer.IDs, want) {
+			t.Errorf("asked %s: offer = %s (%v), want %v", asked, raw, err, want)
+		}
+	}
+}
+
 func TestSDJWTFollowsTheScheme(t *testing.T) {
 	s := testService(t)
 	def := pidScheme()

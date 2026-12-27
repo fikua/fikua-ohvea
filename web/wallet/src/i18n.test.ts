@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { initI18n, pickLang, setLang, t, tr, translateDom } from './i18n';
 
 // What is the same in every language.
-const NOT_TRANSLATED = ['Fikua', 'Fikua Ohvea', '·', 'hola@fikua.com', '×', 'Català', 'Español', 'English', 'openid-credential-offer://?credential_offer=...'];
+const NOT_TRANSLATED = ['Fikua', 'Fikua Ohvea', '·', 'hola@fikua.com', '×', 'Català', 'Español', 'English', 'eu-eaa-offer://?credential_offer_uri=...'];
 
 describe('pickLang', () => {
     it('prefers the link, then the saved language, then the browser', () => {

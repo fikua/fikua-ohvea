@@ -179,7 +179,7 @@ export interface AuthFlowState {
     offer: CredentialOffer | null;
     issuerMeta: CredentialIssuerMetadata;
     authMeta: AuthServerMetadata;
-    configId: string;
+    configIds: string[];
     state: string;
     codeVerifier: string;
     isHaip: boolean;

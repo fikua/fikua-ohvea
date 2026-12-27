@@ -141,16 +141,19 @@
             return;
         }
 
-        grid.innerHTML = entries.map(([id, config]) => {
+        // One card per credential: the offer has all its formats (one scope).
+        const formatsOf = scope => entries.filter(([, c]) => c.scope === scope)
+            .map(([, c]) => c.format === 'mso_mdoc' ? 'mdoc' : 'sd-jwt');
+        const first = entries.filter(([, config], i) => entries.findIndex(([, c]) => c.scope === config.scope) === i);
+        grid.innerHTML = first.map(([id, config]) => {
             const display = config.credential_metadata?.display?.[0] || {};
             const name = display.name || id;
             const desc = display.description || '';
-            const format = config.format === 'mso_mdoc' ? 'mdoc' : 'sd-jwt';
             return `
                 <div class="config-card" data-config-id="${esc(id)}">
                     <div class="config-card-header">
                         <span class="config-card-name">${esc(name)}</span>
-                        <span class="badge badge-format">${esc(format)}</span>
+                        ${formatsOf(config.scope).map(f => `<span class="badge badge-format">${esc(f)}</span>`).join(' ')}
                     </div>
                     ${desc ? `<span class="config-card-desc">${esc(desc)}</span>` : ''}
                     <span class="config-card-id">${esc(id)}</span>
@@ -323,18 +326,26 @@
             return;
         }
 
-        // QR: spec-compliant openid-credential-offer:// deeplink (OID4VCI §4.1)
-        const qrContent = `openid-credential-offer://?credential_offer_uri=${encodeURIComponent(offerUri)}`;
+        // QR: the scheme of the EUDI wallets (ETSI TS 119 472-3, GEN-REQ-4.1-06),
+        // or the one of OpenID4VCI for a wallet that does not know it.
+        const qrContent = scheme => `${scheme}://?credential_offer_uri=${encodeURIComponent(offerUri)}`;
         // Button: HTTPS wallet link for same-device browser flow
         const walletLink = `${WALLET_URL}/?credential_offer_uri=${encodeURIComponent(offerUri)}`;
         html += `<div class="result-qr"><canvas id="qr-canvas"></canvas></div>`;
+        html += `<div class="result-deeplink"><button type="button" class="btn btn-sm" id="btn-other-qr">Code for a wallet that is not EUDI</button></div>`;
         html += `<div class="result-uri" title="Click to copy" id="offer-uri">${esc(offerUri)}</div>`;
         html += `<div class="result-deeplink"><a href="${esc(walletLink)}" class="btn btn-accent" target="_blank">Open in Wallet</a></div>`;
 
         content.innerHTML = html;
 
         const canvas = document.getElementById('qr-canvas');
-        if (canvas) generateQR(canvas, qrContent);
+        generateQR(canvas, qrContent('eu-eaa-offer'));
+        let other = false;
+        document.getElementById('btn-other-qr').addEventListener('click', (e) => {
+            other = !other;
+            e.target.textContent = other ? 'Code for an EUDI wallet' : 'Code for a wallet that is not EUDI';
+            generateQR(canvas, qrContent(other ? 'openid-credential-offer' : 'eu-eaa-offer'));
+        });
 
         const uriEl = document.getElementById('offer-uri');
         if (uriEl) {

@@ -158,7 +158,7 @@ func (s *Service) TriggerIssuance(req TriggerIssuanceRequest) (TriggerIssuanceRe
 	issuerState := session.RandomToken(16)
 	s.issuances.UpdateIssuerState(rec.ID, issuerState)
 
-	offer := oid4vci.AuthorizationCodeOffer(s.baseURL, credentialType, issuerState)
+	offer := oid4vci.AuthorizationCodeOffer(s.baseURL, credentialconfig.IDs(def, credentialType), issuerState)
 	offerJSON, err := json.Marshal(offer)
 	if err != nil {
 		return TriggerIssuanceResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to trigger issuance: "+err.Error())
