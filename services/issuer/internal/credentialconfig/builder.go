@@ -75,6 +75,19 @@ func Build(def registryclient.Definition) map[string]Config {
 	return out
 }
 
+// IDs returns the credential_configuration_id of every format of def, with
+// first at the start: a wallet that asks for only one takes that one.
+func IDs(def registryclient.Definition, first string) []string {
+	ids := []string{first}
+	for _, format := range def.Scheme.SupportedFormats {
+		id := configurationID(def.Scheme.ID, format)
+		if id != first && def.Scheme.SchemaFor(format) != nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // configurationID derives a stable credential_configuration_id from the
 // scheme id and format. The scheme id itself (e.g. "urn:eudi:pid:1") is
 // reused as-is for the sd-jwt configuration; mdoc gets a distinguishing

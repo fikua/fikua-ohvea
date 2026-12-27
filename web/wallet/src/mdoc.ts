@@ -34,15 +34,19 @@ export function parseMdoc(base64urlCredential: string): ParsedMdoc {
     const issuerAuth = issuerSigned['issuerAuth'] as CborValue[] | undefined;
 
     const claims: Record<string, unknown> = {};
+    const byNamespace = new Map<string, Map<string, unknown>>();
     let docType: string | undefined;
     let validFrom: string | undefined;
     let validUntil: string | undefined;
+    let status: unknown;
 
     // Extract claims from nameSpaces
     if (nameSpaces && typeof nameSpaces === 'object' && !Array.isArray(nameSpaces) && !(nameSpaces instanceof Uint8Array)) {
         for (const [namespace, items] of Object.entries(nameSpaces)) {
             if (!docType) docType = namespace;
             if (!Array.isArray(items)) continue;
+            const elements = new Map<string, unknown>();
+            byNamespace.set(namespace, elements);
 
             for (const item of items) {
                 const signedItem = unwrapTagged(item);
@@ -54,6 +58,7 @@ export function parseMdoc(base64urlCredential: string): ParsedMdoc {
 
                 if (typeof elementId === 'string' && elementValue !== undefined) {
                     claims[elementId] = cborValueToJs(elementValue);
+                    elements.set(elementId, claims[elementId]);
                 }
             }
         }
@@ -70,6 +75,7 @@ export function parseMdoc(base64urlCredential: string): ParsedMdoc {
                 if (mso && typeof mso === 'object' && !Array.isArray(mso) && !(mso instanceof Uint8Array)) {
                     const msoMap = mso as CborMap;
                     if (typeof msoMap['docType'] === 'string') docType = msoMap['docType'];
+                    if (msoMap['status'] !== undefined) status = cborValueToJs(msoMap['status']);
 
                     const validity = msoMap['validityInfo'] as CborMap | undefined;
                     if (validity && typeof validity === 'object' && !Array.isArray(validity) && !(validity instanceof Uint8Array)) {
@@ -87,9 +93,20 @@ export function parseMdoc(base64urlCredential: string): ParsedMdoc {
         raw: base64urlCredential,
         docType: docType ?? 'unknown',
         claims,
+        nameSpaces: byNamespace,
+        x5chain: issuerChain(issuerAuth),
+        status,
         validFrom: validFrom ?? null,
         validUntil: validUntil ?? null,
     };
+}
+
+/** The certificates of the issuer: header 33 of the COSE_Sign1, one or a list (RFC 9360 §2). */
+function issuerChain(issuerAuth: CborValue[] | undefined): Uint8Array[] {
+    const header = Array.isArray(issuerAuth) ? issuerAuth[1] : undefined;
+    if (!header || typeof header !== 'object' || Array.isArray(header) || header instanceof Uint8Array) return [];
+    const x5chain = (header as CborMap)['33'];
+    return (Array.isArray(x5chain) ? x5chain : [x5chain]).filter(c => c instanceof Uint8Array);
 }
 
 /** Unwrap a Tag24-wrapped value, or return the value if not tagged. */

@@ -49,7 +49,7 @@ func TestCreateSessionAndGetRequestObjectSingleCredential(t *testing.T) {
 		t.Fatalf("CreateSession returned an incomplete result: %+v", result)
 	}
 
-	requestJWT, err := svc.GetRequestObject(result.SessionID)
+	requestJWT, err := svc.GetRequestObject(result.SessionID, "")
 	if err != nil {
 		t.Fatalf("GetRequestObject: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestCreateSessionRejectsNoCredentials(t *testing.T) {
 
 func TestGetRequestObjectUnknownSessionFails(t *testing.T) {
 	svc := newTestService(t)
-	if _, err := svc.GetRequestObject("does-not-exist"); err == nil {
+	if _, err := svc.GetRequestObject("does-not-exist", ""); err == nil {
 		t.Fatal("expected an error for an unknown session")
 	}
 }

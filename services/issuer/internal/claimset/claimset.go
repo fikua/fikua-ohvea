@@ -9,7 +9,7 @@
 package claimset
 
 import (
-	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
 	"fmt"
 	"regexp"
@@ -17,12 +17,20 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 )
 
 // The parts of a place value (ValuePlace), CIR 2024/2977 birth_place.
 var placeParts = []string{"country", "region", "locality"}
+
+// MaxText is the longest text of a claim, in characters: the PID rulebook
+// (§3.1.2) limits each mdoc tstr to 150. One record is issued in every format,
+// so the limit is the same for all.
+const MaxText = 150
+
+const tooLong = "must have 150 characters or fewer"
 
 // Field is one input a person fills in for a credential.
 type Field struct {
@@ -159,6 +167,9 @@ func parsePlace(f Field, input map[string]string) (any, string) {
 	place := map[string]string{}
 	for i, name := range f.PlaceParts() {
 		if v := strings.TrimSpace(input[name]); v != "" {
+			if utf8.RuneCountInString(v) > MaxText {
+				return nil, tooLong
+			}
 			place[placeParts[i]] = v
 		}
 	}
@@ -198,6 +209,9 @@ func parseScalar(t registryclient.ValueType, raw string) (any, string) {
 	case registryclient.ValueCountries:
 		return parseCountries(raw)
 	default:
+		if utf8.RuneCountInString(raw) > MaxText {
+			return nil, tooLong
+		}
 		return raw, ""
 	}
 }
@@ -251,8 +265,9 @@ func Validity(def registryclient.Definition) time.Duration {
 // issuance_date, expiry_date and document_number when the scheme gives
 // them to the issuer, and an empty value for an opted-out claim. A
 // mandatory claim that is still missing is an error. subject is not
-// changed.
-func Complete(def registryclient.Definition, subject map[string]any, iss Issuer, now time.Time) (map[string]any, error) {
+// changed. record is the issuance: its credentials have the same values, in
+// every format.
+func Complete(def registryclient.Definition, subject map[string]any, iss Issuer, record string, now time.Time) (map[string]any, error) {
 	out := make(map[string]any, len(subject)+8)
 	for k, v := range subject {
 		out[k] = v
@@ -264,7 +279,7 @@ func Complete(def registryclient.Definition, subject map[string]any, iss Issuer,
 		}
 		if c.FromIssuer() {
 			delete(out, c.DataIdentifier) // never taken from the subject
-			if v, ok := issuerValue(c, def, iss, now); ok {
+			if v, ok := issuerValue(c, def, iss, record, now); ok {
 				out[c.DataIdentifier] = v
 			}
 		} else if c.OptOut {
@@ -280,7 +295,7 @@ func Complete(def registryclient.Definition, subject map[string]any, iss Issuer,
 	return out, nil
 }
 
-func issuerValue(c registryclient.ClaimDefinition, def registryclient.Definition, iss Issuer, now time.Time) (any, bool) {
+func issuerValue(c registryclient.ClaimDefinition, def registryclient.Definition, iss Issuer, record string, now time.Time) (any, bool) {
 	if c.Value != "" {
 		return c.Value, true
 	}
@@ -294,15 +309,15 @@ func issuerValue(c registryclient.ClaimDefinition, def registryclient.Definition
 	case "expiry_date":
 		return now.Add(Validity(def)).UTC().Format(time.DateOnly), true
 	case "document_number":
-		return documentNumber(), true
+		return documentNumber(record), true
 	}
 	return nil, false
 }
 
-// documentNumber is a number the issuer assigns to one credential
-// (CIR 2024/2977 Annex, document_number).
-func documentNumber() string {
-	b := make([]byte, 10)
-	_, _ = rand.Read(b)
-	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b)
+// documentNumber is the number the issuer assigns to the credential of a record
+// (CIR 2024/2977 Annex, document_number). The id of the record is random, and
+// the number does not reveal it.
+func documentNumber(record string) string {
+	sum := sha256.Sum256([]byte("document_number:" + record))
+	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:10])
 }

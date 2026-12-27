@@ -52,9 +52,8 @@ paths:
       summary: Create a verification session
       description: >-
         Builds a fresh state/nonce, DCQL query and signed Request Object
-        for the verification frontend to render as a QR code. A
-        malformed or empty body falls back to the PID defaults rather
-        than erroring.
+        for the verification frontend to render as a QR code. An empty
+        body asks for the PID; one that cannot be read is a 400.
       operationId: oid4vpCreateSession
       requestBody:
         content:
@@ -64,7 +63,10 @@ paths:
               properties:
                 credential_type:
                   type: string
-                  default: eu.europa.ec.eudi.pid.1
+                  default: urn:eudi:pid:1
+                  description: >-
+                    The vct, or the docType with format mso_mdoc, where the
+                    default is eu.europa.ec.eudi.pid.1.
                 claims:
                   type: array
                   items: { type: string }
@@ -72,8 +74,23 @@ paths:
                     A claim inside an object is named with dots, for example
                     address.locality. A presentation without one of them is
                     refused.
-                  default: [given_name, family_name, birth_date]
+                  default: [given_name, family_name, birthdate]
                 format: { type: string }
+                trusted_authorities:
+                  type: array
+                  description: >-
+                    Only credentials of these authorities (OID4VP 1.0 §6.1.1).
+                    A credential of another one is refused.
+                  items:
+                    type: object
+                    required: [type, values]
+                    properties:
+                      type: { type: string, enum: [aki] }
+                      values:
+                        type: array
+                        minItems: 1
+                        items: { type: string }
+                        description: Authority Key Identifiers, base64url.
       responses:
         "201":
           description: Session created.
@@ -115,9 +132,9 @@ paths:
       tags: [oid4vp-verifier]
       summary: Fetch the signed Authorization Request Object (request_uri_method=post)
       description: >-
-        Accepts `wallet_metadata`/`wallet_nonce` form parameters but
-        ignores them — this Verifier is HAIP-fixed and negotiates
-        nothing about the request per fetch.
+        `wallet_nonce` comes back in the signed request (OID4VP 1.0
+        §5.10), at most 512 characters. `wallet_metadata` is ignored: this
+        Verifier is HAIP-fixed and negotiates nothing.
       operationId: oid4vpRequestObjectPost
       parameters:
         - $ref: "#/components/parameters/SessionId"

@@ -1,3 +1,4 @@
+import type { JWK } from 'jose';
 // =========================================================================
 // OID4VCI Protocol Types
 // =========================================================================
@@ -31,6 +32,8 @@ export interface CredentialIssuerMetadata {
     credential_endpoint: string;
     nonce_endpoint?: string;
     notification_endpoint?: string;
+    credential_request_encryption?: { jwks?: { keys?: JWK[] }; enc_values_supported?: string[]; encryption_required?: boolean };
+    credential_response_encryption?: { alg_values_supported?: string[]; enc_values_supported?: string[]; encryption_required?: boolean };
     credential_configurations_supported: Record<string, CredentialConfiguration>;
     display?: IssuerDisplay[];
     // OID4VCI 1.0 §11.2.2: present when the Authorization Server issuing
@@ -105,6 +108,8 @@ export interface StoredCredential {
     metadata: CredentialMetadata;
     holderKey: CryptoKeyPair;
     issuedAt: number;
+    /** The status list said that the issuer revoked it. */
+    revoked?: true;
 }
 
 export interface CredentialMetadata {
@@ -159,6 +164,12 @@ export interface ParsedMdoc {
     raw: string;
     docType: string;
     claims: Record<string, unknown>;
+    /** The same claims by namespace and element. */
+    nameSpaces: Map<string, Map<string, unknown>>;
+    /** Certificates of the issuer (DER), leaf first. */
+    x5chain: Uint8Array[];
+    /** The status structure of the MSO. */
+    status?: unknown;
     validFrom: string | null;
     validUntil: string | null;
 }
@@ -171,7 +182,7 @@ export interface AuthFlowState {
     offer: CredentialOffer | null;
     issuerMeta: CredentialIssuerMetadata;
     authMeta: AuthServerMetadata;
-    configId: string;
+    configIds: string[];
     state: string;
     codeVerifier: string;
     isHaip: boolean;
@@ -209,8 +220,16 @@ export interface TokenRequestOptions {
     popJwt?: string;
 }
 
+/** How to encrypt a Credential Request, and its response when the issuer can. */
+export interface CredentialEncryption {
+    key: JWK;
+    enc: string;
+    responseEnc?: string;
+}
+
 export interface CredentialRequestOptions {
     dpopProof?: string;
+    encryption?: CredentialEncryption | null;
 }
 
 // =========================================================================
@@ -235,6 +254,7 @@ export interface Oid4vpAuthorizationRequest {
 
 export interface DcqlQuery {
     credentials: DcqlCredentialQuery[];
+    credential_sets?: { options: string[][]; required?: boolean }[];
 }
 
 export interface DcqlCredentialQuery {
@@ -242,11 +262,13 @@ export interface DcqlCredentialQuery {
     format: string;
     // vct_values for dc+sd-jwt; doctype_value for mso_mdoc.
     meta?: { vct_values?: string[]; doctype_value?: string };
+    trusted_authorities?: { type: string; values: string[] }[];
     claims?: DcqlClaimQuery[];
+    claim_sets?: string[][];
 }
 
 export interface DcqlClaimQuery {
-    path: string[];
-    values?: string[];
-    essential?: boolean;
+    id?: string;
+    path: (string | number | null)[];
+    values?: (string | number | boolean)[];
 }

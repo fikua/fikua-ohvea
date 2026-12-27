@@ -2,6 +2,7 @@ package claimset
 
 import (
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -78,10 +79,27 @@ func TestParseReportsEveryProblem(t *testing.T) {
 	}
 }
 
+func TestParseLimitsTheText(t *testing.T) {
+	input := map[string]string{"given_name": strings.Repeat("à", 150), "birth_date": "1990-06-15", "nationality": "ES",
+		"birth_place.locality": strings.Repeat("à", 150)}
+	if _, err := Parse(SubjectFields(testScheme()), input); err != nil {
+		t.Errorf("150 characters: %v", err)
+	}
+	for name, field := range map[string]string{"given_name": "given_name", "birth_place.locality": "birth_place"} {
+		long := maps.Clone(input)
+		long[name] += "à"
+		_, err := Parse(SubjectFields(testScheme()), long)
+		var ie *InputError
+		if !errors.As(err, &ie) || len(ie.Problems) != 1 || ie.Problems[field] != tooLong {
+			t.Errorf("151 characters in %s: %v", name, err)
+		}
+	}
+}
+
 func TestCompleteAddsTheIssuerValues(t *testing.T) {
 	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
 	subject := map[string]any{"given_name": "Ada", "birth_date": "1990-06-15", "birth_place": map[string]string{"country": "ES"}, "nationality": []string{"ES"}, "issuing_authority": "forged"}
-	out, err := Complete(testScheme(), subject, Issuer{Authority: "Sandbox PID Provider (TEST)", Country: "ES"}, now)
+	out, err := Complete(testScheme(), subject, Issuer{Authority: "Sandbox PID Provider (TEST)", Country: "ES"}, "record-1", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +119,7 @@ func TestCompleteAddsTheIssuerValues(t *testing.T) {
 }
 
 func TestCompleteRefusesAMissingMandatoryClaim(t *testing.T) {
-	if _, err := Complete(testScheme(), map[string]any{"given_name": "Ada"}, Issuer{Authority: "A", Country: "ES"}, time.Now()); err == nil || !strings.Contains(err.Error(), "birth_date") {
+	if _, err := Complete(testScheme(), map[string]any{"given_name": "Ada"}, Issuer{Authority: "A", Country: "ES"}, "record-1", time.Now()); err == nil || !strings.Contains(err.Error(), "birth_date") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -114,5 +132,11 @@ func TestValidityFollowsTheRulebook(t *testing.T) {
 	def.Rulebook.MaxValiditySeconds = 86400
 	if Validity(def) != 24*time.Hour {
 		t.Error("rulebook validity")
+	}
+}
+
+func TestTheDocumentNumberIsOfTheRecord(t *testing.T) {
+	if a := documentNumber("a"); len(a) != 16 || a != documentNumber("a") || a == documentNumber("b") {
+		t.Errorf("document number = %q", a)
 	}
 }
