@@ -1,30 +1,12 @@
 package verifier
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"errors"
 	"testing"
-
-	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 )
-
-func mustJWK(t *testing.T) jwk.Key {
-	t.Helper()
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	k, err := jwk.Import(priv.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return k
-}
 
 func TestBuildDCQLQueryMultiCredential(t *testing.T) {
 	dcql := buildDCQLQuery([]CredentialRequest{
@@ -102,34 +84,6 @@ func TestParseVPTokenFormEncodedBareString(t *testing.T) {
 	s, ok := parsed.(string)
 	if !ok || s != raw {
 		t.Fatalf("expected bare string passthrough, got %T: %v", parsed, parsed)
-	}
-}
-
-func TestVerifyCrossCredentialBindingSameKeyPasses(t *testing.T) {
-	k := mustJWK(t)
-	err := verifyCrossCredentialBinding(map[string]jwk.Key{
-		"pid":               k,
-		"padro_attestation": k,
-	})
-	if err != nil {
-		t.Fatalf("expected same-key binding to pass, got: %v", err)
-	}
-}
-
-func TestVerifyCrossCredentialBindingDifferentKeyFails(t *testing.T) {
-	err := verifyCrossCredentialBinding(map[string]jwk.Key{
-		"pid":               mustJWK(t),
-		"padro_attestation": mustJWK(t),
-	})
-	if err == nil {
-		t.Fatal("expected different-key binding to fail, got nil error")
-	}
-}
-
-func TestVerifyCrossCredentialBindingSingleCredentialPasses(t *testing.T) {
-	err := verifyCrossCredentialBinding(map[string]jwk.Key{"pid": mustJWK(t)})
-	if err != nil {
-		t.Fatalf("a single credential has nothing to compare against, should pass: %v", err)
 	}
 }
 

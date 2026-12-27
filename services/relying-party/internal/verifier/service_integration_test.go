@@ -217,66 +217,6 @@ func TestHandleResponseMultiCredentialSameHolderSucceeds(t *testing.T) {
 	}
 }
 
-// TestHandleResponseMultiCredentialDifferentHolderFails is the negative
-// counterpart: two individually-valid credentials from DIFFERENT holders
-// must be rejected as a whole — this is the actual security property
-// cryptographically_bound_to depends on (see verifyCrossCredentialBinding).
-func TestHandleResponseMultiCredentialDifferentHolderFails(t *testing.T) {
-	svc := newTestService(t)
-	issuer := newTestIssuerKey(t)
-	holderAPriv, holderAPub := testHolderKey(t)
-	holderBPriv, holderBPub := testHolderKey(t)
-
-	created, nonce := createMultiCredentialSession(t, svc)
-
-	pidPresentation := buildSDJWTPresentation(t, issuer, sdJWTPresentationOpts{
-		vct:             "eu.europa.ec.eudi.pid.1",
-		claims:          map[string]any{"given_name": "Alex"},
-		holderPublicJWK: holderAPub,
-		holderPrivKey:   holderAPriv,
-		audience:        created.ClientID,
-		nonce:           nonce,
-	})
-	// A genuine, individually-valid padró attestation — but bound to a
-	// DIFFERENT holder key than the PID above.
-	padroPresentation := buildSDJWTPresentation(t, issuer, sdJWTPresentationOpts{
-		vct:             "urn:fikua:padro:barcelona:1",
-		claims:          map[string]any{"resident_municipality": "Barcelona"},
-		holderPublicJWK: holderBPub,
-		holderPrivKey:   holderBPriv,
-		audience:        created.ClientID,
-		nonce:           nonce,
-	})
-
-	vpTokenJSON := map[string]any{
-		"pid":               []any{pidPresentation},
-		"padro_attestation": []any{padroPresentation},
-	}
-	rawBytes, err := json.Marshal(vpTokenJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	result, _, err := svc.HandleResponse(context.Background(), ResponseRequest{
-		VPToken: string(rawBytes),
-		State:   created.State,
-	})
-	if err != nil {
-		t.Fatalf("HandleResponse returned a protocol error: %v", err)
-	}
-	if result.Status != StatusError {
-		t.Fatal("expected the presentation to be rejected for a holder-key mismatch, got success")
-	}
-
-	polled, err := svc.GetResult(created.SessionID, "")
-	if err != nil {
-		t.Fatalf("GetResult: %v", err)
-	}
-	if polled.Status != StatusError {
-		t.Fatalf("expected GetResult to report the failure, got: %+v", polled)
-	}
-}
-
 func TestHandleResponseMissingCredentialFails(t *testing.T) {
 	svc := newTestService(t)
 	issuer := newTestIssuerKey(t)

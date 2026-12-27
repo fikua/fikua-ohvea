@@ -64,6 +64,8 @@ type VerificationSession struct {
 	ResultToken string
 	// Status is one of: pending, request_sent, verified, failed.
 	Status string
+	// SamePerson names the claims that must be equal in every credential.
+	SamePerson []string
 	// VerifiedClaims is keyed by DCQLCredentialQuery.ID, one entry per
 	// credential requested in DCQLQuery.Credentials. A single-credential
 	// session (the common case) still has exactly one key here — there is

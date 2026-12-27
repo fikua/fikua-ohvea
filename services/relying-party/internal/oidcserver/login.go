@@ -234,7 +234,7 @@ func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string, re
 	case "verified":
 		if v.SubjectID == "" {
 			// Should not happen for a "verified" status (see
-			// internal/verifier.subjectIDFromHolderKeys, called on every
+			// internal/verifier.subjectID, called on every
 			// successful verification). Fail the login rather than
 			// complete an AuthRequest with an empty subject, which
 			// op.CreateIDToken would mint an ID Token for.

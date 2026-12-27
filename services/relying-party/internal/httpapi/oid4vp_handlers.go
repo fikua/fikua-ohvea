@@ -33,6 +33,7 @@ type credentialRequest struct {
 // given, the PID request this ecosystem exists to make by default applies.
 type createSessionRequest struct {
 	Credentials    []credentialRequest `json:"credentials"`
+	SamePerson     []string            `json:"same_person"` // claims equal in every credential
 	CredentialType string              `json:"credential_type"`
 	Claims         []string            `json:"claims"`
 	Format         string              `json:"format"`
@@ -110,6 +111,7 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 
 	result, err := h.verifier.CreateSession(verifier.CreateSessionRequest{
 		Credentials: verifierCredentials,
+		SamePerson:  req.SamePerson,
 	})
 	// A wrong request is a 400. The rest is the verifier's own failure
 	// (building or signing the request object): 500.
