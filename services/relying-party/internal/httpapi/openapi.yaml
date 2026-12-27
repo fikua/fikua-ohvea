@@ -61,6 +61,13 @@ paths:
             schema:
               type: object
               properties:
+                intended_use:
+                  type: string
+                  description: >-
+                    The registered intended use of the data. Required in a
+                    registered deployment (FIKUA_REGISTRATION), with the
+                    client id and secret as HTTP Basic. Alone, it asks for
+                    everything of that use; more than the use has is a 400.
                 credentials:
                   type: array
                   description: >-

@@ -5,9 +5,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/fikua/fikua-ohvea/internal/accesscert"
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
@@ -16,6 +19,7 @@ import (
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/config"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/httpapi"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oidcclients"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oidcserver"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
@@ -53,7 +57,11 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	httpapi.NewHandler(verifierService).Routes(mux)
+	api := httpapi.NewHandler(verifierService)
+	if verifierService != nil && cfg.Registration != "" {
+		register(cfg, verifierService, api)
+	}
+	api.Routes(mux)
 	if oidcBridge != nil {
 		slog.Info("OpenID Connect bridge ready", "path", oidcserver.BasePath, "wallet", cfg.WalletURL)
 		mux.HandleFunc("GET "+oidcserver.LoginPath, oidcBridge.Login.WithWebWallet(cfg.WalletURL).ServeHTTP)
@@ -66,6 +74,28 @@ func main() {
 		telemetry.Fatal("server stopped", "server.stopped", err)
 	}
 }
+
+// register ties the verifier to its service in the register: only registered
+// intended uses, and only for the applications of this entity.
+func register(cfg config.Config, service *verifier.Service, api *httpapi.Handler) {
+	identifier, name, ok := strings.Cut(cfg.Registration, "/")
+	if !ok || cfg.OIDCClientsPath == "" {
+		telemetry.Fatal("FIKUA_REGISTRATION is <identifier>/<service>, and needs OIDC_CLIENTS_PATH", errRegistration, nil)
+	}
+	clients, err := oidcclients.Load(cfg.OIDCClientsPath)
+	if err != nil {
+		telemetry.Fatal("clients not loaded", errRegistration, err)
+	}
+	if missing := clients.ScopesWithoutUse(); len(missing) > 0 {
+		telemetry.Fatal("credential scopes without intended_use", errRegistration, fmt.Errorf("%v", missing))
+	}
+	service.WithRegistration(verifier.NewRegisteredService(telemetry.HTTPClient(10*time.Second), cfg.RegistrarURL, identifier, name))
+	api.WithClients(clients)
+	slog.Info("verifier registered", "identifier", identifier, "service", name)
+}
+
+// errRegistration is the error.type of a registration that stops the start.
+const errRegistration = "startup.registration"
 
 // loadVerifier builds the OID4VP Verifier, or returns nil when no access key
 // (access-key.pem in the certificates directory) is present — in which case

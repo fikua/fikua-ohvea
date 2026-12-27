@@ -137,7 +137,7 @@ func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	sessions, err := h.sessionsFor(ar, client, credentialScope)
+	sessions, err := h.sessionsFor(r.Context(), ar, client, credentialScope)
 	if err != nil {
 		http.Error(w, "failed to start verification: "+err.Error(), http.StatusBadGateway)
 		return
@@ -225,9 +225,10 @@ type loginSessions struct {
 // sessionsFor returns the sessions of a login, and starts the ones that are
 // missing: both on the first load of the page, and the one of this device again
 // after a refused return. The caller holds the page of the login.
-func (h *LoginHandler) sessionsFor(ar *authRequest, client oidcclients.Client, scope oidcclients.CredentialScope) (loginSessions, error) {
+func (h *LoginHandler) sessionsFor(ctx context.Context, ar *authRequest, client oidcclients.Client, scope oidcclients.CredentialScope) (loginSessions, error) {
 	store := h.storage.internalStore()
 	req := verifier.CreateSessionRequest{
+		IntendedUse: scope.IntendedUse,
 		Credentials: []verifier.CredentialRequest{{
 			ID:             requestedCredentialID,
 			CredentialType: scope.CredentialType,
@@ -238,7 +239,7 @@ func (h *LoginHandler) sessionsFor(ar *authRequest, client oidcclients.Client, s
 	var sessions loginSessions
 	var ok bool
 	if sessions.crossDevice, ok = store.getVerificationSession(ar.id); !ok && !client.SameDeviceOnly {
-		created, err := h.verifier.CreateSession(req)
+		created, err := h.verifier.CreateSession(ctx, req)
 		if err != nil {
 			return loginSessions{}, err
 		}
@@ -248,7 +249,7 @@ func (h *LoginHandler) sessionsFor(ar *authRequest, client oidcclients.Client, s
 	if sessions.sameDevice, ok = store.getSameDevice(ar.id); !ok {
 		origin := strings.TrimSuffix(h.issuer, BasePath)
 		req.RedirectURI = origin + LoginPath + "?" + url.Values{"id": {ar.id}}.Encode()
-		created, err := h.verifier.CreateSession(req)
+		created, err := h.verifier.CreateSession(ctx, req)
 		if err != nil {
 			return loginSessions{}, err
 		}

@@ -32,6 +32,9 @@ type credentialRequest struct {
 // wrapped into a one-element Credentials list of its own. When neither is
 // given, the PID request this ecosystem exists to make by default applies.
 type createSessionRequest struct {
+	// IntendedUse is the use of the register that the data is for. Without
+	// any other field, everything of that use is asked for.
+	IntendedUse    string              `json:"intended_use"`
 	Credentials    []credentialRequest `json:"credentials"`
 	SamePerson     []string            `json:"same_person"` // claims equal in every credential
 	CredentialType string              `json:"credential_type"`
@@ -78,12 +81,21 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := h.allowed(r, req.IntendedUse); err != nil {
+		if exc := (*oauth2.Exception)(nil); errors.As(err, &exc) && exc.HTTPStatus == http.StatusUnauthorized {
+			w.Header().Set("WWW-Authenticate", `Basic realm="verifier"`)
+		}
+		writeOAuthError(w, err)
+		return
+	}
+
 	credentials := req.Credentials
 	if len(credentials) > 0 && len(req.TrustedAuthorities) > 0 {
 		writeOAuthError(w, oauth2.BadRequest(oauth2.InvalidRequest, "trusted_authorities goes in each one of the credentials"))
 		return
 	}
-	if len(credentials) == 0 {
+	wholeUse := req.IntendedUse != "" && len(credentials) == 0 && req.CredentialType == "" && len(req.Claims) == 0
+	if len(credentials) == 0 && !wholeUse {
 		flat := credentialRequest{
 			ID:             defaultCredentialID,
 			CredentialType: req.CredentialType,
@@ -110,7 +122,8 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	result, err := h.verifier.CreateSession(verifier.CreateSessionRequest{
+	result, err := h.verifier.CreateSession(r.Context(), verifier.CreateSessionRequest{
+		IntendedUse: req.IntendedUse,
 		Credentials: verifierCredentials,
 		SamePerson:  req.SamePerson,
 		RedirectURI: req.RedirectURI,

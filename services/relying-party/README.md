@@ -34,6 +34,8 @@ openssl ecparam -genkey -name prime256v1 -noout -out certs/idp-key.pem
 | `FIKUA_CERTS_DIR` | `./certs` | key material: `idp-key.pem` (OpenID Provider ID Token key, required); `access-key.pem` + `access-cert.pem` (Verifier, see below) |
 | `FIKUA_WALLET_URL` | *(unset)* | a web wallet that takes an OID4VP request on its own URL (`<url>/?client_id=…&request_uri=…`). The bridge's login page links to it as well as to `openid4vp://`, which a web app cannot receive |
 | `OIDC_CLIENTS_PATH` | *(unset)* | path to the OpenID Connect Relying Party registry YAML (see `oidcclients.yaml.example`) — unset disables the whole `/oidc/v1/*` bridge; requires the Verifier (`access-key.pem`) |
+| `FIKUA_REGISTRATION` | *(unset)* | this service in the register, `<identifier>/<service>`. With it, every request names a registered intended use and carries its certificate in `verifier_info`, and the API takes only the `api_clients` of `OIDC_CLIENTS_PATH`. Unset: none of that, for local runs and conformance tests |
+| `FIKUA_REGISTRAR_URL` | `https://ohvea-registrar.fikua.com` | that register |
 | `FIKUA_REGISTRY_URL` | `https://ohvea-attestation-registry.fikua.com` | the catalogue of attestations, which names the trusted list of every credential type |
 | `FIKUA_LIST_SIGNER_FILE` | *(unset)* | PEM certificate that signs the trusted lists. Unset: the signer of the Ohvea sandbox lists, built in |
 | `FIKUA_TEST_ISSUERS_FILE` | *(unset)* | PEM file of credential issuers accepted besides the trusted lists, for conformance tests only |
@@ -162,6 +164,8 @@ make build        # bin/idp, static binary, no CGO
 ```
 
 ## Docs
+
+- [Policies](docs/policies.md): data, status of a credential and registration.
 
 - [Issuer trust validation](docs/issuer-trust-validation.md) — how the Verifier
   checks a credential's issuer against the trusted lists, and what is missing.
