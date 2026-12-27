@@ -53,25 +53,49 @@ type EntityDef struct {
 	InformationURLs        []string // policies and additional information
 	LawReference           string   // OJ:... (public sector bodies only)
 	Services               []ServiceDef
-	Suspension             Suspension
+	StatusChanges          []StatusChange // in order
 }
 
-// Suspension says that an entity is not to be trusted now. The entity stays in
-// the definition for the record. In a list with service status its services are
-// withdrawn; in the others it is not published.
-type Suspension struct {
-	// Status is "suspended" or "withdrawn"; empty for an entity in good
-	// standing.
+// StatusChange says when an entity stopped being trusted, or is trusted again.
+// The changes stay in the definition for ever: a validator needs the status of
+// a date in the past. In a list with service status they are the history of its
+// services; from the others, an entity that is not trusted now is absent.
+type StatusChange struct {
 	Status string
 	Since  time.Time
 	Reason string
 }
 
-// Statuses of a Suspension.
+// Statuses of a StatusChange.
 const (
-	StatusSuspended = "suspended"
-	StatusWithdrawn = "withdrawn"
+	StatusSuspended  = "suspended"
+	StatusWithdrawn  = "withdrawn" // for good
+	StatusReinstated = "reinstated"
 )
+
+// Trusted says whether the entity is to be trusted now.
+func (e EntityDef) Trusted() bool {
+	return len(e.StatusChanges) == 0 || e.StatusChanges[len(e.StatusChanges)-1].Status == StatusReinstated
+}
+
+// Period is a time in which a service had the same status, trusted or not.
+type Period struct {
+	Trusted bool
+	Since   time.Time
+}
+
+// Periods are those of s, a service of e, from now to the past, as the lists
+// write them. There is one at least.
+func (e EntityDef) Periods(s ServiceDef) []Period {
+	periods := []Period{{Trusted: true, Since: s.StatusStartingTime}}
+	for _, c := range e.StatusChanges {
+		trusted := c.Status == StatusReinstated
+		if c.Since.After(s.StatusStartingTime) && trusted != periods[0].Trusted {
+			periods = append([]Period{{Trusted: trusted, Since: c.Since}}, periods...)
+		}
+	}
+	return periods
+}
 
 // NationalList is the Trusted List of a member state (TS 119 612): its
 // providers of qualified attestations.

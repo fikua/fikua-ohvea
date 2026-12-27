@@ -113,7 +113,7 @@ func (p *Publisher) Validate() error {
 		}
 	}
 	for _, e := range p.National.Providers {
-		if err := build.CheckSuspension(e); err != nil {
+		if err := build.CheckStatusChanges(e, p.now()); err != nil {
 			return err
 		}
 		if len(e.Services) == 0 || e.OrganizationIdentifier == "" || e.Country != p.National.Operator.Territory {
@@ -287,14 +287,20 @@ func provider(parent *etree.Element, e model.EntityDef) {
 	services := el.CreateElement("TSPServices")
 	for _, s := range e.Services {
 		service := services.CreateElement("TSPService")
-		withdrawn := e.Suspension.Status != ""
-		status, start := Granted, s.StatusStartingTime
-		if withdrawn {
-			status, start = Withdrawn, e.Suspension.Since
-		}
-		serviceInformation(service.CreateElement("ServiceInformation"), s, status, start, true)
-		if withdrawn {
-			serviceInformation(service.CreateElement("ServiceHistory").CreateElement("ServiceHistoryInstance"), s, Granted, s.StatusStartingTime, false)
+		var history *etree.Element
+		for n, period := range e.Periods(s) {
+			status := Granted
+			if !period.Trusted {
+				status = Withdrawn
+			}
+			if n == 0 {
+				serviceInformation(service.CreateElement("ServiceInformation"), s, status, period.Since, true)
+				continue
+			}
+			if history == nil {
+				history = service.CreateElement("ServiceHistory")
+			}
+			serviceInformation(history.CreateElement("ServiceHistoryInstance"), s, status, period.Since, false)
 		}
 	}
 }
@@ -309,18 +315,10 @@ func serviceInformation(el *etree.Element, s model.ServiceDef, status string, si
 	} else {
 		id := el.CreateElement("ServiceDigitalIdentity")
 		text(id.CreateElement("DigitalId"), "X509SubjectName", s.Certificate.Subject.String())
-		text(id.CreateElement("DigitalId"), "X509SKI", base64.StdEncoding.EncodeToString(keyIdentifier(s.Certificate)))
+		text(id.CreateElement("DigitalId"), "X509SKI", base64.StdEncoding.EncodeToString(build.KeyIdentifier(s.Certificate)))
 	}
 	text(el, "ServiceStatus", status)
 	text(el, "StatusStartingTime", date(since))
-}
-
-func keyIdentifier(c *x509.Certificate) []byte {
-	if len(c.SubjectKeyId) > 0 {
-		return c.SubjectKeyId
-	}
-	sum := sha256.Sum256(c.RawSubjectPublicKeyInfo)
-	return sum[:20]
 }
 
 func identity(parent *etree.Element, c *x509.Certificate) {

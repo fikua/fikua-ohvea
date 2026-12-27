@@ -98,6 +98,9 @@ type LoTEQualifier struct {
 // ServiceDigitalIdentity is clause 6.6.3. Only X.509 certificates are used.
 type ServiceDigitalIdentity struct {
 	X509Certificates []PKIObject `json:"X509Certificates,omitempty"`
+	// X509SKIs are Base64 key identifiers: the history has them in the place of
+	// the certificate.
+	X509SKIs []string `json:"X509SKIs,omitempty"`
 }
 
 // PKIObject carries a Base64 DER certificate in Val.
@@ -125,9 +128,11 @@ type TEAddress struct {
 	TEElectronicAddress []LangURI       `json:"TEElectronicAddress"`
 }
 
-// TrustedEntityService is clause 6.4.3 (service history is never used here).
+// TrustedEntityService is clause 6.4.3. ServiceHistory (6.4.4) goes from the
+// last status before the current one to the first.
 type TrustedEntityService struct {
-	ServiceInformation ServiceInformation `json:"ServiceInformation"`
+	ServiceInformation ServiceInformation   `json:"ServiceInformation"`
+	ServiceHistory     []ServiceInformation `json:"ServiceHistory,omitempty"`
 }
 
 // ServiceInformation is clause 6.6.

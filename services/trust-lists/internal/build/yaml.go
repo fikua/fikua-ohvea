@@ -58,18 +58,22 @@ type yamlList struct {
 }
 
 type yamlEntity struct {
-	Name                   string        `yaml:"name"`
-	OrganizationIdentifier string        `yaml:"organization_identifier"`
-	Country                string        `yaml:"country"`
-	Address                yamlAddress   `yaml:"address"`
-	Email                  string        `yaml:"email"`
-	Phone                  string        `yaml:"phone"`
-	InformationURLs        []string      `yaml:"information_urls"`
-	LawReference           string        `yaml:"law_reference"`
-	Services               []yamlService `yaml:"services"`
-	Status                 string        `yaml:"status"`
-	StatusSince            time.Time     `yaml:"status_since"`
-	StatusReason           string        `yaml:"status_reason"`
+	Name                   string             `yaml:"name"`
+	OrganizationIdentifier string             `yaml:"organization_identifier"`
+	Country                string             `yaml:"country"`
+	Address                yamlAddress        `yaml:"address"`
+	Email                  string             `yaml:"email"`
+	Phone                  string             `yaml:"phone"`
+	InformationURLs        []string           `yaml:"information_urls"`
+	LawReference           string             `yaml:"law_reference"`
+	Services               []yamlService      `yaml:"services"`
+	StatusChanges          []yamlStatusChange `yaml:"status_changes"`
+}
+
+type yamlStatusChange struct {
+	Status string    `yaml:"status"`
+	Since  time.Time `yaml:"since"`
+	Reason string    `yaml:"reason"`
 }
 
 type yamlService struct {
@@ -150,7 +154,9 @@ func (e yamlEntity) model(loadCert func(string) (*x509.Certificate, error)) (mod
 		Name: e.Name, OrganizationIdentifier: e.OrganizationIdentifier, Country: e.Country,
 		Address: e.Address.model(), Email: e.Email, Phone: e.Phone,
 		InformationURLs: e.InformationURLs, LawReference: e.LawReference,
-		Suspension: model.Suspension{Status: e.Status, Since: e.StatusSince.UTC(), Reason: e.StatusReason},
+	}
+	for _, c := range e.StatusChanges {
+		ent.StatusChanges = append(ent.StatusChanges, model.StatusChange{Status: c.Status, Since: c.Since.UTC(), Reason: c.Reason})
 	}
 	for _, s := range e.Services {
 		c, err := loadCert(s.Certificate)

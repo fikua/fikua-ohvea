@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beevik/etree"
+
 	"github.com/fikua/fikua-ohvea/internal/xades"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/model"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/store"
@@ -111,19 +113,47 @@ func TestNewVersionOnlyWhenNeeded(t *testing.T) {
 	if v := latest(t, p, "tl-es"); v.Sequence != 2 {
 		t.Errorf("the end is near, and the sequence is %d", v.Sequence)
 	}
-	p.National.Providers[0].Suspension = model.Suspension{Status: model.StatusWithdrawn, Since: now, Reason: "test"}
-	v := latest(t, p, "tl-es")
-	if v.Sequence != 3 || !strings.Contains(string(v.JWS), Withdrawn) || !strings.Contains(string(v.JWS), "ServiceHistoryInstance") {
-		t.Errorf("withdrawn: sequence %d", v.Sequence)
+	at := now
+	next := func(status string) {
+		at = at.Add(24 * time.Hour)
+		now = at
+		e := &p.National.Providers[0]
+		e.StatusChanges = append(e.StatusChanges, model.StatusChange{Status: status, Since: at, Reason: "test"})
 	}
+	next(model.StatusSuspended)
+	if v := latest(t, p, "tl-es"); v.Sequence != 3 || strings.Join(statuses(t, v), " ") != Withdrawn+" "+Granted {
+		t.Errorf("suspended: sequence %d, %v", v.Sequence, statuses(t, v))
+	}
+	next(model.StatusReinstated)
+	if v := latest(t, p, "tl-es"); v.Sequence != 4 || strings.Join(statuses(t, v), " ") != Granted+" "+Withdrawn+" "+Granted {
+		t.Errorf("reinstated: sequence %d, %v", v.Sequence, statuses(t, v))
+	}
+}
+
+// statuses of the service of v, from now to the past.
+func statuses(t *testing.T, v store.Version) []string {
+	t.Helper()
+	doc := etree.NewDocument()
+	if err := doc.ReadFromBytes(v.JWS); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, path := range []string{"//TSPService/ServiceInformation/ServiceStatus", "//ServiceHistoryInstance/ServiceStatus"} {
+		for _, el := range doc.FindElements(path) {
+			out = append(out, el.Text())
+		}
+	}
+	return out
 }
 
 func TestValidateRefuses(t *testing.T) {
 	for name, change := range map[string]func(*Publisher){
-		"the signer of another operator":    func(p *Publisher) { p.NationalSigner = p.EuropeanSigner },
-		"a provider with another name":      func(p *Publisher) { p.National.Providers[0].Name = "Other" },
-		"a provider of another country":     func(p *Publisher) { p.National.Providers[0].Country = "FR" },
-		"a suspension without a date":       func(p *Publisher) { p.National.Providers[0].Suspension.Status = model.StatusSuspended },
+		"the signer of another operator": func(p *Publisher) { p.NationalSigner = p.EuropeanSigner },
+		"a provider with another name":   func(p *Publisher) { p.National.Providers[0].Name = "Other" },
+		"a provider of another country":  func(p *Publisher) { p.National.Providers[0].Country = "FR" },
+		"a suspension without a date": func(p *Publisher) {
+			p.National.Providers[0].StatusChanges = []model.StatusChange{{Status: model.StatusSuspended}}
+		},
 		"a provider without services":       func(p *Publisher) { p.National.Providers[0].Services = nil },
 		"a service without a starting time": func(p *Publisher) { p.National.Providers[0].Services[0].StatusStartingTime = time.Time{} },
 	} {

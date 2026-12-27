@@ -71,12 +71,13 @@ An entity has one issuance service and at most one service of each kind. Every s
 
 ## Suspension and withdrawal
 
-ARF GenNot_05, WPNot_06, RPACANot_06 and 07; CIR (EU) 2024/2980. An entity that is not to be trusted now keeps its entry in `data/lists.yaml`, with `status`, `status_since` and `status_reason`. Nothing is deleted: git keeps who changed it and when.
+ARF GenNot_05, WPNot_06, RPACANot_06 and 07; CIR (EU) 2024/2980. An entity that is not to be trusted now keeps its entry in `data/lists.yaml`, with one more line at the end of `status_changes`: `status`, `since` and `reason`. No line is changed or deleted. The lists with service status publish them as the history of each service (`ServiceHistory`), and a validator reads there the status of a date in the past. `since` is the moment of the change: not in the future (the service does not start), and not before the change is published.
 
 | Status | When | Effect |
 |---|---|---|
-| `suspended` | A security breach, a certificate of conformity that is not valid, or an open investigation. It can come back: remove the three fields | Out of its list. In the lists with service status (PuB-EAA, and the trusted list of qualified providers), the services are `withdrawn` since that date |
+| `suspended` | A security breach, a certificate of conformity that is not valid, or an open investigation. It can come back, with a `reinstated` line | Out of its list. In the lists with service status (PuB-EAA, and the trusted list of qualified providers), the services are `withdrawn` since that date |
 | `withdrawn` | The end of the activity, a breach that is not repaired in the time given, or the request of the entity | The same, for good. A new notification is a new entity |
+| `reinstated` | The cause of a suspension ended | In its list again. The services have their first status again, since that date |
 
 1. Who can ask for it: the entity, its supervisory body, or the scheme operator.
 2. The scheme operator tells the entity, with the reason, before the change. A breach that is being used does not wait.
