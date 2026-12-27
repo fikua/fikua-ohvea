@@ -94,6 +94,34 @@ export function credentialConfig(issuerMeta: CredentialIssuerMetadata, configId:
     return config;
 }
 
+const FORMATS = ['dc+sd-jwt', 'mso_mdoc'];
+
+// supportedConfigs are the credentials of an offer that this wallet can keep:
+// it asks for all of them, so for every format (ARF 3.0, ISSU_12a).
+export function supportedConfigs(issuerMeta: CredentialIssuerMetadata, configIds: string[]): string[] {
+    const supported = [...new Set(configIds)].filter(id => FORMATS.includes(credentialConfig(issuerMeta, id).format));
+    if (supported.length === 0) throw new Error('The wallet does not know the format of this credential' satisfies Msg);
+    return supported;
+}
+
+// scopeOf is what to ask the authorization server for: the scopes of the
+// metadata, never the identifiers of the configurations (HAIP 1.0 §4.2).
+export function scopeOf(issuerMeta: CredentialIssuerMetadata, configIds: string[]): string {
+    const scopes = configIds.map(id => credentialConfig(issuerMeta, id).scope);
+    if (scopes.some(s => !s)) throw new Error('The issuer does not say how to ask for this credential' satisfies Msg);
+    return [...new Set(scopes)].join(' ');
+}
+
+// byScope groups the formats of the same credential: they have one scope.
+export function byScope(issuerMeta: CredentialIssuerMetadata, configIds: string[]): string[][] {
+    const groups = new Map<string, string[]>();
+    for (const id of configIds) {
+        const scope = credentialConfig(issuerMeta, id).scope ?? id;
+        groups.set(scope, [...groups.get(scope) ?? [], id]);
+    }
+    return [...groups.values()];
+}
+
 // checkCredentialType refuses a credential of another type than the one asked
 // for (ARF 3.0, ISSU_06 and ISSU_11b). type is the vct, or the docType.
 export function checkCredentialType(config: CredentialConfiguration, type: string | null | undefined): void {

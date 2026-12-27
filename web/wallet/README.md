@@ -37,8 +37,8 @@ The texts are in `src/i18n.ts`. Protocol logs stay in English.
 
 ## Opening a request by link
 
-A web app cannot receive the `openid4vp://` or `openid-credential-offer://`
-schemes. A verifier or issuer links to the wallet's own URL with the same
+A web app cannot receive the `openid4vp://`, `eu-eaa-offer://` or
+`openid-credential-offer://` schemes (its QR scanner reads them all). A verifier or issuer links to the wallet's own URL with the same
 query instead:
 
 - `https://ohvea-wallet.fikua.com/?client_id=…&request_uri=…`: an OID4VP

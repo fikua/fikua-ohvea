@@ -135,6 +135,25 @@ func TestTriggerIssuanceChecksTheData(t *testing.T) {
 	}
 }
 
+// The offer has every format, and the one that was asked for is the first.
+func TestTheOfferHasEveryFormat(t *testing.T) {
+	const sdjwt, mdoc = "urn:eudi:pid:1", "urn:eudi:pid:1.mdoc"
+	for asked, want := range map[string][]string{sdjwt: {sdjwt, mdoc}, mdoc: {mdoc, sdjwt}} {
+		s := testService(t)
+		res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: asked, CredentialData: subjectInput()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, ok := s.GetCredentialOffer(res.CredentialOfferURI[strings.LastIndex(res.CredentialOfferURI, "/")+1:])
+		var offer struct {
+			IDs []string `json:"credential_configuration_ids"`
+		}
+		if err := json.Unmarshal([]byte(raw), &offer); err != nil || !ok || !reflect.DeepEqual(offer.IDs, want) {
+			t.Errorf("asked %s: offer = %s (%v), want %v", asked, raw, err, want)
+		}
+	}
+}
+
 func TestSDJWTFollowsTheScheme(t *testing.T) {
 	s := testService(t)
 	def := pidScheme()
@@ -246,5 +265,22 @@ func TestASchemeSignsWithItsOwnSigner(t *testing.T) {
 	}
 	if keys := s.SigningKeys(); len(keys) != 2 || keys[0] != def || keys[1] != other {
 		t.Errorf("signing keys = %v", keys)
+	}
+}
+
+// Two formats are two credentials: with the same entry in the status list, two
+// verifiers could know that they saw the same person.
+func TestEachFormatHasItsOwnStatus(t *testing.T) {
+	s, _ := statusService(t)
+	def := pidScheme()
+	def.Rulebook.Revocation = "attestation_status_list"
+	res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err1 := s.allocateStatus(def, res.IssuanceID)
+	second, err2 := s.allocateStatus(def, res.IssuanceID)
+	if err1 != nil || err2 != nil || first.idx == second.idx {
+		t.Errorf("%+v and %+v, %v, %v", first, second, err1, err2)
 	}
 }
