@@ -9,19 +9,23 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
-	"github.com/exaring/otelpgx"
-	"github.com/jackc/pgx/v5"
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
+
+	"github.com/exaring/otelpgx"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
+	"github.com/fikua/fikua-ohvea/internal/accesscert"
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
+	"github.com/fikua/fikua-ohvea/internal/registration"
 	"github.com/fikua/fikua-ohvea/internal/trust"
 	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/db"
@@ -126,6 +130,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	api := httpapi.NewHandler(cfg.BaseURL, cache, cfg.IssuableSchemes, issuerKey, issuanceService, authServer, asKey, web.OpenAPISpec)
+	identify(api, cfg)
 	portalOrigin := protectOperatorRoutes(api, mux, cfg)
 	api.Routes(mux)
 
@@ -133,6 +138,32 @@ func main() {
 	if err := http.ListenAndServe(cfg.Addr, telemetry.HTTPHandler(httpapi.WithCORS(mux, portalOrigin))); err != nil {
 		telemetry.Fatal("server stopped", "server.stopped", err)
 	}
+}
+
+// identify gives the issuer its access certificate, when there is one, and the
+// registration certificates of its services.
+func identify(api *httpapi.Handler, cfg config.Config) {
+	var access *accesscert.Key
+	if accesscert.Exists(cfg.CertsDir) {
+		key, err := accesscert.Load(cfg.CertsDir, cfg.BaseURL)
+		if err != nil {
+			telemetry.Fatal("access certificate not loaded", "startup.access_certificate", err)
+		}
+		slog.Info("access certificate loaded", "kid", key.KID())
+		access = key
+	} else {
+		slog.Warn("no access certificate: the metadata is not signed", "file", accesscert.KeyFile)
+	}
+	client := telemetry.HTTPClient(10 * time.Second)
+	var sources []*registration.Source
+	for _, r := range cfg.Registrations {
+		identifier, service, ok := strings.Cut(r, "/")
+		if !ok {
+			telemetry.Fatal("FIKUA_REGISTRATIONS entries are <identifier>/<service>", "startup.registrations", nil)
+		}
+		sources = append(sources, registration.NewSource(client, cfg.RegistrarURL, identifier, service, ""))
+	}
+	api.Identify(access, sources...)
 }
 
 // protectOperatorRoutes opens the operator routes to the operators'

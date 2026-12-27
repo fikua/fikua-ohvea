@@ -1,4 +1,4 @@
-package crypto
+package accesscert
 
 import (
 	"crypto/ecdsa"
@@ -77,15 +77,15 @@ func writeAccess(t *testing.T, o leafOpts, keyOverride *ecdsa.PrivateKey, sec1 b
 		chain = append(chain, pemCert(caDER)...)
 	}
 	dir := t.TempDir()
-	mustNoError(t, os.WriteFile(filepath.Join(dir, AccessKeyFile), keyPEM, 0o600))
-	mustNoError(t, os.WriteFile(filepath.Join(dir, AccessCertFile), chain, 0o644))
+	mustNoError(t, os.WriteFile(filepath.Join(dir, KeyFile), keyPEM, 0o600))
+	mustNoError(t, os.WriteFile(filepath.Join(dir, CertFile), chain, 0o644))
 	return dir, leafDER
 }
 
-func TestLoadAccessCertificate(t *testing.T) {
+func TestLoad(t *testing.T) {
 	for _, sec1 := range []bool{false, true} {
 		dir, leafDER := writeAccess(t, goodLeaf(), nil, sec1, true)
-		key, err := LoadAccessCertificate(dir, "https://"+testHost+":8443/base")
+		key, err := Load(dir, "https://"+testHost+":8443/base")
 		mustNoError(t, err)
 		if string(key.LeafDER()) != string(leafDER) {
 			t.Fatal("leaf is not the first certificate of the file")
@@ -96,22 +96,22 @@ func TestLoadAccessCertificate(t *testing.T) {
 		if key.KID() == "" || key.Signer() == nil {
 			t.Fatal("kid or signer missing")
 		}
-		if !AccessKeyExists(dir) {
-			t.Fatal("AccessKeyExists = false")
+		if !Exists(dir) {
+			t.Fatal("Exists = false")
 		}
 	}
 }
 
-func TestLoadAccessCertificateLeafOnly(t *testing.T) {
+func TestLoadLeafOnly(t *testing.T) {
 	dir, _ := writeAccess(t, goodLeaf(), nil, false, false)
-	key, err := LoadAccessCertificate(dir, "https://"+testHost)
+	key, err := Load(dir, "https://"+testHost)
 	mustNoError(t, err)
 	if len(key.X5CChain()) != 1 {
 		t.Fatalf("x5c has %d certificates, want 1", len(key.X5CChain()))
 	}
 }
 
-func TestLoadAccessCertificateFailures(t *testing.T) {
+func TestLoadFailures(t *testing.T) {
 	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	mustNoError(t, err)
 	expired := goodLeaf()
@@ -141,7 +141,7 @@ func TestLoadAccessCertificateFailures(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dir, _ := writeAccess(t, c.opts, c.key, false, false)
-			_, err := LoadAccessCertificate(dir, c.url)
+			_, err := Load(dir, c.url)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err = %v, want it to contain %q", err, c.want)
 			}
@@ -149,14 +149,14 @@ func TestLoadAccessCertificateFailures(t *testing.T) {
 	}
 }
 
-func TestLoadAccessCertificateBadFiles(t *testing.T) {
+func TestLoadBadFiles(t *testing.T) {
 	good, _ := writeAccess(t, goodLeaf(), nil, false, false)
 	write := func(dir, name, content string) {
 		mustNoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
 	}
 	copyDir := func() string {
 		d := t.TempDir()
-		for _, n := range []string{AccessKeyFile, AccessCertFile} {
+		for _, n := range []string{KeyFile, CertFile} {
 			b, err := os.ReadFile(filepath.Join(good, n))
 			mustNoError(t, err)
 			write(d, n, string(b))
@@ -166,42 +166,49 @@ func TestLoadAccessCertificateBadFiles(t *testing.T) {
 	url := "https://" + testHost
 
 	empty := t.TempDir()
-	if AccessKeyExists(empty) {
-		t.Fatal("AccessKeyExists = true on an empty directory")
+	if Exists(empty) {
+		t.Fatal("Exists = true on an empty directory")
 	}
-	if _, err := LoadAccessCertificate(empty, url); err == nil {
+	if _, err := Load(empty, url); err == nil {
 		t.Fatal("missing key accepted")
 	}
 
 	d := copyDir()
-	write(d, AccessKeyFile, "not pem")
-	if _, err := LoadAccessCertificate(d, url); err == nil || !strings.Contains(err.Error(), "no PEM block") {
+	write(d, KeyFile, "not pem")
+	if _, err := Load(d, url); err == nil || !strings.Contains(err.Error(), "no PEM block") {
 		t.Fatalf("err = %v", err)
 	}
 
 	d = copyDir()
-	write(d, AccessKeyFile, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("junk")})))
-	if _, err := LoadAccessCertificate(d, url); err == nil || !strings.Contains(err.Error(), "parsing") {
+	write(d, KeyFile, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("junk")})))
+	if _, err := Load(d, url); err == nil || !strings.Contains(err.Error(), "parsing") {
 		t.Fatalf("err = %v", err)
 	}
 
 	d = copyDir()
-	if err := os.Remove(filepath.Join(d, AccessCertFile)); err != nil {
+	if err := os.Remove(filepath.Join(d, CertFile)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadAccessCertificate(d, url); err == nil || !strings.Contains(err.Error(), "reading") {
+	if _, err := Load(d, url); err == nil || !strings.Contains(err.Error(), "reading") {
 		t.Fatalf("err = %v", err)
 	}
 
 	d = copyDir()
-	write(d, AccessCertFile, "nothing")
-	if _, err := LoadAccessCertificate(d, url); err == nil || !strings.Contains(err.Error(), "no CERTIFICATE") {
+	write(d, CertFile, "nothing")
+	if _, err := Load(d, url); err == nil || !strings.Contains(err.Error(), "no CERTIFICATE") {
 		t.Fatalf("err = %v", err)
 	}
 
 	d = copyDir()
-	write(d, AccessCertFile, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("junk")})))
-	if _, err := LoadAccessCertificate(d, url); err == nil || !strings.Contains(err.Error(), "parsing certificate") {
+	write(d, CertFile, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("junk")})))
+	if _, err := Load(d, url); err == nil || !strings.Contains(err.Error(), "parsing certificate") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func mustNoError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

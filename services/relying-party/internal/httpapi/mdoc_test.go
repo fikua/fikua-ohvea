@@ -22,7 +22,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwe"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
-	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
+	"github.com/fikua/fikua-ohvea/internal/accesscert"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
@@ -367,7 +367,7 @@ func TestTwoPresentationsForOneQueryAreRefused(t *testing.T) {
 // The mode of the published service: the response is encrypted, and the holder
 // signs also the key that encrypts it.
 func TestMdocInAnEncryptedResponse(t *testing.T) {
-	service := verifier.NewService(testBaseURL, fikuacrypto.NewTestRequestSigningKey(t), session.NewStore(), verifier.ResponseModeDirectPostJWT, sdjwtAccTrustAll{})
+	service := verifier.NewService(testBaseURL, accesscert.NewTestKey(t), session.NewStore(), verifier.ResponseModeDirectPostJWT, sdjwtAccTrustAll{})
 	mux := http.NewServeMux()
 	httpapi.NewHandler(service).Routes(mux)
 	api := sdjwtAccAPI{mux: mux, service: service}

@@ -32,6 +32,13 @@ type Config struct {
 	//     signs access tokens with (always required, never DSS-held; see
 	//     internal/crypto.LoadAuthServerKey).
 	CertsDir string
+	// Registrations are the services of this issuer in the register, as
+	// <identifier>/<service> (FIKUA_REGISTRATIONS). Their registration
+	// certificates go in the metadata. The access certificate that signs the
+	// metadata is access-key.pem and access-cert.pem, in CertsDir.
+	Registrations []string
+	// RegistrarURL is the register of wallet-relying parties.
+	RegistrarURL string
 	// WalletProvidersListURL is the trusted list (LoTE) of the Wallet
 	// Providers whose attestations (WIA) authenticate a wallet.
 	WalletProvidersListURL string
@@ -121,6 +128,8 @@ func Load() Config {
 		RegistryRefreshInterval: 5 * time.Minute,
 		IssuableSchemes:         splitCSV(getenv("FIKUA_ISSUABLE_SCHEMES", "urn:eudi:pid:1,urn:fikua:padro:barcelona:1")),
 		CertsDir:                getenv("FIKUA_CERTS_DIR", "./certs"),
+		Registrations:           splitCSV(getenv("FIKUA_REGISTRATIONS", "")),
+		RegistrarURL:            getenv("FIKUA_REGISTRAR_URL", "https://ohvea-registrar.fikua.com"),
 		WalletProvidersListURL:  getenv("FIKUA_WALLET_PROVIDERS_LIST_URL", "https://ohvea-trust.fikua.com/lote/wallet-providers"),
 		ListSignerFile:          getenv("FIKUA_LIST_SIGNER_FILE", ""),
 		TestWalletProvidersFile: getenv("FIKUA_TEST_WALLET_PROVIDERS_FILE", ""),

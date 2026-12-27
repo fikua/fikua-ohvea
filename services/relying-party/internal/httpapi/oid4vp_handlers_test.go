@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
+	"github.com/fikua/fikua-ohvea/internal/accesscert"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
@@ -20,7 +20,7 @@ import (
 func newTestServerWithVerifier(t *testing.T) *httptest.Server {
 	t.Helper()
 	sessions := session.NewStore()
-	verifierService := verifier.NewService(testBaseURL, fikuacrypto.NewTestRequestSigningKey(t), sessions, verifier.ResponseModeDirectPost, nil)
+	verifierService := verifier.NewService(testBaseURL, accesscert.NewTestKey(t), sessions, verifier.ResponseModeDirectPost, nil)
 
 	mux := http.NewServeMux()
 	httpapi.NewHandler(verifierService).Routes(mux)

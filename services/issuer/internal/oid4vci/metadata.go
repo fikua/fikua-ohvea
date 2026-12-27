@@ -1,6 +1,14 @@
 // Package oid4vci holds OID4VCI 1.0 Final protocol types.
 package oid4vci
 
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/fikua/fikua-ohvea/internal/accesscert"
+	"github.com/fikua/fikua-ohvea/internal/registration"
+)
+
 // CredentialIssuerMetadata is the Credential Issuer Metadata document per
 // OID4VCI 1.0 Final §10.2, served at
 // /.well-known/openid-credential-issuer.
@@ -14,6 +22,8 @@ type CredentialIssuerMetadata struct {
 	BatchCredentialIssuance           map[string]any `json:"batch_credential_issuance,omitempty"`
 	CredentialConfigurationsSupported map[string]any `json:"credential_configurations_supported"`
 	Display                           []Display      `json:"display"`
+	// IssuerInfo says who registered this issuer, and for what.
+	IssuerInfo []IssuerInfo `json:"issuer_info,omitempty"`
 }
 
 // Display is one locale's display information for the issuer itself.
@@ -48,4 +58,60 @@ func BuildCredentialIssuerMetadata(baseURL string, credentialConfigs map[string]
 		CredentialConfigurationsSupported: credentialConfigs,
 		Display:                           []Display{{Name: "Fikua Ohvea Issuer", Locale: "en"}},
 	}
+}
+
+// SignedMetadataType is the typ of the signed metadata (OID4VCI 1.0 §12.2.3).
+const SignedMetadataType = "openidvci-issuer-metadata+jwt"
+
+// signedMetadataLife is how long a signed answer is valid.
+const signedMetadataLife = 24 * time.Hour
+
+// IssuerInfo is one element of issuer_info (ETSI TS 119 472-3 §4.2.3).
+type IssuerInfo struct {
+	Format string `json:"format"`
+	Data   any    `json:"data"`
+}
+
+// registrarDataset is the data of the register about this issuer.
+type registrarDataset struct {
+	Identifier     string                    `json:"identifier"`
+	Description    []registration.Text       `json:"srvDescription"`
+	RegistryURI    string                    `json:"registryURI"`
+	PrivacyPolicy  string                    `json:"policyURI,omitempty"`
+	ProvidesAttest []registration.Credential `json:"providesAttestations"`
+}
+
+// InfoOf is the issuer_info of the registration certificates of this issuer.
+func InfoOf(certs []registration.Certificate) []IssuerInfo {
+	var out []IssuerInfo
+	for _, c := range certs {
+		out = append(out,
+			IssuerInfo{Format: "registration_cert", Data: c.Encoded()},
+			IssuerInfo{Format: "registrar_dataset", Data: registrarDataset{
+				Identifier: c.Subject, Description: c.Description(), RegistryURI: c.RegistryURI,
+				PrivacyPolicy: c.Privacy, ProvidesAttest: c.Provides,
+			}})
+	}
+	return out
+}
+
+// Sign returns the metadata as a JWT signed with the access certificate of the
+// issuer: what a wallet needs to know who the issuer is (ETSI TS 119 472-3
+// ISS-MDATA-4.2.1).
+func (m CredentialIssuerMetadata) Sign(key *accesscert.Key, now time.Time) (string, error) {
+	document, err := json.Marshal(m)
+	if err != nil {
+		return "", err
+	}
+	claims := map[string]any{}
+	if err := json.Unmarshal(document, &claims); err != nil {
+		return "", err
+	}
+	claims["iss"], claims["sub"] = m.CredentialIssuer, m.CredentialIssuer
+	claims["iat"], claims["exp"] = now.Unix(), now.Add(signedMetadataLife).Unix()
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+	return key.SignCompact(SignedMetadataType, payload)
 }

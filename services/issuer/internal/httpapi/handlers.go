@@ -10,10 +10,16 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
+	"mime"
 	"net/http"
+	"strings"
+	"time"
 
+	"github.com/fikua/fikua-ohvea/internal/accesscert"
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
+	"github.com/fikua/fikua-ohvea/internal/registration"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/credentialconfig"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
@@ -39,6 +45,9 @@ type Handler struct {
 	// operator guards the operator routes (create an offer, list
 	// records, revoke). Closed until ProtectOperatorRoutes sets it.
 	operator func(http.HandlerFunc) http.HandlerFunc
+	// access signs the metadata; nil without an access certificate.
+	access     *accesscert.Key
+	registered []*registration.Source
 }
 
 // NewHandler builds an httpapi Handler. authServer is the in-process
@@ -114,8 +123,65 @@ func (h *Handler) credentialConfigurations() map[string]any {
 	return configs
 }
 
+// credentialIssuerMetadata serves the metadata as JSON, or signed with the
+// access certificate when the wallet asks for application/jwt (OID4VCI 1.0
+// §12.2.2). Without an access certificate it is always JSON.
 func (h *Handler) credentialIssuerMetadata(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, oid4vci.BuildCredentialIssuerMetadata(h.baseURL, h.credentialConfigurations(), h.issuance.RequestKey()))
+	metadata := oid4vci.BuildCredentialIssuerMetadata(h.baseURL, h.credentialConfigurations(), h.issuance.RequestKey())
+	metadata.IssuerInfo = oid4vci.InfoOf(h.registrations(r.Context()))
+	w.Header().Set("Vary", "Accept")
+	if h.access == nil || !wantsJWT(r) {
+		writeJSON(w, http.StatusOK, metadata)
+		return
+	}
+	signed, err := metadata.Sign(h.access, time.Now())
+	if err != nil {
+		slog.ErrorContext(r.Context(), "issuer metadata not signed", "error.type", "metadata.signature", "error.message", err.Error())
+		http.Error(w, "The metadata cannot be signed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/jwt")
+	_, _ = w.Write([]byte(signed))
+}
+
+// wantsJWT says whether the first type of Accept that this service has is
+// application/jwt.
+func wantsJWT(r *http.Request) bool {
+	for _, part := range strings.Split(r.Header.Get("Accept"), ",") {
+		mediaType, params, err := mime.ParseMediaType(part)
+		if err != nil || params["q"] == "0" {
+			continue
+		}
+		switch mediaType {
+		case "application/jwt":
+			return true
+		case "application/json", "application/*", "*/*":
+			return false
+		}
+	}
+	return false
+}
+
+// registrations returns the registration certificates of this issuer that the
+// registrar gives now. One that is missing does not stop the issuer: the wallet
+// says to the person what it cannot check.
+func (h *Handler) registrations(ctx context.Context) []registration.Certificate {
+	var out []registration.Certificate
+	for _, source := range h.registered {
+		cert, err := source.Get(ctx)
+		if err != nil {
+			slog.WarnContext(ctx, "no registration certificate", "error.type", "registration.unavailable", "error.message", err.Error())
+			continue
+		}
+		out = append(out, cert)
+	}
+	return out
+}
+
+// Identify gives this issuer its access certificate and the registration
+// certificates of its services. Call it before Routes.
+func (h *Handler) Identify(access *accesscert.Key, registered ...*registration.Source) {
+	h.access, h.registered = access, registered
 }
 
 // credentialOffer resolves a by-reference credential_offer_uri (from

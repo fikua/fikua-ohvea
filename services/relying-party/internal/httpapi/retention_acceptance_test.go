@@ -13,7 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
+	"github.com/fikua/fikua-ohvea/internal/accesscert"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
@@ -26,7 +26,7 @@ import (
 func retentionAPI(t *testing.T) (http.Handler, *session.Store) {
 	t.Helper()
 	sessions := session.NewStore()
-	service := verifier.NewService(testBaseURL, fikuacrypto.NewTestRequestSigningKey(t), sessions, verifier.ResponseModeDirectPost, nil)
+	service := verifier.NewService(testBaseURL, accesscert.NewTestKey(t), sessions, verifier.ResponseModeDirectPost, nil)
 	mux := http.NewServeMux()
 	httpapi.NewHandler(service).Routes(mux)
 	return mux, sessions

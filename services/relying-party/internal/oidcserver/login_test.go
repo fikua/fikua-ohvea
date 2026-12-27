@@ -13,7 +13,7 @@ import (
 
 	"github.com/zitadel/oidc/v3/pkg/op"
 
-	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
+	"github.com/fikua/fikua-ohvea/internal/accesscert"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 )
@@ -32,7 +32,7 @@ func oidcS256Challenge(verifier string) string {
 // into that same store without needing a real wallet.
 func newTestVerifierService(t *testing.T, sessions *session.Store) *verifier.Service {
 	t.Helper()
-	signingKey := fikuacrypto.NewTestRequestSigningKey(t)
+	signingKey := accesscert.NewTestKey(t)
 	return verifier.NewService("https://verifier.test.fikua.internal", signingKey, sessions, verifier.ResponseModeDirectPost, nil)
 }
 

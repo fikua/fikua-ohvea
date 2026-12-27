@@ -27,6 +27,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/fikua/fikua-ohvea/internal/accesscert"
 	"github.com/fikua/fikua-ohvea/internal/trust"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/httpapi"
@@ -231,7 +232,7 @@ type sdjwtAccAPI struct {
 
 func newSDJWTAccAPI(t *testing.T) sdjwtAccAPI {
 	t.Helper()
-	service := verifier.NewService(testBaseURL, fikuacrypto.NewTestRequestSigningKey(t), session.NewStore(), verifier.ResponseModeDirectPost, sdjwtAccTrustAll{})
+	service := verifier.NewService(testBaseURL, accesscert.NewTestKey(t), session.NewStore(), verifier.ResponseModeDirectPost, sdjwtAccTrustAll{})
 	mux := http.NewServeMux()
 	httpapi.NewHandler(service).Routes(mux)
 	return sdjwtAccAPI{mux: mux, service: service}
