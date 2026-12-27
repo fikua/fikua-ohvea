@@ -103,6 +103,31 @@ func testPurge(t *testing.T, s purgeStore) {
 	check("after the credential expired", "deleted", "deleted", "deleted")
 }
 
+// A credential without status (padró: it lasts hours) cannot be revoked: its
+// record serves nothing after the first day.
+func TestPurgeDeletesAnIssuedRecordWithoutStatusInMemory(t *testing.T) {
+	testPurgeWithoutStatus(t, NewStore())
+}
+
+func TestPurgeDeletesAnIssuedRecordWithoutStatusPostgres(t *testing.T) {
+	testPurgeWithoutStatus(t, NewPostgresStore(testDB(t, db.Schema)))
+}
+
+func testPurgeWithoutStatus(t *testing.T, s purgeStore) {
+	t.Helper()
+	start := time.Now()
+	rec := s.Create("urn:fikua:padro:1", `{"given_name": "Test"}`, "", "")
+	s.UpdateStatus(rec.ID, statusIssued)
+	purge(context.Background(), s, start.Add(IssuedDataLimit))
+	if _, ok := s.FindByID(rec.ID); !ok {
+		t.Fatal("the record is deleted too early")
+	}
+	purge(context.Background(), s, start.Add(SubjectDataLimit))
+	if _, ok := s.FindByID(rec.ID); ok {
+		t.Error("the record is still there after a day")
+	}
+}
+
 type countingPurger struct {
 	calls chan time.Time
 	err   error

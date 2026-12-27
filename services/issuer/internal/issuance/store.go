@@ -299,7 +299,7 @@ func (s *Store) PurgeSubjectData(_ context.Context, issuedBefore, createdBefore 
 			rec.CredentialData = noData
 			s.records[id] = rec
 		}
-		if _, hasEntry := s.StatusOf(id); old && rec.Status != statusIssued && !hasEntry {
+		if _, hasEntry := s.StatusOf(id); old && !hasEntry {
 			delete(s.records, id)
 			delete(s.byIssuerState, rec.IssuerState)
 		}

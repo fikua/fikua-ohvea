@@ -31,10 +31,10 @@ const (
 type SubjectDataPurger interface {
 	// PurgeSubjectData empties the data of the records issued before
 	// issuedBefore and of any record created before createdBefore, and
-	// deletes the records created before createdBefore that never became a
-	// credential. An issued record stays, without data: it ties a credential
-	// to its status list entry, to revoke it. It returns how many records
-	// lost their data.
+	// deletes the records created before createdBefore that have no status
+	// list entry. A record with an entry stays, without data: it ties a
+	// credential to its entry, to revoke it. It returns how many records lost
+	// their data.
 	PurgeSubjectData(ctx context.Context, issuedBefore, createdBefore time.Time) (int64, error)
 	// PurgeExpiredStatuses deletes the status list entries of the credentials
 	// that expired before now, and the records left without any: nobody asks

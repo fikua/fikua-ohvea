@@ -263,8 +263,8 @@ func (s *PostgresStore) PurgeSubjectData(ctx context.Context, issuedBefore, crea
 	}
 	_, err = s.db.ExecContext(ctx, `
 		DELETE FROM issuance_records r
-		WHERE status <> $1 AND created_at < $2
+		WHERE created_at < $1
 		  AND NOT EXISTS (SELECT 1 FROM status_list_entries e WHERE e.issuance_record_id = r.id)`,
-		statusIssued, createdBefore)
+		createdBefore)
 	return n, err
 }
