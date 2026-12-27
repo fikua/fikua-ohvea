@@ -146,6 +146,9 @@ func buildSDJWTPresentation(t *testing.T, issuer testIssuerKey, opts sdJWTPresen
 	}
 
 	headers := jws.NewHeaders()
+	if err := headers.Set(jws.TypeKey, "dc+sd-jwt"); err != nil {
+		t.Fatal(err)
+	}
 	if err := headers.Set(jws.X509CertChainKey, issuer.x5cChain); err != nil {
 		t.Fatal(err)
 	}

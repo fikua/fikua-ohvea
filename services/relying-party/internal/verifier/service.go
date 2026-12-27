@@ -22,7 +22,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,6 +85,7 @@ type Service struct {
 	// against wallets that cannot encrypt yet.
 	responseMode string
 	issuers      IssuerFinder
+	revocation   *trust.Revocation
 }
 
 // IssuerFinder finds the provider of a presented credential in the trusted
@@ -112,6 +116,7 @@ func NewService(baseURL string, signingKey *fikuacrypto.RequestSigningKey, sessi
 		sessions:     sessions,
 		responseMode: responseMode,
 		issuers:      issuers,
+		revocation:   trust.NewRevocation(),
 	}
 }
 
@@ -119,6 +124,9 @@ func NewService(baseURL string, signingKey *fikuacrypto.RequestSigningKey, sessi
 // DCQL credential-query ID, a credential type (the SD-JWT VC `vct` or the
 // mdoc docType), the claims to request, and which format to request them
 // in.
+//
+// A claim of an SD-JWT VC that is inside an object is named with dots:
+// "address.locality".
 type CredentialRequest struct {
 	ID             string
 	CredentialType string
@@ -160,6 +168,14 @@ type CreateSessionResult struct {
 func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, error) {
 	if len(req.Credentials) == 0 {
 		return CreateSessionResult{}, fmt.Errorf("verifier: CreateSession requires at least one credential")
+	}
+
+	for _, credential := range req.Credentials {
+		for _, name := range credential.Claims {
+			if !isMdocFormat(credential.Format) && slices.Contains(strings.Split(name, "."), "") {
+				return CreateSessionResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "A requested claim has an empty name")
+			}
+		}
 	}
 
 	sessionID := session.RandomToken(16)
@@ -440,7 +456,7 @@ func (s *Service) verifyPresentations(ctx context.Context, v session.Verificatio
 
 // verifyPresentation dispatches to the format-specific verifier for one
 // credential, requires its issuer to be in the trusted list of its type (ARF
-// 3.0 OIA_12 to OIA_15), then — for a credential that carries one — checks
+// 3.0 OIA_12 to OIA_15) with a certificate that is not revoked, then — for a credential that carries one — checks
 // the presented credential's own Token Status List reference. HAIP §7 point
 // 2.2.2.2 requires this fetch actually happen, not just that the
 // presentation's signatures check out; a revoked credential's signature is
@@ -451,6 +467,7 @@ func (s *Service) verifyPresentations(ctx context.Context, v session.Verificatio
 // prefers. holderKey is nil for mdoc (this Verifier does not yet extract a
 // comparable per-credential key from an mdoc DeviceResponse — cross-format
 // binding is future work, see verifyCrossCredentialBinding's doc comment).
+// The claims it returns are the requested ones and no other.
 func (s *Service) verifyPresentation(ctx context.Context, v session.VerificationSession, cred session.DCQLCredentialQuery, vpToken string) (map[string]any, jwk.Key, error) {
 	if cred.Format == FormatMsoMdoc {
 		var thumbprint []byte
@@ -489,6 +506,18 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 	if verifyErr == nil {
 		issuer, verifyErr = s.issuers.FindIssuer(ctx, result.VCT, result.IssuerChain)
 	}
+	if verifyErr == nil {
+		if err := s.revocation.Check(ctx, issuer, result.IssuerChain); err != nil {
+			verifyErr = errors.New("the revocation of the issuer certificate cannot be checked")
+			if errors.Is(err, trust.ErrRevoked) {
+				verifyErr = errors.New("the issuer certificate is revoked")
+			} else {
+				// The detail has addresses and network errors: for the
+				// operator, not for the wallet.
+				slog.WarnContext(ctx, verifyErr.Error(), "error.type", "issuer_revocation_unavailable", "error.message", err.Error())
+			}
+		}
+	}
 	// The status list fetch runs even when verifyErr is set: HAIP §7 point
 	// 2.2.2.2 requires the Verifier check revocation status regardless of
 	// whether the presentation is otherwise accepted (confirmed against
@@ -508,7 +537,15 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 	if verifyErr != nil {
 		return nil, nil, verifyErr
 	}
-	return result.Claims, result.HolderKey, nil
+	paths := make([][]string, 0, len(cred.Claims))
+	for _, claim := range cred.Claims {
+		paths = append(paths, claim.Path)
+	}
+	claims, err := sdjwtverify.Select(result.Claims, paths)
+	if err != nil {
+		return nil, nil, err
+	}
+	return claims, result.HolderKey, nil
 }
 
 // checkVCT refuses a credential whose vct is not one the query asked for.
@@ -784,7 +821,8 @@ func (s *Service) buildClientMetadata(dcql session.DCQLQuery, encryptionKey *fik
 
 // buildDCQLQuery builds the DCQL query for one or more credentials, one
 // session.DCQLCredentialQuery per CredentialRequest, keyed by its own ID.
-// SD-JWT VC filters on vct_values with single-segment claim paths; mso_mdoc
+// SD-JWT VC filters on vct_values, and a claim inside an object is named with
+// dots ("address.locality"); mso_mdoc
 // filters on a single doctype_value with two-segment [namespace, element]
 // paths, where the PID mdoc's namespace is its docType.
 //
@@ -810,7 +848,7 @@ func buildDCQLQuery(requests []CredentialRequest) session.DCQLQuery {
 			query.Meta = &session.DCQLMeta{DoctypeValue: req.CredentialType}
 		} else {
 			for _, name := range req.Claims {
-				claims = append(claims, session.DCQLClaimQuery{Path: []string{name}})
+				claims = append(claims, session.DCQLClaimQuery{Path: strings.Split(name, ".")})
 			}
 			query.Format = FormatSDJWTVC
 			query.Meta = &session.DCQLMeta{VCTValues: []string{req.CredentialType}}

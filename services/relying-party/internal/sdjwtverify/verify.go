@@ -27,6 +27,13 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwt"
 )
 
+// JOSE typ of the two JWTs of a presentation (SD-JWT VC draft 28 §2.2.1, RFC
+// 9901 §4.3).
+const (
+	credentialType = "dc+sd-jwt"
+	keyBindingType = "kb+jwt"
+)
+
 // kbIATSkew is the tolerated absolute difference between a KB-JWT's iat and
 // now. The conformance suite presents KB-JWTs dated ±1 year to check the
 // Verifier rejects them; 5 minutes accepts genuine clock skew and nothing
@@ -50,18 +57,17 @@ func failf(format string, args ...any) error {
 	return &Error{Reason: fmt.Sprintf(format, args...)}
 }
 
-// Verify checks a full SD-JWT VC presentation and returns the disclosed
-// claims. In order:
+// Verify checks a full SD-JWT VC presentation and returns its claims, the
+// visible ones and the disclosed ones, with their structure. In order:
 //
-//  1. the issuer JWT's signature, against the public key of its own x5c
-//     leaf certificate;
+//  1. the issuer JWT's typ, and its signature against the public key of its
+//     own x5c leaf certificate;
 //  2. the issuer JWT's validity period: nbf and exp, when present, within
 //     validitySkew;
-//  3. every disclosure's digest is present in the issuer JWT's `_sd` array
-//     (catching a tampered salt, name or value, and any disclosure the
-//     issuer never committed to);
-//  4. the KB-JWT's signature, against the holder key in the issuer JWT's
-//     `cnf.jwk`;
+//  3. every disclosure is one the issuer committed to, directly or inside
+//     another one, and none repeats or replaces a claim (RFC 9901 §7.1);
+//  4. the KB-JWT's typ, and its signature against the holder key in the
+//     issuer JWT's `cnf.jwk`;
 //  5. the KB-JWT's aud (= this Verifier's client_id), nonce (= the request
 //     nonce), sd_hash (= SHA-256 over the presentation up to and including
 //     the final `~`), and iat freshness.
@@ -74,9 +80,9 @@ func Verify(presentation, expectedAud, expectedNonce string) (map[string]any, er
 	return result.Claims, err
 }
 
-// Result is one SD-JWT VC presentation's verified content: its disclosed
-// claims, the issuer's own "status" claim (see VerifyWithStatus), and the
-// holder key the KB-JWT was checked against. HolderKey is exposed so a
+// Result is one SD-JWT VC presentation's verified content: its claims (all
+// that the holder let see: Select takes the requested ones), the issuer's
+// own "status" claim (see VerifyWithStatus), and the holder key the KB-JWT was checked against. HolderKey is exposed so a
 // caller presented with more than one credential in the same session (e.g.
 // a PID alongside an attestation whose Rulebook declares
 // `cryptographically_bound_to` it) can compare holder keys across
@@ -130,7 +136,8 @@ func VerifyWithStatus(presentation, expectedAud, expectedNonce string) (Result, 
 	if err := verifyValidity(issuerClaims); err != nil {
 		return Result{Status: status}, err
 	}
-	if err := verifyDisclosureDigests(parsed.disclosures, issuerClaims); err != nil {
+	claims, err := processPayload(issuerClaims, parsed.disclosures)
+	if err != nil {
 		return Result{Status: status}, err
 	}
 	holderKey, err := verifyKeyBinding(parsed, issuerClaims, presentation, expectedAud, expectedNonce)
@@ -138,10 +145,6 @@ func VerifyWithStatus(presentation, expectedAud, expectedNonce string) (Result, 
 		return Result{Status: status}, err
 	}
 
-	claims := make(map[string]any, len(parsed.disclosures))
-	for _, d := range parsed.disclosures {
-		claims[d.claimName] = d.claimValue
-	}
 	// Now backed by a signature-verified payload — no change in value
 	// from the unverified read above unless the issuer JWT's signature
 	// check just failed to catch a tampered status claim, which the
@@ -171,19 +174,8 @@ func unverifiedStatusClaim(issuerJWT string) map[string]any {
 // <issuer-jwt>~<disclosure>~…~<kb-jwt>.
 type presentationParts struct {
 	issuerJWT   string
-	disclosures []disclosure
+	disclosures []*disclosure
 	kbJWT       string
-}
-
-// disclosure is one decoded SD-JWT disclosure: the base64url string as it
-// appeared in the presentation (which is what the digest is computed over —
-// re-encoding it would change the digest) plus the [salt, name, value] it
-// decodes to.
-type disclosure struct {
-	encoded    string
-	salt       string
-	claimName  string
-	claimValue any
 }
 
 func parse(presentation string) (presentationParts, error) {
@@ -213,38 +205,6 @@ func parse(presentation string) (presentationParts, error) {
 	return out, nil
 }
 
-// parseDisclosure decodes one base64url disclosure into its 3-element
-// [salt, claimName, claimValue] JSON array (SD-JWT §5.1).
-func parseDisclosure(encoded string) (disclosure, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(encoded, "="))
-	if err != nil {
-		return disclosure{}, failf("malformed disclosure: %v", err)
-	}
-	var arr []any
-	if err := json.Unmarshal(raw, &arr); err != nil {
-		return disclosure{}, failf("malformed disclosure: %v", err)
-	}
-	if len(arr) != 3 {
-		return disclosure{}, failf("disclosure must be a 3-element array, got %d", len(arr))
-	}
-	salt, ok := arr[0].(string)
-	if !ok {
-		return disclosure{}, failf("disclosure salt is not a string")
-	}
-	name, ok := arr[1].(string)
-	if !ok {
-		return disclosure{}, failf("disclosure claim name is not a string")
-	}
-	return disclosure{encoded: encoded, salt: salt, claimName: name, claimValue: arr[2]}, nil
-}
-
-// digest is the SD-JWT §5.1.1.3 digest: SHA-256 over the ASCII bytes of the
-// base64url disclosure string itself, base64url no padding.
-func (d disclosure) digest() string {
-	sum := sha256.Sum256([]byte(d.encoded))
-	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
 // verifyIssuerSignature checks the issuer JWT against the public key of its
 // x5c leaf, and returns its payload claims and the x5c certificates.
 func verifyIssuerSignature(issuerJWT string) (map[string]any, []*x509.Certificate, error) {
@@ -256,6 +216,9 @@ func verifyIssuerSignature(issuerJWT string) (map[string]any, []*x509.Certificat
 		return nil, nil, failf("issuer JWT must carry exactly one signature")
 	}
 	headers := msg.Signatures()[0].ProtectedHeaders()
+	if typ, _ := headers.Type(); typ != credentialType {
+		return nil, nil, failf("the typ of the credential is not %q", credentialType)
+	}
 
 	encoded, ok := headers.X509CertChain()
 	if !ok || encoded.Len() == 0 {
@@ -332,27 +295,6 @@ func numericDate(claims map[string]any, name string) (date time.Time, ok bool, e
 	return time.Unix(int64(seconds), 0).UTC(), true, nil
 }
 
-// verifyDisclosureDigests requires every presented disclosure's digest to
-// appear in the issuer JWT's `_sd` array — the check that makes selective
-// disclosure sound: a wallet cannot invent, edit or re-salt a claim the
-// issuer did not commit to.
-func verifyDisclosureDigests(disclosures []disclosure, issuerClaims map[string]any) error {
-	committed := make(map[string]struct{})
-	if sd, ok := issuerClaims["_sd"].([]any); ok {
-		for _, entry := range sd {
-			if s, ok := entry.(string); ok {
-				committed[s] = struct{}{}
-			}
-		}
-	}
-	for _, d := range disclosures {
-		if _, ok := committed[d.digest()]; !ok {
-			return failf("disclosure %q digest not found in _sd", d.claimName)
-		}
-	}
-	return nil
-}
-
 // verifyKeyBinding checks the KB-JWT's signature and its aud/nonce/sd_hash/
 // iat claims. Together these are what stop a captured presentation being
 // replayed at a different Verifier (aud), in a different session (nonce),
@@ -378,6 +320,14 @@ func verifyKeyBinding(parsed presentationParts, issuerClaims map[string]any, pre
 	holderKey, err := jwk.ParseKey(cnfJSON)
 	if err != nil {
 		return nil, failf("issuer JWT cnf.jwk is not a valid JWK: %v", err)
+	}
+
+	msg, err := jws.Parse([]byte(parsed.kbJWT))
+	if err != nil || len(msg.Signatures()) != 1 {
+		return nil, failf("malformed Key Binding JWT")
+	}
+	if typ, _ := msg.Signatures()[0].ProtectedHeaders().Type(); typ != keyBindingType {
+		return nil, failf("the typ of the Key Binding JWT is not %q", keyBindingType)
 	}
 
 	// Signature first, claims after: jwt.Parse with WithValidate(false)

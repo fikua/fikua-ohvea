@@ -68,6 +68,10 @@ paths:
                 claims:
                   type: array
                   items: { type: string }
+                  description: >-
+                    A claim inside an object is named with dots, for example
+                    address.locality. A presentation without one of them is
+                    refused.
                   default: [given_name, family_name, birth_date]
                 format: { type: string }
       responses:
