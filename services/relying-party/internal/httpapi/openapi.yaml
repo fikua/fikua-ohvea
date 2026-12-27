@@ -75,7 +75,14 @@ paths:
                     address.locality. A presentation without one of them is
                     refused.
                   default: [given_name, family_name, birthdate]
-                format: { type: string }
+                format:
+                  type: string
+                  description: dc+sd-jwt (default) or mso_mdoc.
+                namespace:
+                  type: string
+                  description: >-
+                    Namespace of the claims of an mdoc. By default, the one of
+                    its type: the docType, or org.iso.18013.5.1 for the mDL.
                 trusted_authorities:
                   type: array
                   description: >-

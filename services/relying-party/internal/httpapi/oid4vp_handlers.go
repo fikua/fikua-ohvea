@@ -19,6 +19,7 @@ type credentialRequest struct {
 	CredentialType string   `json:"credential_type"`
 	Claims         []string `json:"claims"`
 	Format         string   `json:"format"`
+	Namespace      string   `json:"namespace"` // of an mdoc, when it is not the one of its type
 	// TrustedAuthorities limits the issuers (OID4VP §6.1.1, type aki).
 	TrustedAuthorities []session.DCQLTrustedAuthority `json:"trusted_authorities"`
 }
@@ -35,6 +36,7 @@ type createSessionRequest struct {
 	CredentialType string              `json:"credential_type"`
 	Claims         []string            `json:"claims"`
 	Format         string              `json:"format"`
+	Namespace      string              `json:"namespace"`
 
 	TrustedAuthorities []session.DCQLTrustedAuthority `json:"trusted_authorities"`
 }
@@ -85,6 +87,7 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 			CredentialType: req.CredentialType,
 			Claims:         req.Claims,
 			Format:         req.Format,
+			Namespace:      req.Namespace,
 
 			TrustedAuthorities: req.TrustedAuthorities,
 		}
@@ -99,6 +102,7 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 			CredentialType: c.CredentialType,
 			Claims:         c.Claims,
 			Format:         c.Format,
+			Namespace:      c.Namespace,
 
 			TrustedAuthorities: c.TrustedAuthorities,
 		})

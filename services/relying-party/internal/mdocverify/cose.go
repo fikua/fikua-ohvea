@@ -2,6 +2,7 @@ package mdocverify
 
 import (
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/x509"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 const (
 	coseAlgES256      = -7
+	coseAlgESP256     = -9 // ES256 with the curve in the name: P-256
 	coseHeaderAlg     = 1
 	coseHeaderX5Chain = 33
 )
@@ -49,8 +51,9 @@ func verifyCoseSign1Attached(sign1 coseSign1, key *ecdsa.PublicKey) ([]byte, err
 // Sig_structure per RFC 9052 §4.4:
 // ["Signature1", protected_bytes, empty external_aad, payload].
 func verifyCoseSign1Detached(sign1 coseSign1, payload []byte, key *ecdsa.PublicKey) error {
-	// The protected header must declare ES256 (-7). Checked before the
-	// signature so an attacker cannot pick the algorithm.
+	// The protected header must declare ES256 (-7) or ESP256 (-9), and the
+	// key must be of their curve (HAIP 1.0 §7). Checked before the signature
+	// so an attacker cannot pick the algorithm.
 	var protectedHeader map[int]any
 	if err := cbor.Unmarshal(sign1.Protected, &protectedHeader); err != nil {
 		return fmt.Errorf("COSE_Sign1 protected header is not a CBOR map: %w", err)
@@ -59,8 +62,11 @@ func verifyCoseSign1Detached(sign1 coseSign1, payload []byte, key *ecdsa.PublicK
 	if !ok {
 		return fmt.Errorf("COSE_Sign1 protected header has no alg")
 	}
-	if algInt, ok := toInt64(alg); !ok || algInt != coseAlgES256 {
-		return fmt.Errorf("COSE_Sign1 alg is %v, want ES256 (-7)", alg)
+	if algInt, ok := toInt64(alg); !ok || (algInt != coseAlgES256 && algInt != coseAlgESP256) {
+		return fmt.Errorf("COSE_Sign1 alg is %v, want -7 or -9 (ECDSA with P-256 and SHA-256)", alg)
+	}
+	if key.Curve != elliptic.P256() {
+		return fmt.Errorf("COSE_Sign1 key is not of the curve P-256")
 	}
 
 	sigStructure := struct {
