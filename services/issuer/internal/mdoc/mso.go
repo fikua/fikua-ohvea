@@ -18,7 +18,6 @@ type mobileSecurityObject struct {
 	DeviceKeyInfo   *deviceKeyInfo            `cbor:"deviceKeyInfo,omitempty"`
 	DocType         string                    `cbor:"docType"`
 	ValidityInfo    validityInfo              `cbor:"validityInfo"`
-	Status          map[string]any            `cbor:"status,omitempty"`
 }
 
 type deviceKeyInfo struct {
