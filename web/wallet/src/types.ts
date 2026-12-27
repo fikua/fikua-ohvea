@@ -105,6 +105,8 @@ export interface StoredCredential {
     metadata: CredentialMetadata;
     holderKey: CryptoKeyPair;
     issuedAt: number;
+    /** The status list said that the issuer revoked it. */
+    revoked?: true;
 }
 
 export interface CredentialMetadata {
@@ -163,6 +165,8 @@ export interface ParsedMdoc {
     nameSpaces: Map<string, Map<string, unknown>>;
     /** Certificates of the issuer (DER), leaf first. */
     x5chain: Uint8Array[];
+    /** The status structure of the MSO. */
+    status?: unknown;
     validFrom: string | null;
     validUntil: string | null;
 }

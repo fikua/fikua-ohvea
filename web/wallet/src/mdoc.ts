@@ -38,6 +38,7 @@ export function parseMdoc(base64urlCredential: string): ParsedMdoc {
     let docType: string | undefined;
     let validFrom: string | undefined;
     let validUntil: string | undefined;
+    let status: unknown;
 
     // Extract claims from nameSpaces
     if (nameSpaces && typeof nameSpaces === 'object' && !Array.isArray(nameSpaces) && !(nameSpaces instanceof Uint8Array)) {
@@ -74,6 +75,7 @@ export function parseMdoc(base64urlCredential: string): ParsedMdoc {
                 if (mso && typeof mso === 'object' && !Array.isArray(mso) && !(mso instanceof Uint8Array)) {
                     const msoMap = mso as CborMap;
                     if (typeof msoMap['docType'] === 'string') docType = msoMap['docType'];
+                    if (msoMap['status'] !== undefined) status = cborValueToJs(msoMap['status']);
 
                     const validity = msoMap['validityInfo'] as CborMap | undefined;
                     if (validity && typeof validity === 'object' && !Array.isArray(validity) && !(validity instanceof Uint8Array)) {
@@ -93,6 +95,7 @@ export function parseMdoc(base64urlCredential: string): ParsedMdoc {
         claims,
         nameSpaces: byNamespace,
         x5chain: issuerChain(issuerAuth),
+        status,
         validFrom: validFrom ?? null,
         validUntil: validUntil ?? null,
     };

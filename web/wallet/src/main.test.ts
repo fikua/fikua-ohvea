@@ -3,10 +3,12 @@
 import { readFileSync } from 'node:fs';
 import { compactDecrypt, exportJWK, generateKeyPair, jwtVerify, type JWK } from 'jose';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PENDING_PRESENTATION_KEY, SESSION_KEY } from './constants';
-import { _resetDbForTest, getAllActivity, saveCredential } from './storage';
-import { hide, sdJwt } from './test/credentials';
+import { PENDING_OFFER_KEY, PENDING_PRESENTATION_KEY, PRE_AUTH_GRANT, SESSION_KEY } from './constants';
+import { exportPublicJwk } from './crypto';
+import { _resetDbForTest, getAllActivity, getAllCredentials, saveCredential } from './storage';
+import { hide, issuer, sdJwt, signedSdJwt, statusListToken } from './test/credentials';
 import type { DcqlQuery } from './types';
+import { base64urlDecodeJson } from './utils';
 
 let request: Record<string, unknown>;
 vi.mock('./protocol', async original => ({
@@ -118,5 +120,90 @@ describe('a request that the wallet does not answer', () => {
         expect(visible('flow-error')).toBe(true);
         expect($('flow-error-msg').textContent).toContain(message);
         expect(posted).not.toHaveBeenCalled();
+    });
+});
+
+describe('a credential that can no longer be used', () => {
+    const LIST = 'https://issuer.test/list';
+    beforeEach(async () => {
+        const token = await statusListToken(await issuer(), LIST, [0, 1]);
+        vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+            if (url === LIST) return new Response(token);
+            posted(url, init);
+            return new Response('{}');
+        });
+    });
+    const inList = (idx: number) => sdJwt('urn:pid', { name: 'Ada', status: { status_list: { idx, uri: LIST } } });
+    const query = { credentials: [{ id: 'pid', format: 'dc+sd-jwt', meta: { vct_values: ['urn:pid'] } }] };
+
+    it('says that it is revoked, and tells the person once', async () => {
+        await saveCredential(inList(1));
+        await saveCredential(inList(0));
+        sessionStorage.setItem(SESSION_KEY, '1');
+        await import('./main');
+        const labels = () => [...document.querySelectorAll('#credentials-list .credential-status')].map(l => l.textContent).sort();
+        await vi.waitFor(() => expect(labels()).toEqual(['REVOKED', 'VALID']));
+        await vi.waitFor(() => expect($('activity-list').textContent).toContain('Credential revoked'));
+        (document.querySelector('#credentials-list .credential-card') as HTMLElement).click();
+        await vi.waitFor(() => { if (!visible('screen-detail')) throw new Error('waiting'); });
+        expect((await getAllActivity())).toHaveLength(1);
+    });
+
+    it('is not offered to a verifier', async () => {
+        await saveCredential(inList(1));
+        await open(query);
+        expect($('flow-error-msg').textContent).toContain('has expired, or the issuer revoked it');
+        expect(posted).not.toHaveBeenCalled();
+    });
+});
+
+describe('receiving a credential', () => {
+    // An issuer that answers with a credential for the key that make() chooses.
+    async function receive(make: (holder: JsonWebKey) => Promise<string>) {
+        const base = 'https://issuer.test';
+        const answers: Record<string, (init: RequestInit) => unknown> = {
+            '/.well-known/openid-credential-issuer': () => ({
+                credential_issuer: base, credential_endpoint: base + '/credential', nonce_endpoint: base + '/nonce',
+                notification_endpoint: base + '/notification',
+                credential_configurations_supported: { pid: { format: 'dc+sd-jwt', vct: 'urn:pid', scope: 'pid' } },
+            }),
+            '/.well-known/oauth-authorization-server': () => ({ issuer: base, token_endpoint: base + '/token' }),
+            '/token': () => ({ access_token: 'at', token_type: 'Bearer' }),
+            '/nonce': () => ({ c_nonce: 'a-nonce-of-the-issuer' }),
+            '/credential': async init => {
+                const { proofs } = JSON.parse(init.body as string);
+                const { jwk } = base64urlDecodeJson(proofs.jwt[0].split('.')[0]) as { jwk: JsonWebKey };
+                return { credentials: [{ credential: await make(jwk) }], notification_id: 'n' };
+            },
+            '/notification': init => { posted(JSON.parse(init.body as string).event); return {}; },
+        };
+        vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) =>
+            new Response(JSON.stringify(await answers[url.replace(base, '')](init))));
+        sessionStorage.setItem(SESSION_KEY, '1');
+        sessionStorage.setItem(PENDING_OFFER_KEY, JSON.stringify({
+            credential_issuer: base, credential_configuration_ids: ['pid'], grants: { [PRE_AUTH_GRANT]: { 'pre-authorized_code': 'c' } },
+        }));
+        await import('./main');
+        await vi.waitFor(() => { if (!visible('flow-consent') && !visible('flow-error')) throw new Error('waiting'); });
+    }
+
+    it('stores it when it is correct and the person accepts', async () => {
+        const by = await issuer();
+        await receive(async jwk => signedSdJwt(by, await holder(), { cnf: { jwk }, _sd: [await hide('name', 'Ada')] }));
+        expect($('consent-claims').textContent).toContain('Ada');
+        $('btn-consent-accept').click();
+        await vi.waitFor(() => expect(posted).toHaveBeenCalledWith('credential_accepted'));
+        expect(await getAllCredentials()).toHaveLength(1);
+    });
+
+    it.each<[string, object, string]>([
+        ['for another key', {}, 'not for this wallet'],
+        ['of another type', { vct: 'urn:other' }, 'another type'],
+    ])('does not store one %s, and tells the issuer', async (_, payload, message) => {
+        const by = await issuer();
+        await receive(async () => signedSdJwt(by, await holder(), { cnf: { jwk: await exportPublicJwk(await holder()) }, ...payload }));
+        expect($('flow-error-msg').textContent).toContain(message);
+        expect(await getAllCredentials()).toHaveLength(0);
+        expect(posted).toHaveBeenCalledWith('credential_failure');
     });
 });
