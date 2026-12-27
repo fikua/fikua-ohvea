@@ -350,6 +350,8 @@ export interface VerifiedRequest {
  * header. Throws UntrustedVerifierError when the relying party cannot be
  * authenticated.
  */
+const NOT_ENCRYPTED = 'Rejected: the verifier does not ask for an encrypted answer';
+
 export async function fetchRequestObject(requestUri: string): Promise<VerifiedRequest> {
     const res = await fetch(requestUri, {
         headers: { 'Accept': 'application/oauth-authz-req+jwt' },
@@ -364,6 +366,11 @@ export async function fetchRequestObject(requestUri: string): Promise<VerifiedRe
     // state is optional in OID4VP 1.0 Final; only response_uri and nonce are required.
     if (!authReq.response_uri || !authReq.nonce) {
         throw new Error('Missing required fields in authorization request');
+    }
+    // HAIP 1.0 §5: the answer has personal data, so it always goes encrypted.
+    // Checked here, before the person is asked.
+    if (authReq.response_mode !== 'direct_post.jwt' || !responseEncryption(authReq)) {
+        throw new Error(NOT_ENCRYPTED);
     }
     return verified;
 }
@@ -445,79 +452,44 @@ export async function buildVpToken(
     return sdJwtWithoutKb + kbJwt;
 }
 
+/** Encryption that the wallet can use, the best one first (HAIP 1.0 §5: a verifier admits both). */
+const RESPONSE_ENC = ['A256GCM', 'A128GCM'];
+
 /**
- * Submit the VP Token to the verifier's response_uri.
- *
- * For response_mode `direct_post` the vp_token and state are sent as plaintext
- * form params. For `direct_post.jwt` (HAIP §5) the Authorization Response is
- * encrypted as a JWE to the verifier's response-encryption key (published in
- * client_metadata.jwks) and sent as the single `response` form param.
+ * How to encrypt the answer: the first P-256 key of client_metadata.jwks that
+ * is not only for signatures, and the best encryption that the verifier admits.
+ * Without encrypted_response_enc_values_supported it is A128GCM (OpenID4VP 1.0
+ * §5.1). Null when the verifier gives nothing that the wallet can use.
  */
+export function responseEncryption(authReq: Oid4vpAuthorizationRequest): { key: JWK; enc: string } | null {
+    const metadata = authReq.client_metadata ?? {};
+    const keys = (metadata.jwks as { keys?: JWK[] } | undefined)?.keys ?? [];
+    const key = keys.find(k => k.kty === 'EC' && k.crv === 'P-256' && k.use !== 'sig' && (k.alg ?? 'ECDH-ES') === 'ECDH-ES');
+    const admitted = metadata.encrypted_response_enc_values_supported ?? ['A128GCM'];
+    const enc = Array.isArray(admitted) ? RESPONSE_ENC.find(e => admitted.includes(e)) : undefined;
+    return key && enc ? { key, enc } : null;
+}
+
+/** Submit the VP Token, always encrypted, to the verifier's response_uri. */
 export async function submitPresentation(
     authReq: Oid4vpAuthorizationRequest,
     vpToken: Record<string, string[]>,
 ): Promise<Response> {
-    const { response_uri: responseUri, state, response_mode: responseMode } = authReq;
-
-    let body: URLSearchParams;
-    if (responseMode === 'direct_post.jwt') {
-        const jwe = await encryptAuthorizationResponse(authReq, vpToken);
-        body = new URLSearchParams({ response: jwe });
-    } else {
-        // OID4VP 1.0 Final with DCQL: vp_token is a JSON object keyed by the
-        // DCQL credential id, serialized into the form param.
-        body = new URLSearchParams({ vp_token: JSON.stringify(vpToken) });
-        if (state) body.set('state', state); // state is optional in OID4VP 1.0 Final
-    }
-
-    return fetch(responseUri, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString(),
-    });
-}
-
-/**
- * Encrypt the Authorization Response ({vp_token, state}) as a compact JWE to
- * the verifier's response-encryption key. alg/enc come from the request
- * (authorization_encrypted_response_alg/enc), defaulting to ECDH-ES / A128GCM
- * per HAIP. The recipient key is the first usable EC key in
- * client_metadata.jwks.keys.
- */
-async function encryptAuthorizationResponse(
-    authReq: Oid4vpAuthorizationRequest,
-    vpToken: Record<string, string[]>,
-): Promise<string> {
-    const metadata = authReq.client_metadata ?? {};
-    const alg = (metadata.authorization_encrypted_response_alg as string) ?? 'ECDH-ES';
-    const enc = (metadata.authorization_encrypted_response_enc as string) ?? 'A128GCM';
-
-    const recipientJwk = selectEncryptionJwk(metadata);
-    if (!recipientJwk) {
-        throw new Error('No response-encryption key found in client_metadata.jwks');
-    }
-    const recipientKey = await importJWK(recipientJwk, alg);
+    const encryption = responseEncryption(authReq);
+    if (!encryption) throw new Error(NOT_ENCRYPTED);
+    const { key, enc } = encryption;
 
     // vp_token is a DCQL-keyed JSON object (OID4VP 1.0 Final §8.1). state is
-    // optional (omitted by the happy flow); only include it when present.
-    const responseObj: Record<string, unknown> = { vp_token: vpToken };
-    if (authReq.state) responseObj.state = authReq.state;
-    const payload = Uint8Array.from(new TextEncoder().encode(JSON.stringify(responseObj)));
+    // optional: only included when the request has it.
+    const answer: Record<string, unknown> = { vp_token: vpToken };
+    if (authReq.state) answer.state = authReq.state;
+    const jwe = await new CompactEncrypt(Uint8Array.from(new TextEncoder().encode(JSON.stringify(answer))))
+        .setProtectedHeader({ alg: 'ECDH-ES', enc, ...(key.kid ? { kid: key.kid } : {}) })
+        .encrypt(await importJWK(key, 'ECDH-ES'));
 
-    const header: Record<string, unknown> = { alg, enc };
-    if (recipientJwk.kid) header.kid = recipientJwk.kid;
-
-    return new CompactEncrypt(payload)
-        .setProtectedHeader(header as Parameters<CompactEncrypt['setProtectedHeader']>[0])
-        .encrypt(recipientKey);
-}
-
-/** Pick the first EC encryption key from client_metadata.jwks.keys. */
-function selectEncryptionJwk(metadata: Record<string, unknown>): JWK | null {
-    const jwks = metadata.jwks as { keys?: JWK[] } | undefined;
-    const keys = jwks?.keys ?? [];
-    // Prefer an explicit use=enc key; otherwise fall back to the first EC key.
-    return keys.find(k => k.kty === 'EC' && k.use === 'enc')
-        ?? keys.find(k => k.kty === 'EC')
-        ?? null;
+    return fetch(authReq.response_uri, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ response: jwe }).toString(),
+    });
 }
