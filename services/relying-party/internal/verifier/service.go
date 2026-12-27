@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fikua/fikua-ohvea/internal/accesscert"
 	"github.com/fikua/fikua-ohvea/internal/trust"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/mdocverify"
@@ -79,7 +80,7 @@ const maxWalletNonce = 512
 // method per endpoint, with no HTTP types crossing the boundary.
 type Service struct {
 	baseURL    string
-	signingKey *fikuacrypto.RequestSigningKey
+	signingKey *accesscert.Key
 	sessions   *session.Store
 	// responseMode is fixed per deployment rather than per session. HAIP
 	// §5 mandates encrypted responses, so direct_post.jwt is the intended
@@ -100,7 +101,7 @@ type IssuerFinder interface {
 // visible origin — its host becomes the client_id wallets check the
 // Request Object's certificate against, and it prefixes the request_uri and
 // response_uri wallets call back on. signingKey signs the Request Object
-// (the key of the Verifier's access certificate, see crypto.LoadAccessCertificate). A
+// (the key of the Verifier's access certificate, see accesscert.Load). A
 // response-encryption key is no longer a Service-level dependency: OID4VP
 // §8.3 / HAIP §5.5 require a fresh one per Authorization Request, so
 // CreateSession generates one per session instead (see
@@ -108,7 +109,7 @@ type IssuerFinder interface {
 // every session's client_metadata failed OIDF's
 // VP1FinalCheckEncryptionKeyNotReused. issuers says which credential issuers
 // are trusted.
-func NewService(baseURL string, signingKey *fikuacrypto.RequestSigningKey, sessions *session.Store, responseMode string, issuers IssuerFinder) *Service {
+func NewService(baseURL string, signingKey *accesscert.Key, sessions *session.Store, responseMode string, issuers IssuerFinder) *Service {
 	if responseMode == "" {
 		responseMode = ResponseModeDirectPostJWT
 	}

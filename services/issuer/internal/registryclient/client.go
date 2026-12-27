@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 )
 
 // Client fetches attestation definitions from a fikua-lab-attestation-registry

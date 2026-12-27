@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/fikua/fikua-ohvea/internal/accesscert"
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"github.com/fikua/fikua-ohvea/internal/trust"
@@ -80,12 +81,12 @@ func main() {
 // its certificate, or a certificate that does not cover the Verifier's host,
 // will not fix itself later.
 func loadVerifier(cfg config.Config, sessions *session.Store) (*verifier.Service, error) {
-	if !fikuacrypto.AccessKeyExists(cfg.CertsDir) {
-		slog.Warn("no access key: the verifier endpoints are disabled", "file", fikuacrypto.AccessKeyFile, "path", verifier.APIPrefix)
+	if !accesscert.Exists(cfg.CertsDir) {
+		slog.Warn("no access key: the verifier endpoints are disabled", "file", accesscert.KeyFile, "path", verifier.APIPrefix)
 		return nil, nil
 	}
 
-	signingKey, err := fikuacrypto.LoadAccessCertificate(cfg.CertsDir, cfg.VerifierBaseURL)
+	signingKey, err := accesscert.Load(cfg.CertsDir, cfg.VerifierBaseURL)
 	if err != nil {
 		return nil, err
 	}

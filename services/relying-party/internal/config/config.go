@@ -16,7 +16,7 @@ type Config struct {
 	// fails to start, see internal/crypto.LoadFromPEM; there is no ephemeral
 	// fallback), and access-key.pem + access-cert.pem, the key and chain of
 	// the Verifier's wallet-relying-party access certificate (see
-	// internal/crypto.LoadAccessCertificate). Without access-key.pem the
+	// internal/accesscert.Load). Without access-key.pem the
 	// OID4VP routes are not registered at all (see cmd/idp/main.go): there
 	// is no ephemeral-key fallback.
 	CertsDir string

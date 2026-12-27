@@ -2,10 +2,11 @@ package registryclient
 
 import (
 	"context"
-	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 )
 
 // Lister is the subset of Client this Cache depends on — satisfied by

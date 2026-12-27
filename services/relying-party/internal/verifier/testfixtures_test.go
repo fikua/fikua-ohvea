@@ -19,16 +19,16 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 
-	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
+	"github.com/fikua/fikua-ohvea/internal/accesscert"
 )
 
 // testSigningKey is this package's own name for
-// fikuacrypto.NewTestRequestSigningKey — see that constructor's doc
+// accesscert.NewTestKey — see that constructor's doc
 // comment (internal/crypto/testkeys.go) for why it lives there instead
 // of being duplicated per test package.
-func testSigningKey(t *testing.T) *fikuacrypto.RequestSigningKey {
+func testSigningKey(t *testing.T) *accesscert.Key {
 	t.Helper()
-	return fikuacrypto.NewTestRequestSigningKey(t)
+	return accesscert.NewTestKey(t)
 }
 
 // testHolderKey generates a fresh ECDSA P-256 keypair for a credential

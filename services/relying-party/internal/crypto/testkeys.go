@@ -5,18 +5,15 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/pem"
-	"math/big"
 	"os"
 	"path/filepath"
-	"time"
 )
 
 // tHelper is the subset of *testing.T this file needs. Defined locally
 // rather than importing "testing" so this file can live outside a
 // _test.go — it is meant to be called FROM other packages' tests (see
-// NewTestSigningKey/NewTestRequestSigningKey's own doc comments on why
+// NewTestSigningKey's own doc comments on why
 // duplicating key-generation boilerplate per test package was the
 // problem this exists to fix), which a _test.go file cannot be imported
 // across package boundaries to do.
@@ -28,9 +25,7 @@ type tHelper interface {
 // mustNoError fails t immediately if err is non-nil — every step in this
 // file's two constructors is one of these, so factoring the check out
 // (rather than repeating `if err != nil { t.Fatal(err) }` at each step)
-// is what keeps NewTestSigningKey and NewTestRequestSigningKey from
-// looking like near-duplicates of each other despite building different
-// key types.
+// keeps NewTestSigningKey readable.
 func mustNoError(t tHelper, err error) {
 	t.Helper()
 	if err != nil {
@@ -69,31 +64,6 @@ func NewTestSigningKey(t tHelper) *SigningKey {
 	mustNoError(t, os.WriteFile(filepath.Join(dir, "idp-key.pem"), pemBytes, 0o600))
 
 	key, err := LoadFromPEM(dir)
-	mustNoError(t, err)
-	return key
-}
-
-// NewTestRequestSigningKey builds a *RequestSigningKey backed by a fresh
-// in-memory ECDSA P-256 key and a self-signed leaf certificate — the
-// Verifier's Algorithm() is fixed at ES256 (ECDSA/P-256/SHA-256), so this
-// is the only key shape it accepts. Stands in for the access
-// certificate key every real deployment uses (see LoadAccessCertificate).
-// Shared by internal/httpapi and internal/oidcserver's test suites, both of
-// which need a Verifier request-signing key.
-func NewTestRequestSigningKey(t tHelper) *RequestSigningKey {
-	t.Helper()
-	priv := generateTestECKey(t)
-
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "test-verifier"},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(time.Hour),
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &priv.PublicKey, priv)
-	mustNoError(t, err)
-
-	key, err := NewRequestSigningKey(priv, [][]byte{der})
 	mustNoError(t, err)
 	return key
 }
