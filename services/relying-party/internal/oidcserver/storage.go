@@ -242,7 +242,7 @@ func (s *Storage) SetUserinfoFromScopes(ctx context.Context, userinfo *oidc.User
 
 // SetUserinfoFromRequest is where the whole point of
 // oidcclients.Client.VerifierClaims takes effect: the ONLY claim ever set
-// is sub (the SubjectID pseudonym), for every client, regardless of
+// is sub (the random SubjectID), for every client, regardless of
 // scope. This bridge's Verifier-derived claims (name, residency, or
 // nothing at all — see VerifierClaims's doc comment) never flow into an
 // ID Token or /userinfo response: the disclosed claims exist only to let
@@ -269,7 +269,7 @@ func (s *Storage) SetUserinfoFromRequest(ctx context.Context, userinfo *oidc.Use
 
 func (s *Storage) SetUserinfoFromToken(ctx context.Context, userinfo *oidc.UserInfo, tokenID, subject, origin string) error {
 	// /userinfo (bearer-token-authenticated) — subject is already the
-	// SubjectID pseudonym baked into the access token by op.
+	// random SubjectID baked into the access token by op.
 	// CreateBearerToken, so this mirrors SetUserinfoFromRequest above:
 	// sub only, nothing else, for the same reason.
 	userinfo.Subject = subject

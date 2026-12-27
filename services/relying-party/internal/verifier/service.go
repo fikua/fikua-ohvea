@@ -16,12 +16,10 @@ package verifier
 import (
 	"cmp"
 	"context"
-	"crypto"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,8 +28,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	"github.com/fikua/fikua-ohvea/internal/trust"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
@@ -184,8 +180,17 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 
 	for _, credential := range req.Credentials {
 		for _, name := range credential.Claims {
-			if !IsMdocFormat(credential.Format) && slices.Contains(strings.Split(name, "."), "") {
+			if IsMdocFormat(credential.Format) {
+				continue
+			}
+			path := strings.Split(name, ".")
+			if slices.Contains(path, "") {
 				return CreateSessionResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "A requested claim has an empty name")
+			}
+			if path[0] == "cnf" || path[0] == "status" {
+				// The key of the holder and the entry in the status list are
+				// unique to the credential, and say nothing of the person.
+				return CreateSessionResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "The claim "+path[0]+" is for this verifier only")
 			}
 		}
 		if err := checkAuthoritiesQuery(credential.TrustedAuthorities); err != nil {
@@ -411,36 +416,14 @@ func (s *Service) HandleResponse(ctx context.Context, req ResponseRequest) (Resu
 	}
 
 	vpTokens := allVPTokens(parseVPToken(rawVPToken), v.DCQLQuery)
-	claims, holderKey, err := s.verifyPresentations(ctx, v, vpTokens)
+	claims, err := s.verifyPresentations(ctx, v, vpTokens)
 	if err != nil {
 		s.sessions.UpdateVerificationResult(v.SessionID, "failed", nil, "", err.Error())
 		return errorResult("invalid_presentation", err.Error()), v, nil
 	}
 
-	subject, err := subjectID(holderKey)
-	if err != nil {
-		s.sessions.UpdateVerificationResult(v.SessionID, "failed", nil, "", err.Error())
-		return errorResult("invalid_presentation", err.Error()), v, nil
-	}
-
-	s.sessions.UpdateVerificationResult(v.SessionID, "verified", claims, subject, "")
+	s.sessions.UpdateVerificationResult(v.SessionID, "verified", claims, session.RandomToken(16), "")
 	return successResult(v, claims), v, nil
-}
-
-// subjectID derives this presentation's stable subject pseudonym: SHA-256 of
-// the holder-binding key thumbprint, hex-encoded. Callers needing a "same
-// person, next time" identifier without any disclosed claim (see
-// internal/oidcserver) use this rather than anything derived from the
-// credential's content: it never changes for the same physical credential and
-// never collides across different ones. With more than one credential, key is
-// the one of the first credential of the request: a wallet has a key for each.
-func subjectID(key jwk.Key) (string, error) {
-	thumb, err := jwkThumbprint(key)
-	if err != nil {
-		return "", fmt.Errorf("computing subject id: %w", err)
-	}
-	sum := sha256.Sum256([]byte(thumb))
-	return hex.EncodeToString(sum[:]), nil
 }
 
 // verifyPresentations verifies every credential in the session's DCQL
@@ -448,30 +431,26 @@ func subjectID(key jwk.Key) (string, error) {
 // DCQLCredentialQuery.ID — see allVPTokens), then that they are of the same
 // person (checkSamePerson). A single failure fails the whole presentation:
 // this Verifier has no notion of a partially-successful multi-credential
-// response. The key is the holder's of the first credential.
-func (s *Service) verifyPresentations(ctx context.Context, v session.VerificationSession, vpTokens map[string]string) (map[string]map[string]any, jwk.Key, error) {
+// response.
+func (s *Service) verifyPresentations(ctx context.Context, v session.VerificationSession, vpTokens map[string]string) (map[string]map[string]any, error) {
 	claims := make(map[string]map[string]any, len(v.DCQLQuery.Credentials))
-	var firstKey jwk.Key
 
 	for _, cred := range v.DCQLQuery.Credentials {
 		vpToken, ok := vpTokens[cred.ID]
 		if !ok || vpToken == "" {
-			return nil, nil, fmt.Errorf("not exactly one presentation for the requested credential %q", cred.ID)
+			return nil, fmt.Errorf("not exactly one presentation for the requested credential %q", cred.ID)
 		}
-		credClaims, holderKey, err := s.verifyPresentation(ctx, v, cred, vpToken)
+		credClaims, err := s.verifyPresentation(ctx, v, cred, vpToken)
 		if err != nil {
-			return nil, nil, fmt.Errorf("credential %q: %w", cred.ID, err)
+			return nil, fmt.Errorf("credential %q: %w", cred.ID, err)
 		}
 		claims[cred.ID] = credClaims
-		if firstKey == nil {
-			firstKey = holderKey
-		}
 	}
 
 	if err := checkSamePerson(v, claims); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return claims, firstKey, nil
+	return claims, nil
 }
 
 // verifyPresentation dispatches to the format-specific verifier for one
@@ -484,14 +463,14 @@ func (s *Service) verifyPresentations(ctx context.Context, v session.Verificatio
 // format and docType come off cred, the session's own stored DCQL query
 // for this credential ID, never off the response: a wallet must answer the
 // question that was asked, not pick the format whose verification it
-// prefers. holderKey is the cnf key of an SD-JWT VC and the device key of an
-// mdoc.
-// The claims it returns are the requested ones and no other.
+// prefers.
+// The claims it returns are the requested ones and no other. The key of the
+// holder does not leave this package: it is a unique element of the
+// credential (ARF 3.0 OIA_16).
 //
 // Both formats answer the same questions: is it the type asked for, is its
-// issuer trusted and not revoked, is the credential itself not revoked, and
-// which key holds it.
-func (s *Service) verifyPresentation(ctx context.Context, v session.VerificationSession, cred session.DCQLCredentialQuery, vpToken string) (map[string]any, jwk.Key, error) {
+// issuer trusted and not revoked, and is the credential itself not revoked.
+func (s *Service) verifyPresentation(ctx context.Context, v session.VerificationSession, cred session.DCQLCredentialQuery, vpToken string) (map[string]any, error) {
 	if cred.Format == FormatMsoMdoc {
 		var thumbprint []byte
 		if v.ResponseMode == ResponseModeDirectPostJWT {
@@ -501,7 +480,7 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 			var err error
 			thumbprint, err = v.EncryptionKey.ThumbprintSHA256()
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 		}
 		docType := ""
@@ -515,17 +494,12 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 		}
 		result, err := mdocverify.Verify(vpToken, docType, v.ClientID, v.Nonce, thumbprint, v.ResponseURI, checkIssuer)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if err := checkStatus(ctx, result.Status, result.ShortLived, issuer); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		claims, err := result.Select(claimPaths(cred))
-		if err != nil {
-			return nil, nil, err
-		}
-		deviceKey, err := jwk.Import(result.DeviceKey)
-		return claims, deviceKey, err
+		return result.Select(claimPaths(cred))
 	}
 
 	result, verifyErr := sdjwtverify.VerifyWithStatus(vpToken, v.ClientID, v.Nonce)
@@ -552,13 +526,9 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 		verifyErr = err
 	}
 	if verifyErr != nil {
-		return nil, nil, verifyErr
+		return nil, verifyErr
 	}
-	claims, err := sdjwtverify.Select(result.Claims, claimPaths(cred))
-	if err != nil {
-		return nil, nil, err
-	}
-	return claims, result.HolderKey, nil
+	return sdjwtverify.Select(result.Claims, claimPaths(cred))
 }
 
 func claimPaths(cred session.DCQLCredentialQuery) [][]string {
@@ -632,17 +602,6 @@ func checkVCT(cred session.DCQLCredentialQuery, vct string) error {
 		}
 	}
 	return fmt.Errorf("credential vct %q is not one of the requested %v", vct, cred.Meta.VCTValues)
-}
-
-// jwkThumbprint returns a JWK's RFC 7638 thumbprint as a base64url string,
-// suitable for comparing two keys for equality regardless of their exact
-// JSON encoding.
-func jwkThumbprint(key jwk.Key) (string, error) {
-	thumb, err := key.Thumbprint(crypto.SHA256)
-	if err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(thumb), nil
 }
 
 // decryptedResponse is the plaintext of a direct_post.jwt JWE. vpToken is
@@ -767,6 +726,12 @@ func (s *Service) GetResult(sessionID, resultToken string) (Result, error) {
 // (an internal session) never matches.
 func resultTokenMatches(expected, got string) bool {
 	return expected != "" && subtle.ConstantTimeCompare([]byte(expected), []byte(got)) == 1
+}
+
+// Discard deletes a session whose outcome was delivered: nothing of the person
+// stays here, and no other response is accepted for it (ARF 3.0 RPI_10).
+func (s *Service) Discard(sessionID string) {
+	s.sessions.DeleteVerification(sessionID)
 }
 
 // Session returns the raw verification session state for sessionID,

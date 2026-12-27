@@ -72,16 +72,12 @@ type VerificationSession struct {
 	// no separate flat-field path for it. The presentation itself is never
 	// kept: nothing reads it once it is verified (RGPD art. 5.1.c).
 	VerifiedClaims map[string]map[string]any
-	// SubjectID is a stable, non-reversible pseudonym derived from the
-	// presented credential's holder-binding key (SHA-256 of its JWK
-	// thumbprint) — set on every successful verification, even one that
-	// discloses zero claims (a Relying Party may request no claims at
-	// all and still need a stable "same person, next time" identifier;
-	// see internal/oidcserver, which is the only consumer of this
-	// field). Never derived from, or reversible to, any disclosed claim
-	// or the credential's issuer signature — only from the holder's own
-	// presentation key, so no two different credentials ever collide
-	// and the same credential always reproduces the same value.
+	// SubjectID is the `sub` of a login through the OpenID Connect bridge
+	// (internal/oidcserver, its only reader): a random value, new for each
+	// verified presentation. It says nothing of the credential. A value made
+	// from its key would be a unique element that leaves the verifier, and
+	// would let clients follow the person (ARF 3.0 OIA_16). A client that has
+	// to know a person again asks for a claim that identifies them.
 	SubjectID string
 	Error     string
 	CreatedAt time.Time
@@ -240,6 +236,15 @@ func (s *Store) findVerificationLocked(sessionID string) (VerificationSession, b
 		return VerificationSession{}, false
 	}
 	return *v, true
+}
+
+// DeleteVerification deletes a session before its time.
+func (s *Store) DeleteVerification(sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v, ok := s.verifications[sessionID]; ok {
+		s.deleteVerificationLocked(v)
+	}
 }
 
 func (s *Store) deleteVerificationLocked(v *VerificationSession) {

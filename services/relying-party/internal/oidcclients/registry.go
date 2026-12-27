@@ -87,7 +87,7 @@ type Client struct {
 	// ReleaseClaims lets this client receive, in its ID Token, the claims
 	// the holder disclosed for the credential scope of the login (only
 	// those the scope lists). Off by default: then the ID Token carries
-	// only the pseudonymous sub (see internal/oidcserver's
+	// only the random sub (see internal/oidcserver's
 	// SetUserinfoFromRequest). An operator turns it on per client, on
 	// purpose, for a client whose job is to show or use those claims; the
 	// wallet shows the holder what is disclosed before it is sent.
@@ -113,10 +113,10 @@ type CredentialScope struct {
 
 	// Claims lists which of that credential's claims are requested. An
 	// empty list is a deliberate, first-class configuration — it means a
-	// login using this scope only ever learns a stable pseudonymous
-	// subject identifier and nothing about who presented it (see
-	// internal/verifier's SubjectID derivation) — not an omission to fill
-	// in later.
+	// login using this scope only learns that somebody presented a valid
+	// credential, with a random subject identifier for that login (see
+	// session.VerificationSession.SubjectID) — not an omission to fill in
+	// later.
 	Claims []string `yaml:"claims"`
 }
 

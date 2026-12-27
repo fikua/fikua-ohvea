@@ -108,3 +108,14 @@ func TestCreateSessionClaimNames(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// What is unique to a credential would let a client follow the person.
+func TestAClientCannotAskForTheUniqueElements(t *testing.T) {
+	for _, name := range []string{"cnf", "cnf.jwk", "status", "status.status_list"} {
+		if _, err := newTestService(t).CreateSession(CreateSessionRequest{Credentials: []CredentialRequest{
+			{ID: "pid", CredentialType: "urn:pid", Claims: []string{"given_name", name}, Format: FormatSDJWTVC},
+		}}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
