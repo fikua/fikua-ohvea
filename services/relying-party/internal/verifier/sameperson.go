@@ -66,6 +66,11 @@ func checkSamePerson(v session.VerificationSession, claims map[string]map[string
 			if err != nil {
 				return errors.New("a claim to compare cannot be read")
 			}
+			// The holder can hide a part of an object or of a list, and with it
+			// the difference. Only a single value can be compared.
+			if encoded[0] == '{' || encoded[0] == '[' || string(encoded) == "null" {
+				return fmt.Errorf("%q is not a single value: it cannot show that the credentials are of the same person", name)
+			}
 			if i == 0 {
 				first = string(encoded)
 			} else if first != string(encoded) {

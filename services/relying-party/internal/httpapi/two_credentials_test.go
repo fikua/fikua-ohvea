@@ -27,7 +27,7 @@ type twoResult struct {
 func presentTwo(t *testing.T, samePerson []string, first, second sdjwtAccCard) (code int, wallet string, result twoResult) {
 	t.Helper()
 	api := newSDJWTAccAPI(t)
-	claims := []string{"given_name", "birthdate", "address.locality"}
+	claims := []string{"given_name", "birthdate", "address", "address.locality"}
 	status, created := api.create(t, sdjwtAccObject{"same_person": samePerson, "credentials": []any{
 		sdjwtAccObject{"id": "pid", "credential_type": sdjwtAccVCT, "claims": claims},
 		sdjwtAccObject{"id": "padro", "credential_type": sdjwtAccVCT, "claims": claims},
@@ -113,6 +113,15 @@ func TestASessionOfSeveralCredentialsThatCannotBeChecked(t *testing.T) {
 		if code, _ := newSDJWTAccAPI(t).create(t, body); code != http.StatusBadRequest {
 			t.Errorf("%s = %d, want 400", name, code)
 		}
+	}
+}
+
+// The holder of an SD-JWT VC can hide the part of the address that is different.
+func TestAnObjectCannotShowThatItIsTheSamePerson(t *testing.T) {
+	ada := personCard(t, "Ada", "1815-12-10", "London")
+	code, wallet, result := presentTwo(t, []string{"address"}, ada, ada)
+	if code != http.StatusBadRequest || !strings.Contains(wallet, "not a single value") || result.Claims != nil {
+		t.Errorf("%d %s, %+v", code, wallet, result)
 	}
 }
 

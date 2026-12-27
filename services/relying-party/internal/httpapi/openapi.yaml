@@ -72,7 +72,8 @@ paths:
                   items: { type: string }
                   description: >-
                     With credentials: claims that every credential must have
-                    with the same value, for example birthdate. Each credential
+                    with the same single value (not an object nor a list), for
+                    example birthdate. Each credential
                     must ask for them. Without it, being presented together is
                     enough.
                 credential_type:
