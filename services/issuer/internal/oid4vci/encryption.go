@@ -148,7 +148,7 @@ func publicEncryptionKey(raw []byte) (jwk.Key, error) {
 		return nil, errors.New("jwk is not a valid key")
 	}
 	ec, ok := key.(jwk.ECDSAPublicKey)
-	if !ok {
+	if private, err := jwk.IsPrivateKey(key); !ok || err != nil || private {
 		return nil, errors.New("jwk must be a public EC key")
 	}
 	if curve, _ := ec.Crv(); curve != jwa.P256() {
