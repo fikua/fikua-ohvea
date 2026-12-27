@@ -65,15 +65,25 @@ func Fetch(ctx context.Context, uri string, idx int64, trusted SignerCheck) (uin
 	return lists.status(ctx, httpClient, uri, idx, trusted, time.Now())
 }
 
-// statusList is the content of a verified Status List Token.
-type statusList struct {
-	bits  int64
-	raw   []byte
-	chain []*x509.Certificate // the signer, leaf first
-	until time.Time           // when it cannot be used any more
+// form of a list: what to ask for, and how to verify and read the answer.
+type form struct {
+	accept string
+	read   func(body []byte, uri string, now time.Time, trusted SignerCheck) (statusList, error)
 }
 
-func download(ctx context.Context, client *http.Client, uri string, trusted SignerCheck, now time.Time) (statusList, error) {
+var jwtStatus = form{accept: "application/statuslist+jwt", read: readStatusJWT}
+
+// statusList is the content of a verified list: the status of each index, or
+// the identifiers that are revoked.
+type statusList struct {
+	bits    int64
+	raw     []byte
+	revoked map[string]bool
+	chain   []*x509.Certificate // the signer, leaf first
+	until   time.Time           // when it cannot be used any more
+}
+
+func download(ctx context.Context, client *http.Client, f form, uri string, trusted SignerCheck, now time.Time) (statusList, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
 	if err != nil {
 		return statusList{}, fmt.Errorf("statuslistcheck: building request for %s: %w", uri, err)
@@ -81,7 +91,7 @@ func download(ctx context.Context, client *http.Client, uri string, trusted Sign
 	if err := checkURI(req.URL); err != nil {
 		return statusList{}, fmt.Errorf("statuslistcheck: fetching %s: %w", uri, err)
 	}
-	req.Header.Set("Accept", "application/statuslist+jwt")
+	req.Header.Set("Accept", f.accept)
 
 	resp, err := client.Do(req)
 	if errors.Is(err, errAddressNotPublic) {
@@ -101,6 +111,10 @@ func download(ctx context.Context, client *http.Client, uri string, trusted Sign
 		return statusList{}, fmt.Errorf("statuslistcheck: reading %s: %w", uri, err)
 	}
 
+	return f.read(body, uri, now, trusted)
+}
+
+func readStatusJWT(body []byte, uri string, now time.Time, trusted SignerCheck) (statusList, error) {
 	claims, chain, err := verifyToken(body, uri, now, trusted)
 	if err != nil {
 		return statusList{}, err
@@ -122,6 +136,21 @@ type tokenClaims struct {
 		Bits int    `json:"bits"`
 		List string `json:"lst"`
 	} `json:"status_list"`
+}
+
+// check the claims that a JWT and a CWT have, of a list that was asked for at uri.
+func (c tokenClaims) check(uri string, now time.Time) error {
+	if c.Subject != uri {
+		return fmt.Errorf("statuslistcheck: status list token sub is %q, not %q", c.Subject, uri)
+	}
+	seconds := func(t time.Time) float64 { return float64(t.Unix()) }
+	if c.IssuedAt == nil || *c.IssuedAt > seconds(now.Add(clockSkew)) {
+		return errors.New("statuslistcheck: status list token iat is missing or in the future")
+	}
+	if c.Expiration != nil && *c.Expiration <= seconds(now.Add(-clockSkew)) {
+		return errors.New("statuslistcheck: the status list token is expired")
+	}
+	return nil
 }
 
 // usableUntil is when a list that was read now must be read again: the
@@ -173,15 +202,8 @@ func verifyToken(token []byte, uri string, now time.Time, trusted SignerCheck) (
 	if err := json.Unmarshal(payload, &claims); err != nil {
 		return tokenClaims{}, nil, fmt.Errorf("statuslistcheck: parsing status list token claims: %w", err)
 	}
-	if claims.Subject != uri {
-		return tokenClaims{}, nil, fmt.Errorf("statuslistcheck: status list token sub is %q, not %q", claims.Subject, uri)
-	}
-	seconds := func(t time.Time) float64 { return float64(t.Unix()) }
-	if claims.IssuedAt == nil || *claims.IssuedAt > seconds(now.Add(clockSkew)) {
-		return tokenClaims{}, nil, errors.New("statuslistcheck: status list token iat is missing or in the future")
-	}
-	if claims.Expiration != nil && *claims.Expiration <= seconds(now.Add(-clockSkew)) {
-		return tokenClaims{}, nil, errors.New("statuslistcheck: the status list token is expired")
+	if err := claims.check(uri, now); err != nil {
+		return tokenClaims{}, nil, err
 	}
 	if claims.StatusList == nil || claims.StatusList.List == "" {
 		return tokenClaims{}, nil, errors.New("statuslistcheck: status list token has no status_list with a lst")

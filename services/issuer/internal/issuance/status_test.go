@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +69,32 @@ func mdocElements(t *testing.T, cred string) map[string]bool {
 	return ids
 }
 
+// mdocStatus returns the status of the MSO, where the verifier looks for it.
+func mdocStatus(t *testing.T, cred string) map[string]any {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(cred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var issuerSigned struct {
+		IssuerAuth []cbor.RawMessage `cbor:"issuerAuth"`
+	}
+	var payload []byte
+	var tagged cbor.Tag
+	var mso struct {
+		Status map[string]any `cbor:"status"`
+	}
+	for _, err := range []error{
+		cbor.Unmarshal(raw, &issuerSigned), cbor.Unmarshal(issuerSigned.IssuerAuth[2], &payload),
+		cbor.Unmarshal(payload, &tagged), cbor.Unmarshal(tagged.Content.([]byte), &mso),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return mso.Status
+}
+
 func TestARevocableCredentialHasAStatus(t *testing.T) {
 	s, store := statusService(t)
 	def := pidScheme()
@@ -95,8 +122,12 @@ func TestARevocableCredentialHasAStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !mdocElements(t, mdocCred)["status"] {
-		t.Error("the mdoc has no status element")
+	want := fmt.Sprint(map[any]any{"idx": status.idx, "uri": status.uri})
+	if got := fmt.Sprint(mdocStatus(t, mdocCred)["status_list"]); got != want {
+		t.Errorf("the status of the MSO is %s, want %s", got, want)
+	}
+	if mdocElements(t, mdocCred)["status"] {
+		t.Error("the status is an element of the mdoc")
 	}
 }
 
@@ -127,8 +158,8 @@ func TestAShortLivedCredentialHasNoStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mdocElements(t, mdocCred)["status"] {
-		t.Error("the mdoc has a status element")
+	if status := mdocStatus(t, mdocCred); status != nil {
+		t.Errorf("the mdoc has a status: %v", status)
 	}
 }
 

@@ -6,8 +6,10 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
+	"github.com/fikua/fikua-ohvea/internal/statuslist"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
@@ -80,14 +82,27 @@ func (h *Handler) triggerIssuance(w http.ResponseWriter, r *http.Request) {
 
 // statusList serves the signed Status List Token JWT (IETF Token Status
 // List, draft-ietf-oauth-status-list-21 §8) for the {listID} path param —
-// only "pid" exists today.
+// only "pid" exists today. The credentials in mdoc need it as a CWT: a client
+// that accepts only that one gets it.
 func (h *Handler) statusList(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Vary", "Accept")
+	if accept := r.Header.Get("Accept"); strings.Contains(accept, statuslist.MediaTypeCWT) && !strings.Contains(accept, statuslist.MediaTypeJWT) {
+		list, err := h.issuance.GetStatusListCWT(r.PathValue("listID"))
+		if err != nil {
+			writeOAuthError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", statuslist.MediaTypeCWT)
+		w.Header().Set("Cache-Control", "max-age=60")
+		_, _ = w.Write(list)
+		return
+	}
 	token, err := h.issuance.GetStatusListToken(r.PathValue("listID"))
 	if err != nil {
 		writeOAuthError(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/statuslist+jwt")
+	w.Header().Set("Content-Type", statuslist.MediaTypeJWT)
 	w.Header().Set("Cache-Control", "max-age=60")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(token))

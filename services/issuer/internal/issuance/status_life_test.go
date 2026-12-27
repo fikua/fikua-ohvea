@@ -1,6 +1,7 @@
 package issuance
 
 import (
+	"bytes"
 	"database/sql"
 	"net/url"
 	"os"
@@ -83,12 +84,22 @@ func TestARevokedRecordGivesNoOtherCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	validCWT, err := s.GetStatusListCWT(statusListID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := s.GetStatusListCWT(statusListID); !bytes.Equal(again, validCWT) {
+		t.Error("the list is signed for each request")
+	}
 	if err := s.RevokeCredential(id); err != nil {
 		t.Fatal(err)
 	}
 	revoked, _ := s.GetStatusListToken(statusListID)
 	if listOf(t, revoked) == listOf(t, valid) {
 		t.Fatal("the revocation is not in the list")
+	}
+	if cwt, _ := s.GetStatusListCWT(statusListID); bytes.Equal(cwt, validCWT) {
+		t.Fatal("the revocation is not in the list for mdoc")
 	}
 	def := pidScheme()
 	def.Rulebook.Revocation = "attestation_status_list"

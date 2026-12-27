@@ -25,6 +25,7 @@ type Builder struct {
 	deviceKey jwk.Key
 	x5cChain  [][]byte
 	validity  time.Duration
+	status    map[string]any
 }
 
 // NewBuilder starts a Builder that signs with issuerKey.
@@ -69,6 +70,14 @@ func (b *Builder) Validity(d time.Duration) *Builder {
 	return b
 }
 
+// Status sets the status of the MSO, where a verifier reads the status list of
+// the mdoc (Token Status List §6.3). It is not an element: the wallet could
+// keep an element back.
+func (b *Builder) Status(status map[string]any) *Builder {
+	b.status = status
+	return b
+}
+
 // Build assembles and signs the mdoc, returning the IssuerSigned CBOR
 // bytes: {issuerAuth, nameSpaces}.
 func (b *Builder) Build() ([]byte, error) {
@@ -83,6 +92,7 @@ func (b *Builder) Build() ([]byte, error) {
 		ValueDigests:    map[string]map[int][]byte{b.namespace: nd.digests},
 		DocType:         b.docType,
 		ValidityInfo:    b.buildValidityInfo(),
+		Status:          b.status,
 	}
 	if b.deviceKey != nil {
 		deviceKey, err := deviceKeyFromJWK(b.deviceKey)
