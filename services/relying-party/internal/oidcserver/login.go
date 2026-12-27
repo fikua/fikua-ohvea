@@ -253,7 +253,7 @@ func (h *LoginHandler) sessionsFor(w http.ResponseWriter, ar *authRequest, clien
 	http.SetCookie(w, &http.Cookie{
 		Name: browserCookie(ar.id), Value: browserKey, Path: LoginPath,
 		MaxAge: int(authRequestTTL.Seconds()), HttpOnly: true,
-		Secure: strings.HasPrefix(origin, "https://"),
+		Secure: true, // also on http://localhost, which browsers trust (not Safari)
 		// Lax: the wallet's page sends the person back with a link.
 		SameSite: http.SameSiteLaxMode,
 	})

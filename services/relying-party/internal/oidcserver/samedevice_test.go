@@ -59,7 +59,7 @@ func (b *retentionBridge) visit(target string, cookies []*http.Cookie) *httptest
 func TestSameDeviceLoginNeedsTheReturn(t *testing.T) {
 	b := newRetentionBridge(t)
 	loginURL, returnURL, cookies := sameDeviceStart(t, b)
-	if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode || cookies[0].Path != LoginPath {
+	if len(cookies) != 1 || !cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].SameSite != http.SameSiteLaxMode || cookies[0].Path != LoginPath {
 		t.Fatalf("cookies = %v", cookies)
 	}
 
