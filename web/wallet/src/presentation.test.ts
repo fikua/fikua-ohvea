@@ -109,9 +109,7 @@ describe('buildVpToken', () => {
             credentialConfigId: 'pid',
             vct: 'eu.europa.ec.eudi.pid.1',
             claims: { given_name: 'Oriol', family_name: 'Canadés', birth_date: '1992-01-01' },
-            metadata: { alg: 'ES256', issuedAt: null, expiresAt: null, notificationId: null, notificationEndpoint: null },
-            accessToken: 'token',
-            tokenType: 'Bearer',
+            metadata: { alg: 'ES256', issuedAt: null, expiresAt: null },
             holderKey: keyPair,
             issuedAt: Date.now(),
         };
@@ -168,9 +166,7 @@ describe('buildVpToken', () => {
             credentialConfigId: 'pid',
             vct: 'eu.europa.ec.eudi.pid.1',
             claims: { given_name: 'Oriol', family_name: 'Canadés', birth_date: '1992-01-01' },
-            metadata: { alg: 'ES256', issuedAt: null, expiresAt: null, notificationId: null, notificationEndpoint: null },
-            accessToken: 'token',
-            tokenType: 'Bearer',
+            metadata: { alg: 'ES256', issuedAt: null, expiresAt: null },
             holderKey: keyPair,
             issuedAt: Date.now(),
         };
@@ -205,8 +201,8 @@ describe('buildVpToken', () => {
             issuer: 'https://issuer.example.com', issuerName: 'Test Issuer',
             credentialConfigId: 'pid', vct: 'eu.europa.ec.eudi.pid.1',
             claims: { given_name: 'Oriol', family_name: 'Canadés' },
-            metadata: { alg: 'ES256', issuedAt: null, expiresAt: null, notificationId: null, notificationEndpoint: null },
-            accessToken: 'token', tokenType: 'Bearer', holderKey: keyPair, issuedAt: Date.now(),
+            metadata: { alg: 'ES256', issuedAt: null, expiresAt: null },
+            holderKey: keyPair, issuedAt: Date.now(),
         };
 
         const { buildVpToken } = await import('./protocol');

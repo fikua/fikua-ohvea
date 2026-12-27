@@ -527,6 +527,7 @@ func (s *Service) RejectIdentification(ctx context.Context, sessionToken string)
 	if params["state"] != "" {
 		q.Set("state", params["state"])
 	}
+	q.Set("iss", s.baseURL) // RFC 9207 §2: also in an error
 	u.RawQuery = q.Encode()
 	redirect = u.String()
 
