@@ -12,6 +12,7 @@ import (
 	"github.com/fikua/fikua-ohvea/internal/trust"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2/oauth2test"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/walletunit"
 )
 
 func TestClientAttestationHeaders(t *testing.T) {
@@ -21,13 +22,13 @@ func TestClientAttestationHeaders(t *testing.T) {
 
 	t.Run("valid", func(t *testing.T) {
 		id, err := v.ValidateHeaders(context.Background(), wiaJWT, popJWT)
-		if err != nil || id != "wallet-1" {
-			t.Fatalf("client_id = %q, %v", id, err)
+		if err != nil || id.ClientID != "wallet-1" {
+			t.Fatalf("client_id = %v, %v", id, err)
 		}
 	})
 	t.Run("both absent is not an error", func(t *testing.T) {
-		if id, err := v.ValidateHeaders(context.Background(), "", ""); id != "" || err != nil {
-			t.Fatalf("= %q, %v", id, err)
+		if id, err := v.ValidateHeaders(context.Background(), "", ""); id.ClientID != "" || err != nil {
+			t.Fatalf("= %v, %v", id, err)
 		}
 	})
 	t.Run("only the PoP present", func(t *testing.T) {
@@ -44,11 +45,11 @@ func TestClientAttestationForm(t *testing.T) {
 	v := oauth2.NewClientAttestationValidator(oauth2test.TrustAnyProvider, testBaseURL)
 	wiaJWT, popJWT := oauth2test.NewWIA(t, "wallet-1").JWTs(t)
 
-	if id, err := v.ValidateForm(context.Background(), "", ""); id != "" || err != nil {
-		t.Errorf("absent form assertion = %q, %v", id, err)
+	if id, err := v.ValidateForm(context.Background(), "", ""); id.ClientID != "" || err != nil {
+		t.Errorf("absent form assertion = %v, %v", id, err)
 	}
-	if id, err := v.ValidateForm(context.Background(), oauth2.ClientAssertionType, wiaJWT+"~"+popJWT); err != nil || id != "wallet-1" {
-		t.Errorf("valid form assertion = %q, %v", id, err)
+	if id, err := v.ValidateForm(context.Background(), oauth2.ClientAssertionType, wiaJWT+"~"+popJWT); err != nil || id.ClientID != "wallet-1" {
+		t.Errorf("valid form assertion = %v, %v", id, err)
 	}
 	for name, args := range map[string][2]string{
 		"unsupported type":   {"urn:other", wiaJWT + "~" + popJWT},
@@ -70,14 +71,14 @@ func TestClientAttestationResolvePrefersHeaders(t *testing.T) {
 	formWIA, formPoP := oauth2test.NewWIA(t, "from-form").JWTs(t)
 	form := formWIA + "~" + formPoP
 
-	if id, err := v.Resolve(context.Background(), headerWIA, headerPoP, oauth2.ClientAssertionType, form); err != nil || id != "from-header" {
-		t.Errorf("headers present = %q, %v", id, err)
+	if id, err := v.Resolve(context.Background(), headerWIA, headerPoP, oauth2.ClientAssertionType, form); err != nil || id.ClientID != "from-header" {
+		t.Errorf("headers present = %v, %v", id, err)
 	}
-	if id, err := v.Resolve(context.Background(), "", "", oauth2.ClientAssertionType, form); err != nil || id != "from-form" {
-		t.Errorf("form fallback = %q, %v", id, err)
+	if id, err := v.Resolve(context.Background(), "", "", oauth2.ClientAssertionType, form); err != nil || id.ClientID != "from-form" {
+		t.Errorf("form fallback = %v, %v", id, err)
 	}
-	if id, err := v.Resolve(context.Background(), "", "", "", ""); err != nil || id != "" {
-		t.Errorf("nothing = %q, %v", id, err)
+	if id, err := v.Resolve(context.Background(), "", "", "", ""); err != nil || id.ClientID != "" {
+		t.Errorf("nothing = %v, %v", id, err)
 	}
 	if _, err := v.Resolve(context.Background(), headerWIA, "", oauth2.ClientAssertionType, form); err == nil {
 		t.Error("a broken header attestation must not fall back to the form")
@@ -91,8 +92,8 @@ func TestClientAttestationCnfJKT(t *testing.T) {
 	w.Claims["cnf"] = map[string]any{"jkt": jkt}
 	w.PopOpts = func(o *oauth2test.Opts) { o.JWK = oauth2test.PublicJWK(t, w.Wallet) }
 	wiaJWT, popJWT := w.JWTs(t)
-	if id, err := v.ValidateHeaders(context.Background(), wiaJWT, popJWT); err != nil || id != "wallet-1" {
-		t.Fatalf("cnf.jkt = %q, %v", id, err)
+	if id, err := v.ValidateHeaders(context.Background(), wiaJWT, popJWT); err != nil || id.ClientID != "wallet-1" {
+		t.Fatalf("cnf.jkt = %v, %v", id, err)
 	}
 
 	t.Run("PoP header carries no jwk", func(t *testing.T) {
@@ -187,7 +188,7 @@ func TestClientAttestationChecksTheWalletProvider(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got []*x509.Certificate
-			v := oauth2.NewClientAttestationValidator(func(_ context.Context, chain []*x509.Certificate) error {
+			v := oauth2.NewClientAttestationValidator(func(_ context.Context, chain []*x509.Certificate, _ walletunit.Instance) error {
 				got = chain
 				return tc.answer
 			}, testBaseURL)
@@ -196,8 +197,8 @@ func TestClientAttestationChecksTheWalletProvider(t *testing.T) {
 				t.Fatalf("checked chain %v, want the signer of the WIA", got)
 			}
 			if tc.answer == nil {
-				if err != nil || id != "wallet-1" {
-					t.Errorf("= %q, %v", id, err)
+				if err != nil || id.ClientID != "wallet-1" {
+					t.Errorf("= %v, %v", id, err)
 				}
 				return
 			}

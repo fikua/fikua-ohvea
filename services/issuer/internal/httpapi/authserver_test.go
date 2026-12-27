@@ -25,6 +25,7 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2/oauth2test"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/walletunit"
 	"github.com/fikua/fikua-ohvea/services/issuer/web"
 )
 
@@ -44,6 +45,12 @@ func (noRecords) FindOffer(context.Context, string) (authserver.Offer, bool, err
 func (noRecords) CloseOffer(context.Context, string, bool) (bool, error) { return false, nil }
 func (noRecords) CreateRecord(context.Context, string, map[string]any, string, string) (string, error) {
 	return "rec", nil
+}
+
+func (noRecords) KeepWallet(context.Context, string, walletunit.Status) error  { return nil }
+func (noRecords) AllowReissue(context.Context, string, string) (string, error) { return "", nil }
+func (noRecords) Reissue(context.Context, string, string) (string, bool, error) {
+	return "", false, nil
 }
 
 func asKeyFromTempDir(t *testing.T) *fikuacrypto.SigningKey {
@@ -81,6 +88,9 @@ type env struct {
 	srv   *httptest.Server
 	asKey *fikuacrypto.SigningKey
 	as    *authserver.Service
+	store *issuance.Store
+	// issued is a record of store with a revocable credential.
+	issued string
 }
 
 func newEnv(t *testing.T, registry registryclient.Lister, records authserver.IssuanceRecords) *env {
@@ -93,11 +103,19 @@ func newEnv(t *testing.T, registry registryclient.Lister, records authserver.Iss
 	minter := oauth2.NewMinter(asKey, testBaseURL, testBaseURL)
 	as := authserver.NewService(testBaseURL, authserver.NewStore(), records, minter, oauth2test.TrustAnyProvider)
 	mux := http.NewServeMux()
-	svc := issuance.NewService(testBaseURL, asKey, session.NewStore(), issuance.NewStore(), nil, nil, issuance.Credentials{})
-	NewHandler(testBaseURL, cache, []string{"urn:eudi:pid:1"}, nil, svc, as, asKey, web.OpenAPISpec).Routes(mux)
+	store := issuance.NewStore()
+	issued := store.Create("urn:eudi:pid:1", "", "", "").ID
+	store.UpdateStatus(issued, "credential_issued")
+	if _, err := store.AllocateIdx(issued, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	svc := issuance.NewService(testBaseURL, asKey, session.NewStore(), store, store, nil, issuance.Credentials{})
+	h := NewHandler(testBaseURL, cache, []string{"urn:eudi:pid:1"}, nil, svc, as, asKey, web.OpenAPISpec)
+	h.AllowOwnRevocation(oneGrant{issued})
+	h.Routes(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, asKey: asKey, as: as}
+	return &env{srv: srv, asKey: asKey, as: as, store: store, issued: issued}
 }
 
 func getJSON(t *testing.T, url string) map[string]any {

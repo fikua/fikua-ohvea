@@ -84,14 +84,14 @@ func TestARevocableCredentialHasAStatus(t *testing.T) {
 		t.Error("no status list entry")
 	}
 
-	cred, err := s.buildSDJWTCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), time.Hour, status)
+	cred, err := s.buildSDJWTCredential(s.issuerKey, walletTestKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), time.Hour, status)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := sdjwtPayload(t, cred)["status"]; !ok {
 		t.Error("the SD-JWT VC has no status claim")
 	}
-	mdocCred, err := s.buildMdocCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), time.Hour, status)
+	mdocCred, err := s.buildMdocCredential(s.issuerKey, walletTestKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), time.Hour, status)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,14 +116,14 @@ func TestAShortLivedCredentialHasNoStatus(t *testing.T) {
 		t.Error("a short-lived credential took a status list entry")
 	}
 
-	cred, err := s.buildSDJWTCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), time.Hour, status)
+	cred, err := s.buildSDJWTCredential(s.issuerKey, walletTestKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), time.Hour, status)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if v, ok := sdjwtPayload(t, cred)["status"]; ok {
 		t.Errorf("the SD-JWT VC has a status claim: %v", v)
 	}
-	mdocCred, err := s.buildMdocCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), time.Hour, status)
+	mdocCred, err := s.buildMdocCredential(s.issuerKey, walletTestKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), time.Hour, status)
 	if err != nil {
 		t.Fatal(err)
 	}

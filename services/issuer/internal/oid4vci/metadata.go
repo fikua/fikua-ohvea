@@ -22,6 +22,12 @@ type CredentialIssuerMetadata struct {
 	BatchCredentialIssuance           map[string]any `json:"batch_credential_issuance,omitempty"`
 	CredentialConfigurationsSupported map[string]any `json:"credential_configurations_supported"`
 	Display                           []Display      `json:"display"`
+	// PreferredClientStatusPeriod is how many seconds the wallet provider has
+	// to keep the status of the wallet (TS3 §2.4).
+	PreferredClientStatusPeriod int64 `json:"preferred_client_status_period,omitempty"`
+	// RevocationEndpoint is of this issuer, not of OID4VCI: a wallet unit
+	// revokes the credentials that it got (ARF 3.0 VCR_07a).
+	RevocationEndpoint string `json:"credential_revocation_endpoint,omitempty"`
 	// IssuerInfo says who registered this issuer, and for what.
 	IssuerInfo []IssuerInfo `json:"issuer_info,omitempty"`
 }
@@ -42,12 +48,8 @@ type Display struct {
 // Encryption of the request and of the response is offered, never required: TLS
 // already protects both.
 //
-// batch_credential_issuance is deliberately omitted: this issuer does no batch
-// issuance, and advertising it without implementing it is worse than not
-// advertising it — the OID4VCI 1.0 Final schema also rejects a declared batch_size of 1 (minimum is 2,
-// since a "batch" of one credential isn't a batch), which the Java
-// issuer this was ported from got wrong.
-func BuildCredentialIssuerMetadata(baseURL string, credentialConfigs map[string]any, requestKey *RequestKey) CredentialIssuerMetadata {
+// batchSize is the most credentials in one answer (batch_credential_issuance).
+func BuildCredentialIssuerMetadata(baseURL string, credentialConfigs map[string]any, requestKey *RequestKey, batchSize int) CredentialIssuerMetadata {
 	return CredentialIssuerMetadata{
 		CredentialIssuer:                  baseURL,
 		CredentialEndpoint:                baseURL + "/oid4vci/v1/credential",
@@ -55,6 +57,7 @@ func BuildCredentialIssuerMetadata(baseURL string, credentialConfigs map[string]
 		NotificationEndpoint:              baseURL + "/oid4vci/v1/notification",
 		CredentialRequestEncryption:       requestKey.Metadata(),
 		CredentialResponseEncryption:      responseEncryptionMetadata(),
+		BatchCredentialIssuance:           map[string]any{"batch_size": batchSize},
 		CredentialConfigurationsSupported: credentialConfigs,
 		Display:                           []Display{{Name: "Fikua Ohvea Issuer", Locale: "en"}},
 	}

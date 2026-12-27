@@ -21,12 +21,9 @@ func TestTokenRequestFromForm(t *testing.T) {
 		"client_assertion_type": oauth2.ClientAssertionType,
 		"client_assertion":      "wia~pop",
 	})
-	if !req.IsAuthorizationCode() || req.Code != "c" || req.RedirectURI != "https://w/cb" || req.CodeVerifier != "v" ||
+	if req.GrantType != oauth2.AuthorizationCodeGrantType || req.Code != "c" || req.RedirectURI != "https://w/cb" || req.CodeVerifier != "v" ||
 		req.ClientID != "wallet" || req.ClientAssertionType != oauth2.ClientAssertionType || req.ClientAssertion != "wia~pop" {
 		t.Errorf("unexpected request %+v", req)
-	}
-	if oauth2.TokenRequestFromForm(map[string]string{"grant_type": "password"}).IsAuthorizationCode() {
-		t.Error("only authorization_code is the supported grant")
 	}
 }
 

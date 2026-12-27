@@ -94,7 +94,7 @@ func testService(t *testing.T) *Service {
 	return NewService("https://issuer.test", key, session.NewStore(), NewStore(), nil, nil, Credentials{Catalogue: pidCatalogue{}, Issuer: claimset.Issuer{Authority: "Test PID Provider", Country: "ES"}})
 }
 
-func walletKey(t *testing.T) jwk.Key {
+func walletTestKey(t *testing.T) jwk.Key {
 	t.Helper()
 	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	j, err := jwk.Import(k)
@@ -157,7 +157,7 @@ func TestTheOfferHasEveryFormat(t *testing.T) {
 func TestSDJWTFollowsTheScheme(t *testing.T) {
 	s := testService(t)
 	def := pidScheme()
-	sdjwtCred, err := s.buildSDJWTCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), 24*time.Hour, &statusRef{0, "https://issuer.test/status"})
+	sdjwtCred, err := s.buildSDJWTCredential(s.issuerKey, walletTestKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), 24*time.Hour, &statusRef{0, "https://issuer.test/status"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestSDJWTFollowsTheScheme(t *testing.T) {
 func TestMdocFollowsTheScheme(t *testing.T) {
 	s := testService(t)
 	def := pidScheme()
-	cred, err := s.buildMdocCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), 24*time.Hour, &statusRef{0, "https://issuer.test/status"})
+	cred, err := s.buildMdocCredential(s.issuerKey, walletTestKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), 24*time.Hour, &statusRef{0, "https://issuer.test/status"})
 	if err != nil {
 		t.Fatal(err)
 	}

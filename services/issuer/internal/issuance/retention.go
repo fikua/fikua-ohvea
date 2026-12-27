@@ -30,17 +30,20 @@ const (
 // SubjectDataPurger deletes the subject's data of old records.
 type SubjectDataPurger interface {
 	// PurgeSubjectData empties the data of the records issued before
-	// issuedBefore and of any record created before createdBefore, and
+	// issuedBefore and of any other record created before createdBefore, and
 	// deletes the records created before createdBefore that have no status
-	// list entry. A record with an entry stays, without data: it ties a
-	// credential to its entry, to revoke it. It returns how many records lost
-	// their data.
+	// list entry and no sealed data for a reissue. A record with an entry
+	// stays, without data: it ties a credential to its entry, to revoke it.
+	// It returns how many records lost their data.
 	PurgeSubjectData(ctx context.Context, issuedBefore, createdBefore time.Time) (int64, error)
 	// PurgeExpiredStatuses deletes the status list entries of the credentials
 	// that expired before now, and the records left without any: nobody asks
 	// for the status of an expired credential (ARF 3.0 ISSU_35b). It returns
 	// how many entries it deleted.
 	PurgeExpiredStatuses(ctx context.Context, now time.Time) (int64, error)
+	// PurgeReissueData deletes the sealed data whose time (ReissueLimit) ended
+	// before now.
+	PurgeReissueData(ctx context.Context, now time.Time) error
 }
 
 // PurgeLoop purges at once and then every purgeInterval, until ctx ends.
@@ -58,6 +61,9 @@ func PurgeLoop(ctx context.Context, store SubjectDataPurger) {
 }
 
 func purge(ctx context.Context, store SubjectDataPurger, now time.Time) {
+	if err := store.PurgeReissueData(ctx, now); err != nil {
+		slog.ErrorContext(ctx, "sealed subject data not purged", telemetry.ErrorAttrs("retention.purge", err)...)
+	}
 	n, err := store.PurgeSubjectData(ctx, now.Add(-issuedGrace), now.Add(purgeInterval-SubjectDataLimit))
 	if err != nil {
 		slog.ErrorContext(ctx, "subject data not purged", telemetry.ErrorAttrs("retention.purge", err)...)

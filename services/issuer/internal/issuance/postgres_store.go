@@ -283,7 +283,7 @@ func (s *PostgresStore) AllEntries() (map[int64]uint8, error) {
 func (s *PostgresStore) PurgeSubjectData(ctx context.Context, issuedBefore, createdBefore time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE issuance_records SET credential_data = '{}'
-		WHERE credential_data <> '{}' AND ((status = $1 AND updated_at < $2) OR created_at < $3)`,
+		WHERE credential_data <> '{}' AND CASE WHEN status = $1 THEN updated_at < $2 ELSE created_at < $3 END`,
 		statusIssued, issuedBefore, createdBefore)
 	if err != nil {
 		return 0, err
@@ -295,7 +295,14 @@ func (s *PostgresStore) PurgeSubjectData(ctx context.Context, issuedBefore, crea
 	_, err = s.db.ExecContext(ctx, `
 		DELETE FROM issuance_records r
 		WHERE created_at < $1
-		  AND NOT EXISTS (SELECT 1 FROM status_list_entries e WHERE e.issuance_record_id = r.id)`,
+		  AND NOT EXISTS (SELECT 1 FROM status_list_entries e WHERE e.issuance_record_id = r.id)
+		  AND NOT EXISTS (SELECT 1 FROM reissue_grants g WHERE g.issuance_record_id = r.id AND g.sealed IS NOT NULL)`,
 		createdBefore)
 	return n, err
+}
+
+// PurgeReissueData implements SubjectDataPurger.
+func (s *PostgresStore) PurgeReissueData(ctx context.Context, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE reissue_grants SET sealed = NULL WHERE sealed IS NOT NULL AND data_until < $1`, now)
+	return err
 }

@@ -15,7 +15,7 @@ func newRequestKey(t *testing.T) *RequestKey {
 }
 
 func TestBuildCredentialIssuerMetadataIsItsOwnAuthorizationServer(t *testing.T) {
-	m := BuildCredentialIssuerMetadata("https://issuer.test", map[string]any{"pid": map[string]any{}}, newRequestKey(t))
+	m := BuildCredentialIssuerMetadata("https://issuer.test", map[string]any{"pid": map[string]any{}}, newRequestKey(t), 10)
 	if m.CredentialIssuer != "https://issuer.test" ||
 		m.CredentialEndpoint != "https://issuer.test/oid4vci/v1/credential" ||
 		m.NonceEndpoint != "https://issuer.test/oid4vci/v1/nonce" ||
@@ -30,10 +30,11 @@ func TestBuildCredentialIssuerMetadataIsItsOwnAuthorizationServer(t *testing.T) 
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	for _, absent := range []string{"authorization_servers", "batch_credential_issuance"} {
-		if _, present := doc[absent]; present {
-			t.Errorf("%s must be omitted", absent)
-		}
+	if _, present := doc["authorization_servers"]; present {
+		t.Error("authorization_servers must be omitted")
+	}
+	if doc["batch_credential_issuance"].(map[string]any)["batch_size"] != 10.0 {
+		t.Error("the size of a batch is not published")
 	}
 	if _, ok := doc["credential_configurations_supported"].(map[string]any)["pid"]; !ok {
 		t.Error("the configurations passed in must be published")

@@ -3,10 +3,12 @@ package authserver
 import (
 	"context"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/walletunit"
 )
 
 // fakeRecords is an in-memory IssuanceRecords: byState maps issuer_state to
@@ -15,6 +17,8 @@ type fakeRecords struct {
 	byState map[string]string
 	closed  map[string]bool
 	created []string
+	wallets []walletunit.Status
+	holder  string // of the refresh token
 }
 
 func (f *fakeRecords) FindOffer(_ context.Context, issuerState string) (Offer, bool, error) {
@@ -39,6 +43,21 @@ func (f *fakeRecords) CloseOffer(_ context.Context, recordID string, _ bool) (bo
 func (f *fakeRecords) CreateRecord(_ context.Context, credentialType string, _ map[string]any, _, _ string) (string, error) {
 	f.created = append(f.created, credentialType)
 	return "rec-created", nil
+}
+
+func (f *fakeRecords) KeepWallet(_ context.Context, _ string, w walletunit.Status) error {
+	f.wallets = append(f.wallets, w)
+	return nil
+}
+
+func (f *fakeRecords) AllowReissue(_ context.Context, recordID, holder string) (string, error) {
+	f.holder = holder
+	return "refresh-" + recordID, nil
+}
+
+func (f *fakeRecords) Reissue(_ context.Context, token, holder string) (string, bool, error) {
+	id, ok := strings.CutPrefix(token, "refresh-")
+	return id, ok && holder == f.holder, nil
 }
 
 func newTestService(records IssuanceRecords) (*Service, *Store) {

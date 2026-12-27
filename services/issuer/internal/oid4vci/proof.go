@@ -1,7 +1,6 @@
 package oid4vci
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
@@ -16,91 +15,108 @@ import (
 // (OID4VCI 1.0 Final §8.2.1.1), symmetric — past and future.
 const proofIATWindow = 5 * time.Minute
 
-// ValidateProofJWT validates a wallet's key-proof JWT per OID4VCI 1.0 Final
-// §8.2.1.1 and returns the wallet's public key extracted from its `jwk`
-// header parameter. expectedIssuer is this issuer's base URL (aud).
+// ProofJWT is a key proof whose header and claims are right, but whose signature
+// is not checked yet: the key can be in its header or in a Key Attestation.
+type ProofJWT struct {
+	// KeyAttestation is the key_attestation header; empty without one.
+	KeyAttestation string
+
+	compact string
+	key     jwk.Key // of the jwk header; nil without one
+	nonce   string
+}
+
+// Nonce is the nonce claim; empty without one.
+func (p ProofJWT) Nonce() string { return p.nonce }
+
+// VerifyWithOwnKey checks the signature with the key of the jwk header, and
+// returns that key.
+func (p ProofJWT) VerifyWithOwnKey() (jwk.Key, error) {
+	if p.key == nil {
+		return nil, oauth2.BadRequest(oauth2.InvalidProof, "Only jwk key binding method is supported")
+	}
+	return p.key, p.VerifyWith(p.key)
+}
+
+// VerifyWith checks the signature with key.
+func (p ProofJWT) VerifyWith(key jwk.Key) error {
+	if _, err := jws.Verify([]byte(p.compact), jws.WithKey(jwa.ES256(), key)); err != nil {
+		return oauth2.BadRequest(oauth2.InvalidProof, "Proof signature invalid")
+	}
+	return nil
+}
+
+// ReadProofJWT reads a wallet's key-proof JWT per OID4VCI 1.0 Appendix F.1.
+// expectedIssuer is this issuer's base URL (aud). The caller has to verify it.
 //
-// Only the `jwk` header key-reference method is supported — a proof using
-// `x5c` or `kid` is rejected with the same error message the Java issuer
-// uses, even though the exact wording differs by which reference was
-// present.
-func ValidateProofJWT(proofJWT string, expectedIssuer string) (jwk.Key, error) {
+// The key reference is the jwk header, or the key_attestation one: x5c and kid
+// alone are refused.
+func ReadProofJWT(proofJWT string, expectedIssuer string) (ProofJWT, error) {
 	msg, err := jws.Parse([]byte(proofJWT))
 	if err != nil {
-		return nil, oauth2.BadRequest(oauth2.InvalidProof, "Invalid proof: "+err.Error())
+		return ProofJWT{}, oauth2.BadRequest(oauth2.InvalidProof, "Invalid proof: "+err.Error())
 	}
 	if len(msg.Signatures()) != 1 {
-		return nil, oauth2.BadRequest(oauth2.InvalidProof, "Proof must have exactly one signature")
+		return ProofJWT{}, oauth2.BadRequest(oauth2.InvalidProof, "Proof must have exactly one signature")
 	}
 	headers := msg.Signatures()[0].ProtectedHeaders()
 
 	typ, _ := headers.Type()
 	if typ != "openid4vci-proof+jwt" {
-		return nil, oauth2.BadRequest(oauth2.InvalidProof, "Proof typ must be openid4vci-proof+jwt")
+		return ProofJWT{}, oauth2.BadRequest(oauth2.InvalidProof, "Proof typ must be openid4vci-proof+jwt")
 	}
 
 	alg, _ := headers.Algorithm()
 	if alg != jwa.ES256() {
-		return nil, oauth2.BadRequest(oauth2.InvalidProof, "Proof must use ES256")
+		return ProofJWT{}, oauth2.BadRequest(oauth2.InvalidProof, "Proof must use ES256")
 	}
 
+	out := ProofJWT{compact: proofJWT}
+	if headers.Has("key_attestation") {
+		if err := headers.Get("key_attestation", &out.KeyAttestation); err != nil || out.KeyAttestation == "" {
+			return ProofJWT{}, oauth2.BadRequest(oauth2.InvalidProof, "Proof key_attestation must be a JWT")
+		}
+	}
 	walletJWK, hasJWK := headers.JWK()
 	_, hasX5C := headers.X509CertChain()
 	_, hasKID := headers.KeyID()
 	keyRefs := 0
-	if hasJWK {
-		keyRefs++
-	}
-	if hasX5C {
-		keyRefs++
-	}
-	if hasKID {
-		keyRefs++
+	for _, has := range []bool{hasJWK, hasX5C, hasKID} {
+		if has {
+			keyRefs++
+		}
 	}
 	switch {
-	case keyRefs == 0:
-		return nil, oauth2.BadRequest(oauth2.InvalidProof, "Proof must contain exactly one of jwk, x5c, or kid header parameters")
+	case keyRefs == 0 && out.KeyAttestation == "":
+		return ProofJWT{}, oauth2.BadRequest(oauth2.InvalidProof, "Proof must contain exactly one of jwk, x5c, or kid header parameters")
 	case keyRefs > 1:
-		return nil, oauth2.BadRequest(oauth2.InvalidProof, "Proof must contain exactly one of jwk, x5c, or kid — multiple key references found")
-	case !hasJWK:
-		return nil, oauth2.BadRequest(oauth2.InvalidProof, "Only jwk key binding method is supported")
+		return ProofJWT{}, oauth2.BadRequest(oauth2.InvalidProof, "Proof must contain exactly one of jwk, x5c, or kid — multiple key references found")
+	case !hasJWK && out.KeyAttestation == "":
+		return ProofJWT{}, oauth2.BadRequest(oauth2.InvalidProof, "Only jwk key binding method is supported")
+	}
+	if hasJWK {
+		out.key = walletJWK
 	}
 
-	token, err := jwt.Parse([]byte(proofJWT), jwt.WithKey(jwa.ES256(), walletJWK), jwt.WithValidate(false))
+	token, err := jwt.Parse([]byte(proofJWT), jwt.WithVerify(false), jwt.WithValidate(false))
 	if err != nil {
-		return nil, oauth2.BadRequest(oauth2.InvalidProof, "Proof signature invalid")
+		return ProofJWT{}, oauth2.BadRequest(oauth2.InvalidProof, "Proof claims cannot be read")
 	}
 
 	aud, _ := token.Audience()
 	if !contains(aud, expectedIssuer) {
-		return nil, oauth2.BadRequest(oauth2.InvalidProof, "Proof aud must be the credential issuer")
+		return ProofJWT{}, oauth2.BadRequest(oauth2.InvalidProof, "Proof aud must be the credential issuer")
 	}
 
 	iat, hasIAT := token.IssuedAt()
 	if !hasIAT {
-		return nil, oauth2.BadRequest(oauth2.InvalidProof, "Proof must contain iat claim")
+		return ProofJWT{}, oauth2.BadRequest(oauth2.InvalidProof, "Proof must contain iat claim")
 	}
 	if skew := time.Since(iat); skew > proofIATWindow || skew < -proofIATWindow {
-		return nil, oauth2.BadRequest(oauth2.InvalidProof, "Proof expired")
+		return ProofJWT{}, oauth2.BadRequest(oauth2.InvalidProof, "Proof expired")
 	}
-
-	return walletJWK, nil
-}
-
-// ProofNonce extracts the "nonce" claim from a proof JWT without
-// re-validating its signature — used by the credential endpoint to check
-// the proof's nonce against the session/global nonce stores, mirroring the
-// Java issuer's extractProofNonce.
-func ProofNonce(proofJWT string) (string, error) {
-	token, err := jwt.Parse([]byte(proofJWT), jwt.WithVerify(false), jwt.WithValidate(false))
-	if err != nil {
-		return "", fmt.Errorf("oid4vci: parsing proof for nonce: %w", err)
-	}
-	var nonce string
-	if err := token.Get("nonce", &nonce); err != nil {
-		return "", nil
-	}
-	return nonce, nil
+	_ = token.Get("nonce", &out.nonce)
+	return out, nil
 }
 
 func contains(list []string, v string) bool {

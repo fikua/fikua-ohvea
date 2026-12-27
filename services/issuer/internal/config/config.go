@@ -48,6 +48,10 @@ type Config struct {
 	// TestWalletProvidersFile is a PEM file of Wallet Providers accepted
 	// besides the list, for conformance tests and local development.
 	TestWalletProvidersFile string
+	// KeyLevel is the lowest protection of a wallet key that this issuer
+	// accepts (ISO/IEC 18045), declared in a Key Attestation. "none" accepts
+	// keys without one.
+	KeyLevel string
 	// DSSURL, if non-empty, switches this issuer to remote signing via
 	// Fikua Sign (CSC v2.1) at this base URL
 	// (e.g. "https://dss.fikua.com"), instead of the local
@@ -133,6 +137,7 @@ func Load() Config {
 		WalletProvidersListURL:  getenv("FIKUA_WALLET_PROVIDERS_LIST_URL", "https://ohvea-trust.fikua.com/lote/wallet-providers"),
 		ListSignerFile:          getenv("FIKUA_LIST_SIGNER_FILE", ""),
 		TestWalletProvidersFile: getenv("FIKUA_TEST_WALLET_PROVIDERS_FILE", ""),
+		KeyLevel:                getenv("FIKUA_KEY_LEVEL", "iso_18045_basic"),
 		DSSURL:                  getenv("FIKUA_DSS_URL", ""),
 		DSSClientID:             getenv("FIKUA_DSS_CLIENT_ID", ""),
 		DSSClientSecret:         getenv("FIKUA_DSS_CLIENT_SECRET", ""),

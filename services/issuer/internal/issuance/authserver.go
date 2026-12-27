@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/walletunit"
 )
 
 // AuthServerRecords adapts the issuance-record store to the port the
@@ -50,4 +51,9 @@ func (a *AuthServerRecords) CreateRecord(_ context.Context, credentialType strin
 		return "", err
 	}
 	return a.records.Create(credentialType, string(data), sourceType, sourceRef).ID, nil
+}
+
+// KeepWallet implements authserver.IssuanceRecords.
+func (a *AuthServerRecords) KeepWallet(ctx context.Context, recordID string, status walletunit.Status) error {
+	return a.records.KeepWallet(ctx, recordID, status)
 }
