@@ -3,8 +3,11 @@
 package config
 
 import (
+	"errors"
 	"os"
-	"time"
+	"strings"
+
+	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
 )
 
 // Config holds the Wallet Provider's runtime configuration.
@@ -13,10 +16,19 @@ type Config struct {
 	// BaseURL is this Wallet Provider's own identifier — the `iss` of
 	// every Wallet Instance Attestation (WIA) it issues.
 	BaseURL string
-	// WIATTL is how long an issued WIA remains valid. ARF leaves this to
-	// the Wallet Provider's own policy; 24h matches the Java service this
-	// was ported from.
-	WIATTL time.Duration
+	// WalletURL is the wallet this provider answers for: the client_id of its
+	// attestations and the origin of its passkeys.
+	WalletURL string
+	// WalletName is the wallet solution, as in the trusted list.
+	WalletName string
+	// RefusedVersions are the withdrawn versions of the wallet.
+	RefusedVersions []string
+	// DatabaseURL keeps the wallet units. Empty: they are lost on restart.
+	DatabaseURL string
+	// MasterKey seals the credential keys: 32 bytes, base64. It is a secret.
+	MasterKey string
+	// Operators says who may revoke a wallet unit. Empty Issuer: nobody.
+	Operators operatorauth.Config
 	// DSS* configure the Fikua Digital Signature Service (CSC v2.0)
 	// credential every WIA is signed with. An Issuer decides whether to
 	// trust a wallet instance based on this signature, so — like
@@ -35,17 +47,32 @@ type Config struct {
 
 // Load reads configuration from environment variables, applying defaults
 // where unset.
-func Load() Config {
-	return Config{
+func Load() (Config, error) {
+	cfg := Config{
 		Addr:                          ListenAddr(),
 		BaseURL:                       getenv("FIKUA_BASE_URL", "https://ohvea-wallet-provider.fikua.com"),
-		WIATTL:                        24 * time.Hour,
+		WalletURL:                     strings.TrimRight(getenv("WALLET_URL", "https://ohvea-wallet.fikua.com"), "/"),
+		WalletName:                    getenv("WALLET_NAME", "Fikua Ohvea Wallet"),
+		RefusedVersions:               strings.FieldsFunc(getenv("WALLET_VERSIONS_REFUSED", ""), func(r rune) bool { return r == ',' || r == ' ' }),
+		DatabaseURL:                   getenv("WALLET_PROVIDER_DB_URL", ""),
+		MasterKey:                     getenv("WSCD_MASTER_KEY", ""),
 		DSSURL:                        getenv("FIKUA_DSS_URL", ""),
 		DSSClientID:                   getenv("FIKUA_DSS_CLIENT_ID", ""),
 		DSSClientSecret:               getenv("FIKUA_DSS_CLIENT_SECRET", ""),
 		DSSWalletProviderCredentialID: getenv("FIKUA_DSS_WALLET_PROVIDER_CREDENTIAL_ID", "sandbox-wallet-provider-ohvea-001"),
 		DSSCredentialPassword:         getenv("FIKUA_DSS_CREDENTIAL_PASSWORD", ""),
 	}
+	cfg.Operators = operatorauth.Config{
+		Issuer: getenv("OPERATOR_ISSUER", ""), Audience: getenv("OPERATOR_AUDIENCE", cfg.BaseURL),
+		Group: getenv("OPERATOR_GROUP", "ohvea-wallet-provider-operators"), JWKSURL: getenv("OPERATOR_JWKS_URL", ""),
+	}
+	if cfg.Operators.Issuer != "" && cfg.Operators.JWKSURL == "" {
+		return Config{}, errors.New("config: OPERATOR_ISSUER is set but OPERATOR_JWKS_URL is not")
+	}
+	if cfg.DatabaseURL != "" && cfg.MasterKey == "" {
+		return Config{}, errors.New("config: WALLET_PROVIDER_DB_URL is set but WSCD_MASTER_KEY is not: the stored keys would be lost on restart")
+	}
+	return cfg, nil
 }
 
 // ListenAddr is the address the server listens on (ADDR, default :8080).

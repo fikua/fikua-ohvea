@@ -1,133 +1,136 @@
-// Package walletprovider implements Fikua Lab's role as an ARF Wallet
-// Provider: issuing Wallet Instance Attestations (WIA) for wallet
-// instances (Wallet Units), per the EUDI Wallet Architecture and
-// Reference Framework.
-//
-// ARF terminology note: a Wallet Unit Attestation (WUA) is the umbrella
-// concept covering two distinct attestation types a Wallet Provider
-// issues — the Wallet Instance Attestation (WIA, attesting to the
-// integrity of the wallet application instance) and a Key Attestation
-// (KA, attesting to the security of keys held in the wallet's secure
-// hardware). This service issues only the WIA half today; it does not
-// issue Key Attestations, so "WIA" — not the broader "WUA" — is the
-// accurate name for what it does. See README.md for the full ARF
-// reference.
-//
-// Ported from fikua-lab's Java fikua-wallet-provider module
-// (WalletProviderService/WalletProviderController), with one behavior
-// change: the signing key now lives in the Fikua DSS (via
-// pkg/cscclient) rather than a local PEM file — see
-// SigningKey's doc comment for why.
+// Package walletprovider is the wallet provider of Fikua Ohvea: it opens the
+// account of each wallet unit, keeps its credential keys (internal/wscd), signs
+// its Wallet Instance Attestations (WIA) and Key Attestations (KA) as TS3 says,
+// and revokes it.
 package walletprovider
 
 import (
+	"context"
 	"crypto"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math/big"
+	"slices"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
-	"github.com/lestrrat-go/jwx/v3/jwt"
+
+	"github.com/fikua/fikua-ohvea/internal/statuslist"
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/units"
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/wscd"
 )
 
-// WIAType is the JWS "typ" header value a Wallet Instance Attestation
-// carries (OpenID4VCI 1.0, Appendix E).
-const WIAType = "oauth-client-attestation+jwt"
+// Types of the attestations (OpenID4VCI 1.0, Appendices E and D.1).
+const (
+	WIAType = "oauth-client-attestation+jwt"
+	KAType  = "key-attestation+jwt"
+)
 
-// Service issues Wallet Instance Attestations.
+const (
+	// wiaLife: the wallet uses a WIA once, right after it gets it. TS3 §2.2.1.1
+	// asks for less than 24 hours.
+	wiaLife = time.Hour
+	kaLife  = 10 * time.Minute
+
+	// The status of a WIA and a KA is kept at least 31 days (TS3 §2.4.2). The
+	// issuer can ask for more, up to maxStatusPeriod.
+	minStatusPeriod = 32 * 24 * time.Hour
+	maxStatusPeriod = 800 * 24 * time.Hour
+
+	// listSize is the number of entries of each status list. TS3 §2.5.1 asks
+	// for 10,000 or more.
+	listSize = 1 << 20
+	listLife = 5 * time.Minute
+
+	ceremonyLife = 5 * time.Minute
+	// sessionIdle ends a session that nobody uses.
+	sessionIdle = 5 * time.Minute
+
+	maxBatch  = 50
+	maxKeys   = 2000
+	maxLength = 16 * 1024
+)
+
+// Config of a Service.
+type Config struct {
+	BaseURL string
+	// WalletURL is the client_id of the wallet and the origin of its passkeys.
+	WalletURL string
+	// WalletName identifies the wallet solution, as in the trusted list.
+	WalletName string
+	// RefusedVersions are wallet versions that get no attestation: the way to
+	// withdraw one with a vulnerability.
+	RefusedVersions []string
+}
+
+// Service is the wallet provider.
 type Service struct {
-	baseURL    string
-	signingKey *SigningKey
-	ttl        time.Duration
+	cfg      Config
+	key      *SigningKey
+	store    units.Store
+	device   wscd.Device
+	webauthn *webauthn.WebAuthn
+	now      func() time.Time
+
+	mu         sync.Mutex
+	ceremonies map[string]ceremony
+	sessions   map[string]session
+	lists      map[string]signedList
 }
 
-// NewService builds a Service. baseURL becomes the `iss` of every WIA it
-// issues; ttl is how long an issued WIA remains valid.
-func NewService(baseURL string, signingKey *SigningKey, ttl time.Duration) *Service {
-	return &Service{baseURL: baseURL, signingKey: signingKey, ttl: ttl}
+// ceremony is a passkey operation that waits for the answer of the person.
+type ceremony struct {
+	data    webauthn.SessionData
+	user    user
+	signs   []toSign // of a signature ceremony
+	expires time.Time
 }
 
-// IssueWIARequest is the wallet-facing request body for POST /issue-wia:
-// the wallet instance's own client id and the proof-of-possession public
-// key it wants bound into the attestation.
-type IssueWIARequest struct {
-	ClientID string          `json:"client_id"`
-	JWK      json.RawMessage `json:"jwk"`
+type toSign struct {
+	key    units.Key
+	digest []byte
 }
 
-// IssueWIAResult is the response body for POST /issue-wia.
-type IssueWIAResult struct {
-	WIA       string `json:"wia"`
-	ExpiresIn int64  `json:"expires_in"`
-	// KeyThumbprint is the RFC 7638 thumbprint of the bound key, for the
-	// audit event; never sent to the wallet.
-	KeyThumbprint string `json:"-"`
+type session struct {
+	unitID string
+	last   time.Time
 }
 
-// IssueWIA signs and returns a Wallet Instance Attestation for req.
-//
-// The WIA binds the wallet's own proof-of-possession key via `cnf.jwk`,
-// exactly as the Java service did: the wallet later signs a PoP JWT with
-// that same key's private half, and whoever checks the WIA can confirm
-// the PoP came from the same wallet instance this attestation was issued
-// to.
-func (s *Service) IssueWIA(req IssueWIARequest) (IssueWIAResult, error) {
-	if req.ClientID == "" {
-		return IssueWIAResult{}, &RequestError{Code: "missing_client_id"}
-	}
-	if len(req.JWK) == 0 {
-		return IssueWIAResult{}, &RequestError{Code: "missing_jwk"}
-	}
-
-	holderKey, err := jwk.ParseKey(req.JWK)
-	if err != nil {
-		return IssueWIAResult{}, &RequestError{Code: "invalid_jwk", Err: err}
-	}
-	holderKeyJSON, err := json.Marshal(holderKey)
-	if err != nil {
-		return IssueWIAResult{}, fmt.Errorf("walletprovider: re-encoding jwk: %w", err)
-	}
-	var holderKeyMap map[string]any
-	if err := json.Unmarshal(holderKeyJSON, &holderKeyMap); err != nil {
-		return IssueWIAResult{}, err
-	}
-
-	now := time.Now()
-	token, err := jwt.NewBuilder().
-		Issuer(s.baseURL).
-		Subject(req.ClientID).
-		IssuedAt(now).
-		Expiration(now.Add(s.ttl)).
-		Claim("cnf", map[string]any{"jwk": holderKeyMap}).
-		Build()
-	if err != nil {
-		return IssueWIAResult{}, err
-	}
-
-	headers, err := s.wiaHeaders()
-	if err != nil {
-		return IssueWIAResult{}, err
-	}
-	signed, err := jwt.Sign(token, jwt.WithKey(s.signingKey.Algorithm(), s.signingKey.Signer(), jws.WithProtectedHeaders(headers)))
-	if err != nil {
-		return IssueWIAResult{}, err
-	}
-
-	thumbprint, err := holderKey.Thumbprint(crypto.SHA256)
-	if err != nil {
-		return IssueWIAResult{}, err
-	}
-	return IssueWIAResult{WIA: string(signed), ExpiresIn: int64(s.ttl.Seconds()),
-		KeyThumbprint: base64.RawURLEncoding.EncodeToString(thumbprint)}, nil
+type signedList struct {
+	token string
+	until time.Time
 }
 
-// RequestError is a refused request: the wallet sent something wrong.
-// Every other error of IssueWIA is the provider's own (signing).
+// NewService returns a Service.
+func NewService(cfg Config, key *SigningKey, store units.Store, device wscd.Device) (*Service, error) {
+	_, host, ok := strings.Cut(cfg.WalletURL, "://")
+	if !ok {
+		return nil, fmt.Errorf("walletprovider: the wallet URL %q is not valid", cfg.WalletURL)
+	}
+	host, _, _ = strings.Cut(host, ":")
+	w, err := webauthn.New(&webauthn.Config{RPID: host, RPDisplayName: "Fikua Ohvea Wallet", RPOrigins: []string{cfg.WalletURL}})
+	if err != nil {
+		return nil, err
+	}
+	return &Service{cfg: cfg, key: key, store: store, device: device, webauthn: w, now: time.Now,
+		ceremonies: map[string]ceremony{}, sessions: map[string]session{}, lists: map[string]signedList{}}, nil
+}
+
+// RequestError is a refused request. Code is stable, and the wallet reads it.
 type RequestError struct {
-	Code string // stable: missing_client_id, missing_jwk, invalid_jwk
-	Err  error
+	Code string
+	// Reason of a wallet_revoked.
+	Reason string
+	Err    error
 }
 
 func (e *RequestError) Error() string {
@@ -139,42 +142,572 @@ func (e *RequestError) Error() string {
 
 func (e *RequestError) Unwrap() error { return e.Err }
 
-// AttestationStatus is the response body for GET /attestation/status.
-//
-// This is a mock, faithfully ported from the Java service: every issued
-// WIA reports "valid", with no real revocation tracking. A production
-// Wallet Provider would track issued attestations and their revocation
-// state; this lab service does not.
-type AttestationStatus struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
+func refused(code string, err error) error { return &RequestError{Code: code, Err: err} }
+
+// user is a unit for the WebAuthn library.
+type user struct{ units.Unit }
+
+func (u user) WebAuthnID() []byte          { return u.Handle }
+func (u user) WebAuthnName() string        { return "Fikua Ohvea Wallet" }
+func (u user) WebAuthnDisplayName() string { return "Fikua Ohvea Wallet" }
+func (u user) WebAuthnCredentials() []webauthn.Credential {
+	if len(u.Passkey.ID) == 0 {
+		return nil
+	}
+	return []webauthn.Credential{u.Passkey}
 }
 
-// Status returns the (mock) attestation status for id.
-func (s *Service) Status(id string) AttestationStatus {
-	return AttestationStatus{ID: id, Status: "valid"}
+func random(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b) // never fails (crypto/rand)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// wiaHeaders builds the JWS protected headers a WIA carries: the typ
-// wallets/issuers use to recognize this as a wallet attestation (not some
-// other JWT replayed here), the kid, and the x5c chain anchoring this
-// Wallet Provider's identity.
-func (s *Service) wiaHeaders() (jws.Headers, error) {
-	headers := jws.NewHeaders()
-	if err := headers.Set(jws.TypeKey, WIAType); err != nil {
-		return nil, err
+func hash(s string) []byte {
+	sum := sha256.Sum256([]byte(s))
+	return sum[:]
+}
+
+// Ceremony is what the wallet gives to the browser (navigator.credentials).
+type Ceremony struct {
+	ID      string `json:"id"`
+	Options any    `json:"options"`
+}
+
+func (s *Service) begin(c ceremony, options any) Ceremony {
+	now := s.now()
+	c.expires = now.Add(ceremonyLife)
+	id := random(24)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, old := range s.ceremonies {
+		if now.After(old.expires) {
+			delete(s.ceremonies, k)
+		}
 	}
-	if err := headers.Set(jws.KeyIDKey, s.signingKey.KID()); err != nil {
-		return nil, err
+	s.ceremonies[id] = c
+	return Ceremony{ID: id, Options: options}
+}
+
+// take returns a ceremony once.
+func (s *Service) take(id string) (ceremony, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.ceremonies[id]
+	delete(s.ceremonies, id)
+	if !ok || s.now().After(c.expires) {
+		return ceremony{}, refused("ceremony_expired", nil)
 	}
-	chain, err := s.signingKey.JOSEX5CChain()
+	return c, nil
+}
+
+func (s *Service) open(unitID string) string {
+	token := random(32)
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, old := range s.sessions {
+		if now.Sub(old.last) > sessionIdle {
+			delete(s.sessions, k)
+		}
+	}
+	s.sessions[string(hash(token))] = session{unitID: unitID, last: now}
+	return token
+}
+
+// Close ends a session.
+func (s *Service) Close(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sessions, string(hash(token)))
+}
+
+// unit returns the unit of a session that is alive.
+func (s *Service) unit(ctx context.Context, token string) (units.Unit, error) {
+	s.mu.Lock()
+	k := string(hash(token))
+	se, ok := s.sessions[k]
+	if ok && s.now().Sub(se.last) > sessionIdle {
+		delete(s.sessions, k)
+		ok = false
+	}
+	if ok {
+		se.last = s.now()
+		s.sessions[k] = se
+	}
+	s.mu.Unlock()
+	if !ok {
+		return units.Unit{}, refused("login_required", nil)
+	}
+	u, err := s.store.Unit(ctx, se.unitID)
+	if err != nil {
+		return units.Unit{}, err
+	}
+	return u, valid(u)
+}
+
+func valid(u units.Unit) error {
+	if u.Revoked() {
+		return &RequestError{Code: "wallet_revoked", Reason: u.RevokeReason}
+	}
+	return nil
+}
+
+// BeginAccount starts the activation of a wallet unit: it asks for a passkey.
+func (s *Service) BeginAccount() (Ceremony, error) {
+	handle := make([]byte, 32)
+	_, _ = rand.Read(handle)
+	u := user{units.Unit{ID: random(16), Handle: handle}}
+	options, data, err := s.webauthn.BeginRegistration(u, webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
+		ResidentKey: protocol.ResidentKeyRequirementRequired, UserVerification: protocol.VerificationRequired,
+	}))
+	if err != nil {
+		return Ceremony{}, err
+	}
+	return s.begin(ceremony{data: *data, user: u}, options), nil
+}
+
+// Account is what the wallet gets after its activation or a login.
+type Account struct {
+	Session string `json:"session"`
+	UnitID  string `json:"unit_id"`
+	// RevocationCode revokes the unit without it, for a lost device. It is
+	// shown once: the provider keeps only its hash.
+	RevocationCode string `json:"revocation_code,omitempty"`
+	ExpiresIn      int    `json:"expires_in"`
+}
+
+// FinishAccount checks the new passkey and opens the account.
+func (s *Service) FinishAccount(ctx context.Context, id string, answer []byte) (Account, error) {
+	c, err := s.take(id)
+	if err != nil {
+		return Account{}, err
+	}
+	parsed, err := protocol.ParseCredentialCreationResponseBytes(answer)
+	if err != nil {
+		return Account{}, refused("passkey_not_valid", err)
+	}
+	passkey, err := s.webauthn.CreateCredential(c.user, c.data, parsed)
+	if err != nil {
+		return Account{}, refused("passkey_not_valid", err)
+	}
+	u, now, code := c.user.Unit, s.now(), random(15)
+	u.Passkey, u.CodeHash, u.CreatedAt, u.LastSeen = *passkey, hash(code), now, now
+	if err := s.store.CreateUnit(ctx, u); err != nil {
+		return Account{}, err
+	}
+	return Account{Session: s.open(u.ID), UnitID: u.ID, RevocationCode: code, ExpiresIn: int(sessionIdle.Seconds())}, nil
+}
+
+// BeginLogin asks for any passkey of this wallet.
+func (s *Service) BeginLogin() (Ceremony, error) {
+	options, data, err := s.webauthn.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
+	if err != nil {
+		return Ceremony{}, err
+	}
+	return s.begin(ceremony{data: *data}, options), nil
+}
+
+// FinishLogin opens a session. A revoked unit gets wallet_revoked with the
+// reason: this is how the person knows it (VCR_10).
+func (s *Service) FinishLogin(ctx context.Context, id string, answer []byte) (Account, error) {
+	c, err := s.take(id)
+	if err != nil {
+		return Account{}, err
+	}
+	if len(c.signs) > 0 || len(c.data.UserID) > 0 {
+		return Account{}, refused("ceremony_expired", nil)
+	}
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(answer)
+	if err != nil {
+		return Account{}, refused("passkey_not_valid", err)
+	}
+	var found units.Unit
+	var storeErr error
+	_, passkey, err := s.webauthn.ValidatePasskeyLogin(func(_, handle []byte) (webauthn.User, error) {
+		found, storeErr = s.store.UnitByHandle(ctx, handle)
+		return user{found}, storeErr
+	}, c.data, parsed)
+	if storeErr != nil && !errors.Is(storeErr, units.ErrNotFound) {
+		return Account{}, storeErr
+	}
+	if errors.Is(storeErr, units.ErrNotFound) {
+		return Account{}, refused("account_unknown", storeErr)
+	}
+	if err != nil {
+		return Account{}, refused("passkey_not_valid", err)
+	}
+	if err := valid(found); err != nil {
+		return Account{}, err
+	}
+	if err := s.store.Seen(ctx, found.ID, *passkey, s.now()); err != nil {
+		return Account{}, err
+	}
+	return Account{Session: s.open(found.ID), UnitID: found.ID, ExpiresIn: int(sessionIdle.Seconds())}, nil
+}
+
+// WIARequest is the body of POST /issue-wia.
+type WIARequest struct {
+	ClientID string          `json:"client_id"`
+	JWK      json.RawMessage `json:"jwk"`
+	Version  string          `json:"wallet_version"`
+	// StatusPeriod is the preferred_client_status_period of the issuer.
+	StatusPeriod int64 `json:"status_period,omitempty"`
+}
+
+// WIA is a signed Wallet Instance Attestation.
+type WIA struct {
+	WIA       string `json:"wia"`
+	ExpiresIn int64  `json:"expires_in"`
+	// KeyThumbprint of the bound key, for the audit event only.
+	KeyThumbprint string `json:"-"`
+}
+
+// IssueWIA attests a wallet unit that has a session. The integrity check of a
+// web application is what a provider can see: the account is active, the person
+// has just used the passkey at the origin of the wallet, and this version is not
+// withdrawn.
+func (s *Service) IssueWIA(ctx context.Context, token string, req WIARequest) (WIA, error) {
+	u, err := s.unit(ctx, token)
+	if err != nil {
+		return WIA{}, err
+	}
+	if req.ClientID != s.cfg.WalletURL {
+		return WIA{}, refused("client_id_not_valid", nil)
+	}
+	if req.Version == "" || slices.Contains(s.cfg.RefusedVersions, req.Version) {
+		return WIA{}, refused("wallet_version_refused", nil)
+	}
+	holder, err := jwk.ParseKey(req.JWK)
+	if err != nil {
+		return WIA{}, refused("jwk_not_valid", err)
+	}
+	public, err := holder.PublicKey()
+	if err != nil || public.KeyType().String() != "EC" {
+		return WIA{}, refused("jwk_not_valid", err)
+	}
+	status, err := s.attest(ctx, units.ListWIA, u.ID, req.StatusPeriod)
+	if err != nil {
+		return WIA{}, err
+	}
+	now := s.now()
+	signed, err := s.sign(WIAType, map[string]any{
+		"iss": s.cfg.BaseURL, "sub": s.cfg.WalletURL, "iat": now.Unix(), "exp": now.Add(wiaLife).Unix(),
+		"cnf":         map[string]any{"jwk": public},
+		"wallet_name": s.cfg.WalletName, "wallet_version": req.Version, "wallet_link": s.cfg.WalletURL,
+		"wallet_solution_certification_information": s.certification(),
+		"client_status": status,
+	})
+	if err != nil {
+		return WIA{}, err
+	}
+	thumbprint, err := public.Thumbprint(crypto.SHA256)
+	if err != nil {
+		return WIA{}, err
+	}
+	return WIA{WIA: signed, ExpiresIn: int64(wiaLife.Seconds()), KeyThumbprint: base64.RawURLEncoding.EncodeToString(thumbprint)}, nil
+}
+
+// certification is the page that says that neither the wallet nor its key
+// storage is certified.
+func (s *Service) certification() string { return s.cfg.BaseURL + "/wallet-provider/certification" }
+
+// attest takes a new index of a list for a unit, and returns the status object.
+func (s *Service) attest(ctx context.Context, list, unitID string, seconds int64) (map[string]any, error) {
+	period := min(max(time.Duration(min(seconds, int64(maxStatusPeriod/time.Second)))*time.Second+time.Hour, minStatusPeriod), maxStatusPeriod)
+	now := s.now()
+	for range 10 {
+		n, err := rand.Int(rand.Reader, big.NewInt(listSize))
+		if err != nil {
+			return nil, err
+		}
+		err = s.store.AddAttestation(ctx, units.Attestation{List: list, Index: n.Int64(), UnitID: unitID, At: now, Until: now.Add(period)})
+		if errors.Is(err, units.ErrTaken) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"status": map[string]any{"status_list": map[string]any{"idx": n.Int64(), "uri": s.listURI(list)}},
+			"exp":    now.Add(period).Unix(),
+		}, nil
+	}
+	return nil, errors.New("walletprovider: no free index in the status list")
+}
+
+func (s *Service) listURI(list string) string {
+	return s.cfg.BaseURL + "/wallet-provider/status-lists/" + list
+}
+
+// KeysRequest is the body of POST /keys.
+type KeysRequest struct {
+	Count int    `json:"count"`
+	Nonce string `json:"nonce"`
+	// StatusPeriod is the preferred_key_storage_status_period of the issuer.
+	StatusPeriod int64 `json:"status_period,omitempty"`
+}
+
+// NewKey is a key of the unit.
+type NewKey struct {
+	ID  string  `json:"id"`
+	JWK jwk.Key `json:"jwk"`
+}
+
+// Keys are new keys and the attestation of all of them.
+type Keys struct {
+	Keys           []NewKey `json:"keys"`
+	KeyAttestation string   `json:"key_attestation"`
+}
+
+// CreateKeys makes keys in the WSCD and attests them. A key is only in one KA.
+func (s *Service) CreateKeys(ctx context.Context, token string, req KeysRequest) (Keys, error) {
+	u, err := s.unit(ctx, token)
+	if err != nil {
+		return Keys{}, err
+	}
+	if req.Count < 1 || req.Count > maxBatch || req.Nonce == "" || len(req.Nonce) > 1024 {
+		return Keys{}, refused("request_not_valid", nil)
+	}
+	have, err := s.store.CountKeys(ctx, u.ID)
+	if err != nil {
+		return Keys{}, err
+	}
+	if have+req.Count > maxKeys {
+		return Keys{}, refused("too_many_keys", nil)
+	}
+	out := Keys{Keys: make([]NewKey, req.Count)}
+	stored := make([]units.Key, req.Count)
+	attested := make([]jwk.Key, req.Count)
+	for i := range out.Keys {
+		public, sealed, err := s.device.Create(u.ID)
+		if err != nil {
+			return Keys{}, err
+		}
+		key, err := jwk.Import(public)
+		if err != nil {
+			return Keys{}, err
+		}
+		if err := key.Set(jwk.AlgorithmKey, s.key.Algorithm()); err != nil {
+			return Keys{}, err
+		}
+		id := random(16)
+		out.Keys[i], stored[i], attested[i] = NewKey{ID: id, JWK: key}, units.Key{ID: id, UnitID: u.ID, Sealed: sealed}, key
+	}
+	status, err := s.attest(ctx, units.ListKA, u.ID, req.StatusPeriod)
+	if err != nil {
+		return Keys{}, err
+	}
+	now := s.now()
+	out.KeyAttestation, err = s.sign(KAType, map[string]any{
+		"iat": now.Unix(), "exp": now.Add(kaLife).Unix(), "nonce": req.Nonce, "attested_keys": attested,
+		// Software keys and a passkey: the lowest level is the true one.
+		"key_storage": []string{"iso_18045_basic"}, "user_authentication": []string{"iso_18045_basic"},
+		"certification": s.certification(), "key_storage_status": status,
+	})
+	if err != nil {
+		return Keys{}, err
+	}
+	return out, s.store.AddKeys(ctx, stored)
+}
+
+// DeleteKeys destroys keys of the unit.
+func (s *Service) DeleteKeys(ctx context.Context, token string, ids []string) error {
+	u, err := s.unit(ctx, token)
+	if err != nil {
+		return err
+	}
+	return s.store.DeleteKeys(ctx, u.ID, ids)
+}
+
+// SignItem is something to sign (base64url) with a key of the unit.
+type SignItem struct {
+	KeyID  string `json:"key_id"`
+	Digest string `json:"digest"`
+}
+
+// BeginSign asks the person to confirm these signatures with the passkey: the
+// WSCD never signs without it (RPA_08, WIAM_15).
+func (s *Service) BeginSign(ctx context.Context, token string, items []SignItem) (Ceremony, error) {
+	u, err := s.unit(ctx, token)
+	if err != nil {
+		return Ceremony{}, err
+	}
+	if len(items) == 0 || len(items) > maxBatch {
+		return Ceremony{}, refused("request_not_valid", nil)
+	}
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = item.KeyID
+	}
+	keys, err := s.store.Keys(ctx, u.ID, ids)
+	if errors.Is(err, units.ErrNotFound) {
+		return Ceremony{}, refused("key_unknown", err)
+	}
+	if err != nil {
+		return Ceremony{}, err
+	}
+	signs := make([]toSign, len(items))
+	for i, item := range items {
+		digest, err := base64.RawURLEncoding.DecodeString(item.Digest)
+		if err != nil || len(digest) != sha256.Size {
+			return Ceremony{}, refused("request_not_valid", err)
+		}
+		signs[i] = toSign{key: keys[i], digest: digest}
+	}
+	options, data, err := s.webauthn.BeginLogin(user{u}, webauthn.WithUserVerification(protocol.VerificationRequired))
+	if err != nil {
+		return Ceremony{}, err
+	}
+	return s.begin(ceremony{data: *data, user: user{u}, signs: signs}, options), nil
+}
+
+// FinishSign checks the passkey and signs. The signatures are in the order of
+// the items (ES256, base64url).
+func (s *Service) FinishSign(ctx context.Context, token, id string, answer []byte) ([]string, error) {
+	u, err := s.unit(ctx, token)
 	if err != nil {
 		return nil, err
 	}
-	if chain != nil {
-		if err := headers.Set(jws.X509CertChainKey, chain); err != nil {
+	c, err := s.take(id)
+	if err != nil {
+		return nil, err
+	}
+	if len(c.signs) == 0 || c.user.ID != u.ID {
+		return nil, refused("ceremony_expired", nil)
+	}
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(answer)
+	if err != nil {
+		return nil, refused("passkey_not_valid", err)
+	}
+	passkey, err := s.webauthn.ValidateLogin(user{u}, c.data, parsed)
+	if err != nil {
+		return nil, refused("passkey_not_valid", err)
+	}
+	if err := s.store.Seen(ctx, u.ID, *passkey, s.now()); err != nil {
+		return nil, err
+	}
+	out := make([]string, len(c.signs))
+	for i, item := range c.signs {
+		signature, err := s.device.Sign(u.ID, item.key.Sealed, item.digest)
+		if err != nil {
 			return nil, err
 		}
+		out[i] = base64.RawURLEncoding.EncodeToString(signature)
 	}
-	return headers, nil
+	return out, nil
+}
+
+// Reasons of a revocation.
+const (
+	ReasonUser     = "user"     // the person asked for it
+	ReasonOperator = "operator" // the provider: a vulnerability, a misuse
+)
+
+// RevokeOwn revokes the unit of a session: the person stops using this wallet.
+func (s *Service) RevokeOwn(ctx context.Context, token string) (string, error) {
+	u, err := s.unit(ctx, token)
+	if err != nil {
+		return "", err
+	}
+	s.Close(token)
+	return u.ID, s.Revoke(ctx, u.ID, ReasonUser)
+}
+
+// RevokeWithCode revokes the unit of a lost device.
+func (s *Service) RevokeWithCode(ctx context.Context, code string) (string, error) {
+	u, err := s.store.UnitByCode(ctx, hash(strings.TrimSpace(code)))
+	if errors.Is(err, units.ErrNotFound) {
+		return "", refused("code_not_valid", nil)
+	}
+	if err != nil {
+		return "", err
+	}
+	return u.ID, s.Revoke(ctx, u.ID, ReasonUser)
+}
+
+// Revoke revokes a unit: its attestations, and its keys for ever.
+func (s *Service) Revoke(ctx context.Context, unitID, reason string) error {
+	err := s.store.Revoke(ctx, unitID, reason, s.now())
+	if errors.Is(err, units.ErrNotFound) {
+		return refused("unit_unknown", err)
+	}
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	clear(s.lists) // the next reader gets the new state
+	s.mu.Unlock()
+	return nil
+}
+
+// UnitSummary is a unit for the operator: no key, no passkey.
+type UnitSummary struct {
+	ID           string     `json:"id"`
+	CreatedAt    time.Time  `json:"created_at"`
+	LastSeen     time.Time  `json:"last_seen"`
+	RevokedAt    *time.Time `json:"revoked_at,omitempty"`
+	RevokeReason string     `json:"revoke_reason,omitempty"`
+}
+
+// Units are all the units, for the operator.
+func (s *Service) Units(ctx context.Context) ([]UnitSummary, error) {
+	all, err := s.store.Units(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]UnitSummary, len(all))
+	for i, u := range all {
+		out[i] = UnitSummary{ID: u.ID, CreatedAt: u.CreatedAt, LastSeen: u.LastSeen, RevokeReason: u.RevokeReason}
+		if u.Revoked() {
+			out[i].RevokedAt = &u.RevokedAt
+		}
+	}
+	return out, nil
+}
+
+// StatusList returns a signed status list.
+func (s *Service) StatusList(ctx context.Context, list string) (string, error) {
+	if list != units.ListWIA && list != units.ListKA {
+		return "", refused("list_unknown", nil)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if kept, ok := s.lists[list]; ok && s.now().Before(kept.until) {
+		return kept.token, nil
+	}
+	revoked, err := s.store.RevokedIn(ctx, list, s.now())
+	if err != nil {
+		return "", err
+	}
+	entries := make(map[int64]uint8, len(revoked))
+	for _, idx := range revoked {
+		entries[idx] = 1
+	}
+	token, err := statuslist.Build(entries, listSize, s.listURI(list), s.key)
+	if err != nil {
+		return "", err
+	}
+	s.lists[list] = signedList{token: token, until: s.now().Add(listLife)}
+	return token, nil
+}
+
+// sign returns claims as a JWT of type typ, with the certificate of the provider.
+func (s *Service) sign(typ string, claims map[string]any) (string, error) {
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+	headers := jws.NewHeaders()
+	chain, err := s.key.JOSEX5CChain()
+	if err != nil {
+		return "", err
+	}
+	for name, value := range map[string]any{jws.TypeKey: typ, jws.KeyIDKey: s.key.KID(), jws.X509CertChainKey: chain} {
+		if err := headers.Set(name, value); err != nil {
+			return "", err
+		}
+	}
+	signed, err := jws.Sign(payload, jws.WithKey(s.key.Algorithm(), s.key.Signer(), jws.WithProtectedHeaders(headers)))
+	return string(signed), err
 }

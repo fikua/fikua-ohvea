@@ -1,5 +1,5 @@
 // Command wallet-attestations runs Fikua Lab's ARF Wallet Provider role:
-// issuing Wallet Instance Attestations (WIA) for EUDI Wallet instances.
+// the accounts, keys, attestations and revocation of its wallet units.
 package main
 
 import (
@@ -10,11 +10,14 @@ import (
 	"time"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
+	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
 	"github.com/fikua/fikua-ohvea/internal/platform/telemetry"
 	cscclient "github.com/fikua/fikua-ohvea/pkg/cscclient"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/config"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/httpapi"
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/units"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/walletprovider"
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/wscd"
 )
 
 func main() {
@@ -27,7 +30,10 @@ func main() {
 	}
 	defer func() { _ = shutdownTelemetry(context.Background()) }()
 
-	cfg := config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		telemetry.Fatal("configuration not valid", "startup.config", err)
+	}
 
 	signingKey, err := loadSigningKey(cfg)
 	if err != nil {
@@ -35,15 +41,49 @@ func main() {
 	}
 	slog.Info("wallet attestation signing key loaded", "kid", signingKey.KID())
 
-	service := walletprovider.NewService(cfg.BaseURL, signingKey, cfg.WIATTL)
+	store, checks, err := openStore(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		telemetry.Fatal("wallet units not available", "startup.database", err)
+	}
+	master, err := wscd.ParseMaster(cfg.MasterKey)
+	if err != nil {
+		telemetry.Fatal("WSCD_MASTER_KEY is not base64", "startup.wscd", err)
+	}
+	device, err := wscd.NewSoftware(master)
+	if err != nil {
+		telemetry.Fatal("key storage not opened", "startup.wscd", err)
+	}
+	service, err := walletprovider.NewService(walletprovider.Config{
+		BaseURL: cfg.BaseURL, WalletURL: cfg.WalletURL, WalletName: cfg.WalletName, RefusedVersions: cfg.RefusedVersions,
+	}, signingKey, store, device)
+	if err != nil {
+		telemetry.Fatal("wallet provider not started", "startup.service", err)
+	}
+	guard := operatorauth.Closed
+	if cfg.Operators.Issuer != "" {
+		cfg.Operators.HTTPClient = telemetry.HTTPClient(10 * time.Second)
+		guard = operatorauth.New(cfg.Operators).Wrap
+	}
 
 	mux := http.NewServeMux()
-	httpapi.NewHandler(service).Routes(mux)
+	httpapi.NewHandler(service, guard, checks).Routes(mux)
 
-	slog.Info("listening", "addr", cfg.Addr, "iss", cfg.BaseURL)
-	if err := http.ListenAndServe(cfg.Addr, telemetry.HTTPHandler(httpapi.WithCORS(mux))); err != nil {
+	slog.Info("listening", "addr", cfg.Addr, "iss", cfg.BaseURL, "wallet", cfg.WalletURL)
+	if err := http.ListenAndServe(cfg.Addr, telemetry.HTTPHandler(httpapi.WithCORS(mux, cfg.WalletURL))); err != nil {
 		telemetry.Fatal("server stopped", "server.stopped", err)
 	}
+}
+
+func openStore(ctx context.Context, url string) (units.Store, map[string]health.Check, error) {
+	if url == "" {
+		slog.Warn("no WALLET_PROVIDER_DB_URL: the wallet units are lost on restart")
+		return units.NewMemory(), nil, nil
+	}
+	store, err := units.OpenPostgres(ctx, url)
+	if err != nil {
+		return nil, nil, err
+	}
+	return store, map[string]health.Check{"postgres:connection": store.Ping}, nil
 }
 
 // loadSigningKey builds the WIA signing key via the Fikua DSS's CSC API.
