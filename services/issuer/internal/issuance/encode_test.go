@@ -267,3 +267,20 @@ func TestASchemeSignsWithItsOwnSigner(t *testing.T) {
 		t.Errorf("signing keys = %v", keys)
 	}
 }
+
+// Two formats are two credentials: with the same entry in the status list, two
+// verifiers could know that they saw the same person.
+func TestEachFormatHasItsOwnStatus(t *testing.T) {
+	s, _ := statusService(t)
+	def := pidScheme()
+	def.Rulebook.Revocation = "attestation_status_list"
+	res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err1 := s.allocateStatus(def, res.IssuanceID)
+	second, err2 := s.allocateStatus(def, res.IssuanceID)
+	if err1 != nil || err2 != nil || first.idx == second.idx {
+		t.Errorf("%+v and %+v, %v, %v", first, second, err1, err2)
+	}
+}

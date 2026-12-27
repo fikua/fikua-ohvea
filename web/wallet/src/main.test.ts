@@ -3,11 +3,11 @@
 import { readFileSync } from 'node:fs';
 import { compactDecrypt, exportJWK, generateKeyPair, jwtVerify, type JWK } from 'jose';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PENDING_OFFER_KEY, PENDING_PRESENTATION_KEY, PRE_AUTH_GRANT, SESSION_KEY } from './constants';
+import { AUTH_FLOW_KEY, ISSUER_BASE, PENDING_OFFER_KEY, PENDING_PRESENTATION_KEY, PRE_AUTH_GRANT, SESSION_KEY } from './constants';
 import { exportPublicJwk } from './crypto';
 import { _resetDbForTest, getAllActivity, getAllCredentials, saveCredential } from './storage';
 import { hide, hideElement, issuer, sdJwt, signedMdoc, signedSdJwt, statusListToken, type Issuer } from './test/credentials';
-import type { DcqlQuery, StoredCredential } from './types';
+import type { AuthFlowState, DcqlQuery, StoredCredential } from './types';
 import { base64urlDecodeJson } from './utils';
 
 let request: Record<string, unknown>;
@@ -27,6 +27,7 @@ beforeEach(async () => {
     posted.mockReset();
     indexedDB = new IDBFactory();
     _resetDbForTest();
+    sessionStorage.clear();
     localStorage.setItem('ohvea-lang', 'en');
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {} }));
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -168,9 +169,13 @@ describe('a credential that can no longer be used', () => {
 });
 
 describe('receiving a credential', () => {
+    const base = ISSUER_BASE;
+    const offerOf = (configIds: string[], grants: object) => async () => sessionStorage.setItem(PENDING_OFFER_KEY,
+        JSON.stringify({ credential_issuer: base, credential_configuration_ids: configIds, grants }));
+    // What the wallet keeps while the person is at the issuer.
+    const started = () => JSON.parse(sessionStorage.getItem(AUTH_FLOW_KEY) ?? 'null') as AuthFlowState | null;
     // An issuer that answers with a credential for the key that make() chooses.
-    async function receive(make: (holder: JsonWebKey, configId: string) => Promise<string>, configIds = ['pid']) {
-        const base = 'https://issuer.test';
+    async function receive(make: (holder: JsonWebKey, configId: string) => Promise<string>, configIds = ['pid'], start = offerOf(configIds, { [PRE_AUTH_GRANT]: { 'pre-authorized_code': 'c' } })) {
         const answers: Record<string, (init: RequestInit) => unknown> = {
             '/.well-known/openid-credential-issuer': () => ({
                 credential_issuer: base, credential_endpoint: base + '/credential', nonce_endpoint: base + '/nonce',
@@ -181,7 +186,7 @@ describe('receiving a credential', () => {
                     old: { format: 'jwt_vc_json', scope: 'pid' },
                 },
             }),
-            '/.well-known/oauth-authorization-server': () => ({ issuer: base, token_endpoint: base + '/token' }),
+            '/.well-known/oauth-authorization-server': () => ({ issuer: base, token_endpoint: base + '/token', authorization_endpoint: 'about:blank' }),
             '/token': () => ({ access_token: 'at', token_type: 'Bearer' }),
             '/nonce': () => ({ c_nonce: 'a-nonce-of-the-issuer' }),
             '/credential': async init => {
@@ -194,11 +199,9 @@ describe('receiving a credential', () => {
         vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) =>
             new Response(JSON.stringify(await answers[url.replace(base, '')](init))));
         sessionStorage.setItem(SESSION_KEY, '1');
-        sessionStorage.setItem(PENDING_OFFER_KEY, JSON.stringify({
-            credential_issuer: base, credential_configuration_ids: configIds, grants: { [PRE_AUTH_GRANT]: { 'pre-authorized_code': 'c' } },
-        }));
+        await start();
         await import('./main');
-        await vi.waitFor(() => { if (!visible('flow-consent') && !visible('flow-error')) throw new Error('waiting'); });
+        await vi.waitFor(() => { if (!visible('flow-consent') && !visible('flow-error') && !started()) throw new Error('waiting'); });
     }
 
     it('stores it when it is correct and the person accepts', async () => {
@@ -225,6 +228,35 @@ describe('receiving a credential', () => {
         expect(stored.map(c => c.format).sort()).toEqual(['dc+sd-jwt', 'mso_mdoc']);
         const keys = await Promise.all(stored.map(c => exportPublicJwk(c.holderKey)));
         expect(keys[0].x).not.toBe(keys[1].x);
+    });
+
+    // The issuer of Ohvea uses this grant: the person goes to its page and comes back.
+    it('asks for every format also when the person goes to the page of the issuer', async () => {
+        const make = both(await issuer());
+        await receive(make, ['pid', 'pid.mdoc'], offerOf(['pid', 'pid.mdoc'], { authorization_code: { issuer_state: 's' } }));
+        const flow = started()!;
+        expect(flow.configIds).toEqual(['pid', 'pid.mdoc']);
+
+        vi.resetModules();
+        window.history.replaceState({}, '', '/?' + new URLSearchParams({ code: 'c', state: flow.state, iss: base }));
+        await import('./main');
+        await vi.waitFor(() => { if (!visible('flow-consent')) throw new Error('waiting'); });
+        $('btn-consent-accept').click();
+        await vi.waitFor(() => expect(posted.mock.calls).toEqual([['credential_accepted'], ['credential_accepted']]));
+        expect((await getAllCredentials()).map(c => c.format).sort()).toEqual(['dc+sd-jwt', 'mso_mdoc']);
+    });
+
+    it('asks for every format when the person adds a credential', async () => {
+        HTMLDialogElement.prototype.showModal ??= () => {};
+        HTMLDialogElement.prototype.close ??= () => {};
+        await receive(both(await issuer()), [], async () => {
+            setTimeout(async () => {
+                await vi.waitFor(() => { if (!visible('screen-wallet')) throw new Error('waiting'); });
+                $('btn-add-credential').click();
+                await vi.waitFor(() => (document.querySelector('.add-credential-item') as HTMLElement).click());
+            });
+        });
+        expect(started()!.configIds).toEqual(['pid', 'pid.mdoc']);
     });
 
     it('stores none when the person declines', async () => {

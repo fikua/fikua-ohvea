@@ -31,11 +31,16 @@ const (
 type SubjectDataPurger interface {
 	// PurgeSubjectData empties the data of the records issued before
 	// issuedBefore and of any record created before createdBefore, and
-	// deletes the records created before createdBefore that never became a
-	// credential. An issued record stays, without data: it ties a credential
-	// to its status list entry, to revoke it. It returns how many records
-	// lost their data.
+	// deletes the records created before createdBefore that have no status
+	// list entry. A record with an entry stays, without data: it ties a
+	// credential to its entry, to revoke it. It returns how many records lost
+	// their data.
 	PurgeSubjectData(ctx context.Context, issuedBefore, createdBefore time.Time) (int64, error)
+	// PurgeExpiredStatuses deletes the status list entries of the credentials
+	// that expired before now, and the records left without any: nobody asks
+	// for the status of an expired credential (ARF 3.0 ISSU_35b). It returns
+	// how many entries it deleted.
+	PurgeExpiredStatuses(ctx context.Context, now time.Time) (int64, error)
 }
 
 // PurgeLoop purges at once and then every purgeInterval, until ctx ends.
@@ -60,5 +65,13 @@ func purge(ctx context.Context, store SubjectDataPurger, now time.Time) {
 	}
 	if n > 0 {
 		slog.InfoContext(ctx, "subject data purged", "records", n)
+	}
+	n, err = store.PurgeExpiredStatuses(ctx, now)
+	if err != nil {
+		slog.ErrorContext(ctx, "expired statuses not purged", telemetry.ErrorAttrs("retention.purge", err)...)
+		return
+	}
+	if n > 0 {
+		slog.InfoContext(ctx, "expired statuses purged", "entries", n)
 	}
 }
