@@ -37,8 +37,12 @@
 package oidcclients
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"fmt"
 	"os"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 )
@@ -125,12 +129,27 @@ type CredentialScope struct {
 	// session.VerificationSession.SubjectID) — not an omission to fill in
 	// later.
 	Claims []string `yaml:"claims"`
+
+	// IntendedUse is the use of the register that this scope is for. The
+	// Verifier refuses a scope that asks for more than its use has.
+	IntendedUse string `yaml:"intended_use"`
+}
+
+// APIClient is an application of this entity that asks for presentations
+// through the API of the Verifier.
+type APIClient struct {
+	ClientID string `yaml:"client_id"`
+	// SecretSHA256 is the SHA-256 of the secret, in hexadecimal. The secret has
+	// to be random (32 bytes): a hash without salt is enough then.
+	SecretSHA256 string   `yaml:"secret_sha256"`
+	IntendedUses []string `yaml:"intended_uses"`
 }
 
 // Registry looks up registered clients and credential scopes.
 type Registry struct {
 	clients          map[string]Client
 	credentialScopes map[string]CredentialScope
+	apiClients       map[string]APIClient
 }
 
 // Load reads and validates the client registry from a YAML file shaped
@@ -147,6 +166,7 @@ func Load(path string) (*Registry, error) {
 	var doc struct {
 		Clients          []Client          `yaml:"clients"`
 		CredentialScopes []CredentialScope `yaml:"credential_scopes"`
+		APIClients       []APIClient       `yaml:"api_clients"`
 	}
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("oidcclients: parsing %s: %w", path, err)
@@ -177,7 +197,18 @@ func Load(path string) (*Registry, error) {
 		credentialScopes[cs.Name] = cs
 	}
 
-	return &Registry{clients: clients, credentialScopes: credentialScopes}, nil
+	apiClients := make(map[string]APIClient, len(doc.APIClients))
+	for _, c := range doc.APIClients {
+		if hash, err := hex.DecodeString(c.SecretSHA256); c.ClientID == "" || err != nil || len(hash) != sha256.Size || len(c.IntendedUses) == 0 {
+			return nil, fmt.Errorf("oidcclients: API client %q needs client_id, secret_sha256 (64 hexadecimal digits) and intended_uses", c.ClientID)
+		}
+		if _, dup := apiClients[c.ClientID]; dup {
+			return nil, fmt.Errorf("oidcclients: duplicate API client %q", c.ClientID)
+		}
+		apiClients[c.ClientID] = c
+	}
+
+	return &Registry{clients: clients, credentialScopes: credentialScopes, apiClients: apiClients}, nil
 }
 
 func validateClient(c Client) error {
@@ -261,4 +292,29 @@ func (r *Registry) ResolveCredentialScope(scopes []string) (CredentialScope, boo
 func (r *Registry) IsCredentialScope(scope string) bool {
 	_, ok := r.credentialScopes[scope]
 	return ok
+}
+
+// AuthenticateAPI says whether secret is the one of an API client, and whether
+// that client has intendedUse.
+func (r *Registry) AuthenticateAPI(clientID, secret, intendedUse string) (known, allowed bool) {
+	c, ok := r.apiClients[clientID]
+	hash := sha256.Sum256([]byte(secret))
+	want, _ := hex.DecodeString(c.SecretSHA256) // Load checked it
+	if subtle.ConstantTimeCompare(hash[:], want) != 1 || !ok {
+		return false, false
+	}
+	return true, slices.Contains(c.IntendedUses, intendedUse)
+}
+
+// ScopesWithoutUse are the credential scopes that name no intended use: a
+// registered Verifier cannot serve them.
+func (r *Registry) ScopesWithoutUse() []string {
+	var out []string
+	for name, scope := range r.credentialScopes {
+		if scope.IntendedUse == "" {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

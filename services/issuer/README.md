@@ -42,6 +42,9 @@ wallet's first proof-JWT nonce) and `client_id`.
 | `ADDR` | `:8080` | listen address |
 | `FIKUA_BASE_URL` | `https://ohvea-issuer.fikua.com` | Credential Issuer identifier **and** authorization server identifier (`iss`/`aud` of access tokens) |
 | `FIKUA_CERTS_DIR` | `./certs` | `as-key.pem` (required: access-token key, EC P-256), `issuer-cert.pem` + `issuer-key.pem` (credential signing key when `FIKUA_DSS_URL` is unset) |
+| `FIKUA_CERTS_DIR`/`access-key.pem`, `access-cert.pem` | *(absent)* | the access certificate (WRPAC) of the issuer: it signs the metadata for a wallet that asks for `application/jwt`. Its DNS SAN must be the host of `FIKUA_BASE_URL` |
+| `FIKUA_REGISTRATIONS` | *(unset)* | the services of this issuer in the register, `<identifier>/<service>,...`. Their registration certificates go in `issuer_info`. One issuer is one provider: another provider needs its own instance, with its access certificate |
+| `FIKUA_REGISTRAR_URL` | `https://ohvea-registrar.fikua.com` | that register |
 | `FIKUA_WALLET_PROVIDERS_LIST_URL` | `https://ohvea-trust.fikua.com/lote/wallet-providers` | the trusted list (LoTE) of Wallet Providers. The issuer accepts a wallet attestation (WIA) only when the list names its signer. Without a valid list it answers 503 |
 | `FIKUA_LIST_SIGNER_FILE` | *(unset)* | PEM certificate that signs the trusted lists. Unset: the signer of the Ohvea sandbox lists, built in |
 | `FIKUA_TEST_WALLET_PROVIDERS_FILE` | *(unset)* | PEM file of Wallet Providers accepted besides the list, for conformance tests and local development only. Who has one of those keys can attest any wallet |

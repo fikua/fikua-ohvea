@@ -44,7 +44,7 @@ func singleCredentialRequest() []CredentialRequest {
 func TestCreateSessionAndGetRequestObjectSingleCredential(t *testing.T) {
 	svc := newTestService(t)
 
-	result, err := svc.CreateSession(CreateSessionRequest{Credentials: singleCredentialRequest()})
+	result, err := svc.CreateSession(context.Background(), CreateSessionRequest{Credentials: singleCredentialRequest()})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestCreateSessionAndGetRequestObjectSingleCredential(t *testing.T) {
 
 func TestCreateSessionRejectsNoCredentials(t *testing.T) {
 	svc := newTestService(t)
-	if _, err := svc.CreateSession(CreateSessionRequest{}); err == nil {
+	if _, err := svc.CreateSession(context.Background(), CreateSessionRequest{}); err == nil {
 		t.Fatal("expected an error when no credentials are requested")
 	}
 }
@@ -81,7 +81,7 @@ func TestGetRequestObjectUnknownSessionFails(t *testing.T) {
 // single-credential counterpart of createMultiCredentialSession.
 func createSingleCredentialSession(t *testing.T, svc *Service) (CreateSessionResult, string) {
 	t.Helper()
-	created, err := svc.CreateSession(CreateSessionRequest{Credentials: singleCredentialRequest()})
+	created, err := svc.CreateSession(context.Background(), CreateSessionRequest{Credentials: singleCredentialRequest()})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -157,7 +157,7 @@ func pidAndPadroCredentials() []CredentialRequest {
 // session's own nonce (needed to build a matching KB-JWT).
 func createMultiCredentialSession(t *testing.T, svc *Service) (CreateSessionResult, string) {
 	t.Helper()
-	created, err := svc.CreateSession(CreateSessionRequest{Credentials: pidAndPadroCredentials()})
+	created, err := svc.CreateSession(context.Background(), CreateSessionRequest{Credentials: pidAndPadroCredentials()})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -274,7 +274,7 @@ func TestHandleResponseWrongStateFails(t *testing.T) {
 
 func TestHandleResponseMissingVPTokenFails(t *testing.T) {
 	svc := newTestService(t)
-	created, err := svc.CreateSession(CreateSessionRequest{Credentials: singleCredentialRequest()})
+	created, err := svc.CreateSession(context.Background(), CreateSessionRequest{Credentials: singleCredentialRequest()})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestHandleResponseMissingVPTokenFails(t *testing.T) {
 
 func TestGetResultPendingBeforePresentation(t *testing.T) {
 	svc := newTestService(t)
-	created, err := svc.CreateSession(CreateSessionRequest{Credentials: singleCredentialRequest()})
+	created, err := svc.CreateSession(context.Background(), CreateSessionRequest{Credentials: singleCredentialRequest()})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestInternalSessionResultHasNoClaims(t *testing.T) {
 	issuer := newTestIssuerKey(t)
 	holderPriv, holderPub := testHolderKey(t)
 
-	created, err := svc.CreateSession(CreateSessionRequest{Credentials: singleCredentialRequest(), Internal: true})
+	created, err := svc.CreateSession(context.Background(), CreateSessionRequest{Credentials: singleCredentialRequest(), Internal: true})
 	if err != nil {
 		t.Fatal(err)
 	}

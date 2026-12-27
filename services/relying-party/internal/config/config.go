@@ -41,6 +41,15 @@ type Config struct {
 	// (FIKUA_WALLET_URL, e.g. https://ohvea-wallet.fikua.com). The bridge's
 	// login page links to it; empty: only the openid4vp:// link.
 	WalletURL string
+	// Registration is this service in the register of wallet-relying parties,
+	// as <identifier>/<service> (FIKUA_REGISTRATION): the ones of its access
+	// certificate. With it, every request names a registered intended use and
+	// carries its certificate, and the API takes only the api_clients of
+	// OIDCClientsPath. Empty: none of that, for local runs and the conformance
+	// tests.
+	Registration string
+	// RegistrarURL is that register (FIKUA_REGISTRAR_URL).
+	RegistrarURL string
 	// RegistryURL is the catalogue of attestations: it names the trusted
 	// list of every credential type (FIKUA_REGISTRY_URL).
 	RegistryURL string
@@ -63,6 +72,8 @@ func Load() Config {
 		VerifierBaseURL: getenv("FIKUA_VERIFIER_BASE_URL", getenv("FIKUA_BASE_URL", "https://ohvea-relying-party.fikua.com")),
 		OIDCClientsPath: getenv("OIDC_CLIENTS_PATH", ""),
 		WalletURL:       getenv("FIKUA_WALLET_URL", ""),
+		Registration:    getenv("FIKUA_REGISTRATION", ""),
+		RegistrarURL:    getenv("FIKUA_REGISTRAR_URL", "https://ohvea-registrar.fikua.com"),
 		RegistryURL:     getenv("FIKUA_REGISTRY_URL", "https://ohvea-attestation-registry.fikua.com"),
 		ListSignerFile:  getenv("FIKUA_LIST_SIGNER_FILE", ""),
 		TestIssuersFile: getenv("FIKUA_TEST_ISSUERS_FILE", ""),

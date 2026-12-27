@@ -30,6 +30,7 @@ type authorizationRequest struct {
 	ClientMetadata map[string]any    `json:"client_metadata"`
 	Audience       string            `json:"aud"`
 	Issuer         string            `json:"iss"`
+	VerifierInfo   []verifierInfo    `json:"verifier_info,omitempty"`
 }
 
 // signRequestObject signs req as a JAR (RFC 9101): a JWS whose payload is
@@ -58,6 +59,9 @@ func (s *Service) signRequestObject(req authorizationRequest) (string, error) {
 		Issuer(req.Issuer).
 		IssuedAt(now).
 		Expiration(now.Add(requestObjectTTL))
+	if len(req.VerifierInfo) > 0 {
+		builder = builder.Claim("verifier_info", req.VerifierInfo)
+	}
 
 	token, err := builder.Build()
 	if err != nil {

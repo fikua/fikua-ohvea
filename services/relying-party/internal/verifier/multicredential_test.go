@@ -1,6 +1,7 @@
 package verifier
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -89,7 +90,7 @@ func TestParseVPTokenFormEncodedBareString(t *testing.T) {
 
 func TestCreateSessionClaimNames(t *testing.T) {
 	request := func(format, claim string) error {
-		_, err := newTestService(t).CreateSession(CreateSessionRequest{Credentials: []CredentialRequest{
+		_, err := newTestService(t).CreateSession(context.Background(), CreateSessionRequest{Credentials: []CredentialRequest{
 			{ID: "c", CredentialType: "urn:test", Format: format, Claims: []string{claim}},
 		}})
 		return err
@@ -112,7 +113,7 @@ func TestCreateSessionClaimNames(t *testing.T) {
 // What is unique to a credential would let a client follow the person.
 func TestAClientCannotAskForTheUniqueElements(t *testing.T) {
 	for _, name := range []string{"cnf", "cnf.jwk", "status", "status.status_list"} {
-		if _, err := newTestService(t).CreateSession(CreateSessionRequest{Credentials: []CredentialRequest{
+		if _, err := newTestService(t).CreateSession(context.Background(), CreateSessionRequest{Credentials: []CredentialRequest{
 			{ID: "pid", CredentialType: "urn:pid", Claims: []string{"given_name", name}, Format: FormatSDJWTVC},
 		}}); err == nil {
 			t.Errorf("%s: accepted", name)

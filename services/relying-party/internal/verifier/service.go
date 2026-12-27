@@ -89,6 +89,7 @@ type Service struct {
 	responseMode string
 	issuers      IssuerFinder
 	revocation   *trust.Revocation
+	uses         IntendedUses // nil: no registration (tests, local runs)
 }
 
 // IssuerFinder finds the provider of a presented credential in the trusted
@@ -149,6 +150,9 @@ type CredentialRequest struct {
 // credential choices, so there is exactly one DCQLCredentialSet option
 // naming all of them (see buildDCQLQuery).
 type CreateSessionRequest struct {
+	// IntendedUse is the registered use that the data is for. Credentials may
+	// be empty then: the whole use is asked for.
+	IntendedUse string
 	Credentials []CredentialRequest
 	// SamePerson names the claims that every credential has to have with the
 	// same value. Empty: being presented together is enough.
@@ -178,8 +182,12 @@ type CreateSessionResult struct {
 // CreateSession builds a verification session: a fresh state and nonce, a
 // DCQL query for the requested claims, and the signed Authorization Request
 // the wallet will fetch from RequestURI.
-func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, error) {
-	if len(req.Credentials) == 0 {
+func (s *Service) CreateSession(ctx context.Context, req CreateSessionRequest) (CreateSessionResult, error) {
+	use, err := s.registeredUse(ctx, req.IntendedUse)
+	if err != nil {
+		return CreateSessionResult{}, err
+	}
+	if len(req.Credentials) == 0 && use == nil {
 		return CreateSessionResult{}, fmt.Errorf("verifier: CreateSession requires at least one credential")
 	}
 
@@ -223,6 +231,14 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 	}
 
 	dcql := buildDCQLQuery(req.Credentials)
+	if use != nil && len(req.Credentials) == 0 {
+		dcql = allOf(registeredCredentials(*use))
+	}
+	if use != nil {
+		if err := checkRegistered(dcql, *use); err != nil {
+			return CreateSessionResult{}, err
+		}
+	}
 	clientID, err := s.clientID()
 	if err != nil {
 		return CreateSessionResult{}, err
@@ -252,6 +268,7 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 		State:          state,
 		DCQLQuery:      dcql,
 		ClientMetadata: clientMetadata,
+		VerifierInfo:   verifierInfoOf(use),
 		// OID4VP §5.10: a signed request addressed to a wallet that has no
 		// pre-registered relationship with this Verifier uses the SIOPv2
 		// audience value. `iss` is the client_id, as RFC 9101 §4 requires
@@ -900,7 +917,6 @@ func (s *Service) buildClientMetadata(dcql session.DCQLQuery, encryptionKey *fik
 // CreateSessionRequest's doc comment).
 func buildDCQLQuery(requests []CredentialRequest) session.DCQLQuery {
 	credentials := make([]session.DCQLCredentialQuery, 0, len(requests))
-	ids := make([]string, 0, len(requests))
 
 	for _, req := range requests {
 		mdoc := IsMdocFormat(req.Format)
@@ -924,11 +940,18 @@ func buildDCQLQuery(requests []CredentialRequest) session.DCQLQuery {
 		query.Claims = claims
 
 		credentials = append(credentials, query)
-		ids = append(ids, req.ID)
 	}
+	return allOf(credentials)
+}
 
+// allOf is the query for every one of credentials.
+func allOf(credentials []session.DCQLCredentialQuery) session.DCQLQuery {
 	dcql := session.DCQLQuery{Credentials: credentials}
-	if len(requests) > 1 {
+	if len(credentials) > 1 {
+		ids := make([]string, 0, len(credentials))
+		for _, c := range credentials {
+			ids = append(ids, c.ID)
+		}
 		dcql.CredentialSets = []session.DCQLCredentialSet{{Options: [][]string{ids}}}
 	}
 	return dcql

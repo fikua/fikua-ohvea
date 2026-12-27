@@ -41,6 +41,9 @@ clients:
 credential_scopes:
   - name: padro_barcelona
     credential_type: "urn:fikua:padro:barcelona:1"
+    # The intended use of the register. Required with FIKUA_REGISTRATION: the
+    # claims below must be in it.
+    # intended_use: participation-padro
     # Empty is deliberate, not a placeholder to fill in: a login using
     # this scope only ever learns a random `sub`, new for each login, never any
     # disclosed claim — see CredentialScope.Claims's doc comment.
@@ -49,3 +52,11 @@ credential_scopes:
   - name: padro_girona
     credential_type: "urn:fikua:padro:girona:1"
     claims: []
+
+# Applications of this entity that use the API of the Verifier (POST
+# /oid4vp/v1/session) in a registered deployment. The secret is random, 32
+# bytes: `openssl rand -hex 32`, and here its `shasum -a 256`.
+# api_clients:
+#   - client_id: demo-portal
+#     secret_sha256: "<64 hexadecimal digits>"
+#     intended_uses: [demo-portal-pid-sign-in]

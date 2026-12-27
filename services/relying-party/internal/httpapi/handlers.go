@@ -20,6 +20,35 @@ type Handler struct {
 	// /oid4vp/v1/* endpoints at all, rather than serving ones that would
 	// fail on their first signature. See cmd/idp/main.go.
 	verifier *verifier.Service
+	clients  APIClients // nil: the API is open (tests, local runs)
+}
+
+// APIClients knows the applications that may create a session, and for which
+// intended uses.
+type APIClients interface {
+	AuthenticateAPI(clientID, secret, intendedUse string) (known, allowed bool)
+}
+
+// WithClients closes the creation of sessions to every other application (ARF
+// 3.0 RPI_08): the result of a session goes only to the one that made it.
+func (h *Handler) WithClients(clients APIClients) *Handler {
+	h.clients = clients
+	return h
+}
+
+func (h *Handler) allowed(r *http.Request, intendedUse string) error {
+	if h.clients == nil {
+		return nil
+	}
+	id, secret, _ := r.BasicAuth()
+	known, allowed := h.clients.AuthenticateAPI(id, secret, intendedUse)
+	switch {
+	case !known:
+		return oauth2.Unauthorized(oauth2.InvalidClient, "Unknown client or wrong secret")
+	case !allowed:
+		return oauth2.BadRequest(oauth2.InvalidRequest, "The intended use is not one of this client")
+	}
+	return nil
 }
 
 // NewHandler builds an httpapi Handler. verifierService implements the

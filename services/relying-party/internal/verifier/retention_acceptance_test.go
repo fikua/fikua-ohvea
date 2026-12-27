@@ -158,7 +158,7 @@ func TestRetentionExample2PresentedCredentialIsNotStored(t *testing.T) {
 func TestRetentionExample3SessionOf4MinutesCanFinish(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		svc := newTestService(t)
-		old, err := svc.CreateSession(CreateSessionRequest{Credentials: singleCredentialRequest()})
+		old, err := svc.CreateSession(context.Background(), CreateSessionRequest{Credentials: singleCredentialRequest()})
 		if err != nil {
 			t.Fatal(err)
 		}
