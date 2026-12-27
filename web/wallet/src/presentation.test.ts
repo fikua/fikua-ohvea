@@ -26,7 +26,15 @@ function buildTestSdJwt(disclosures: Array<[string, string, unknown]>): string {
 const named = (sdJwt: string, ...names: string[]) => sdJwt.split('~').slice(1, -1)
     .filter(d => names.includes((base64urlDecodeJson(d) as unknown as string[])[1]));
 
-describe('buildVpToken', () => {
+// The presentation, signed with the key of the credential.
+async function present(credential: { rawSdJwt: string; holderKey: CryptoKeyPair }, disclosures: string[], nonce: string, audience: string) {
+    const { prepareVpToken } = await import('./protocol');
+    const { signAll } = await import('./provider');
+    const { data, finish } = await prepareVpToken(credential, disclosures, nonce, audience);
+    return finish((await signAll([{ key: credential.holderKey, data }]))[0]);
+}
+
+describe('the presentation of an SD-JWT', () => {
     beforeEach(() => {
         vi.resetModules();
     });
@@ -59,8 +67,7 @@ describe('buildVpToken', () => {
             issuedAt: Date.now(),
         };
 
-        const { buildVpToken } = await import('./protocol');
-        const vpToken = await buildVpToken(
+        const vpToken = await present(
             credential, named(sdJwt, 'given_name', 'family_name'), 'test-nonce', 'verifier.example.com',
         );
 
@@ -116,10 +123,9 @@ describe('buildVpToken', () => {
             issuedAt: Date.now(),
         };
 
-        const { buildVpToken } = await import('./protocol');
 
         // Request only given_name
-        const vpToken = await buildVpToken(
+        const vpToken = await present(
             credential, named(sdJwt, 'given_name'), 'nonce', 'verifier.example.com',
         );
 
@@ -150,9 +156,8 @@ describe('buildVpToken', () => {
             holderKey: keyPair, issuedAt: Date.now(),
         };
 
-        const { buildVpToken } = await import('./protocol');
         // No requested claims → zero disclosures.
-        const vpToken = await buildVpToken(credential, [], 'nonce', 'verifier.example.com');
+        const vpToken = await present(credential, [], 'nonce', 'verifier.example.com');
 
         expect(vpToken).not.toContain('~~'); // must NOT have an empty disclosure segment
         // Shape is exactly issuer-jwt ~ kb-jwt (one tilde, two segments).

@@ -34,7 +34,7 @@ describe('issuance as OpenID4VCI 1.0 and HAIP ask (#101)', () => {
 
     it('sends the key proof in proofs', async () => {
         const fetched = answer({ credentials: [] });
-        await requestCredential('https://issuer.example.com/credential', 'at', 'DPoP', 'pid', 'the-jwt');
+        await requestCredential('https://issuer.example.com/credential', 'at', 'DPoP', 'pid', { jwt: ['the-jwt'] });
         expect(JSON.parse(fetched.mock.calls[0][1]!.body as string)).toEqual({ credential_configuration_id: 'pid', proofs: { jwt: ['the-jwt'] } });
     });
 

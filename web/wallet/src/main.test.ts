@@ -6,15 +6,32 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTH_FLOW_KEY, ISSUER_BASE, PENDING_OFFER_KEY, PENDING_PRESENTATION_KEY, PRE_AUTH_GRANT, SESSION_KEY } from './constants';
 import { exportPublicJwk } from './crypto';
 import { _resetDbForTest, getAllActivity, getAllCredentials, saveCredential } from './storage';
+import { deleted, dialogs, fake } from './test/provider';
 import { hide, hideElement, issuer, sdJwt, signedMdoc, signedSdJwt, statusListToken, type Issuer } from './test/credentials';
+import { publicJwk } from './provider';
 import type { AuthFlowState, DcqlQuery, StoredCredential } from './types';
 import { base64urlDecodeJson } from './utils';
 
 let request: Record<string, unknown>;
+const verifier = { name: 'Town hall', organization: 'BCN', identifier: 'VATES-Q1', country: 'ES', service: 'padro', warnings: [] as string[] };
 vi.mock('./protocol', async original => ({
     ...await original<object>(),
-    fetchRequestObject: async () => ({ authReq: request, verifier: { name: 'Town hall', organization: 'BCN' } }),
+    fetchRequestObject: async () => ({ authReq: request, verifier }),
 }));
+vi.mock('./provider', async original => ({ ...await original<object>(), ...fake }));
+// What the register says of the verifier, and whether the issuer is in a list.
+let registration: unknown;
+vi.mock('./registration', async original => ({ ...await original<object>(), checkRegistration: async () => registration }));
+let listed: () => Promise<string>;
+vi.mock('./trust', async original => ({ ...await original<object>(), findIssuer: () => listed() }));
+
+const session = () => sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: 't', last: Date.now() }));
+const waitFor = (id: string) => vi.waitFor(() => { if (!visible(id)) throw new Error('waiting for ' + id); });
+const accept = () => {
+    const box = document.getElementById('consent-understood');
+    if (box) box.click();
+    $('btn-consent-accept').click();
+};
 
 let answerKey: CryptoKey;
 const posted = vi.fn();
@@ -26,6 +43,16 @@ beforeEach(async () => {
     vi.resetModules();
     posted.mockReset();
     indexedDB = new IDBFactory();
+    dialogs();
+    verifier.warnings = [];
+    listed = async () => 'Provider';
+    registration = { x5c: [], registration: {
+        name: 'Barcelona City Council', sub: 'VATES-Q1', service_id: 'padro', service_name: 'Census', support_uri: 'mailto:dpo@bcn.test',
+        purpose: [{ lang: 'en', value: 'To check where you live' }], privacy_policy: 'https://bcn.test/privacy',
+        supervisory_authority: { name: 'APDCAT', email: 'apd@cat.test' },
+        credentials: ['pid', 'padro', 'gym'].map(t => ({ format: 'dc+sd-jwt', meta: { vct_values: ['urn:' + t] },
+            claim: [{ path: ['name'] }, { path: ['city'] }, { path: ['phone'] }] })),
+    } };
     _resetDbForTest();
     sessionStorage.clear();
     localStorage.setItem('ohvea-lang', 'en');
@@ -50,7 +77,7 @@ beforeEach(async () => {
 
 async function open(query: DcqlQuery, more: object = {}, clientId = 'x509_hash:abc') {
     Object.assign(request, { dcql_query: query }, more);
-    sessionStorage.setItem(SESSION_KEY, '1');
+    session();
     sessionStorage.setItem(PENDING_PRESENTATION_KEY,
         'openid4vp://?' + new URLSearchParams({ client_id: clientId, request_uri: 'https://verifier.test/request' }));
     await import('./main');
@@ -91,10 +118,10 @@ describe('sharing two credentials', () => {
         for (const id of ['pid', 'padro'] as const) {
             const parts = vp_token[id][0].split('~');
             expect(parts).toHaveLength(3); // the credential, one disclosure and the signature
-            const { payload } = await jwtVerify(parts[2], held[id].holderKey.publicKey, { audience: 'x509_hash:abc' });
+            const { payload } = await jwtVerify(parts[2], (held[id].holderKey as CryptoKeyPair).publicKey, { audience: 'x509_hash:abc' });
             expect(payload.nonce).toBe('n-1');
         }
-        expect((await getAllActivity()).filter(a => a.type === 'presented')).toHaveLength(2);
+        expect((await getAllActivity()).filter(a => a.type === 'presented')).toHaveLength(1);
     });
 
     it('sends nothing when the person declines', async () => {
@@ -103,6 +130,116 @@ describe('sharing two credentials', () => {
         $('btn-consent-reject').click();
         await vi.waitFor(() => { if (!visible('screen-wallet')) throw new Error('waiting'); });
         expect(posted).not.toHaveBeenCalled();
+    });
+});
+
+describe('what the person knows before sharing', () => {
+    const one: DcqlQuery = { credentials: [both.credentials[0]] };
+    const button = () => $('btn-consent-accept') as HTMLButtonElement;
+
+    it('names the registered service, its purpose and its privacy policy, without warnings', async () => {
+        await hold();
+        await open(one);
+        expect($('consent-issuer').textContent).toContain('Barcelona City Council');
+        expect($('consent-issuer').textContent).toContain('To check where you live');
+        expect($('consent-issuer').querySelector('a')!.href).toBe('https://bcn.test/privacy');
+        expect(visible('consent-warnings')).toBe(false);
+        expect(button().disabled).toBe(false);
+    });
+
+    it.each<[string, () => unknown, string]>([
+        ['has no correct registration', () => { registration = 'The wallet could not check what this service registered.'; }, 'could not check what'],
+        ['asks for more than it registered', () => { ((registration as { registration: { credentials: unknown[] } }).registration.credentials = []); }, 'more data than it registered: urn:pid'],
+        ['has a certificate that could not be checked', () => { verifier.warnings = ['The certificate of this service is not in the public log of certificates.']; }, 'public log'],
+        ['is not one that the issuer authorised', async () => {
+            const [pid] = await getAllCredentials();
+            await saveCredential({ ...pid, disclosurePolicy: { id: 'p', authorized_relying_parties: [{ identifier: 'other', service: 'x' }] } });
+        }, 'did not authorise this service'],
+    ])('warns when the verifier %s, and waits for the person', async (_, change, message) => {
+        await saveCredential(sdJwt('urn:pid', { name: 'Ada' }, { holderKey: await holder() }));
+        await change();
+        await open(one);
+        expect($('consent-warnings').textContent).toContain(message);
+        expect(button().disabled).toBe(true);
+        $('consent-understood').click();
+        expect(button().disabled).toBe(false);
+    });
+});
+
+describe('the activity', () => {
+    const one: DcqlQuery = { credentials: [both.credentials[0]] };
+
+    it('keeps what was asked for and given, never the values, and helps to ask for the deletion', async () => {
+        await hold();
+        await open(one);
+        $('btn-consent-accept').click();
+        await waitFor('flow-done');
+        const [entry] = await getAllActivity();
+        expect(entry.transaction).toMatchObject({
+            transactionType: 'Presentation', transactionResult: 'Completed', interactingPartyName: 'Barcelona City Council',
+            listOfClaimsRequested: [{ credentialIdentifier: 'urn:pid', claims: ['name'] }], dpaName: 'APDCAT',
+        });
+        expect(entry.transaction!.listOfClaimsPresented![0].claims).toContain('name');
+        expect(JSON.stringify(entry)).not.toContain('Ada');
+
+        const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+        (document.querySelector('#activity-list .activity-item') as HTMLElement).click();
+        const buttons = () => [...document.querySelectorAll('#activity-detail button')] as HTMLElement[];
+        const mails = buttons().filter(b => b.textContent === 'Write a mail');
+        mails[0].click();
+        mails[1].click();
+        expect(opened.mock.calls[0][0]).toMatch(/^mailto:dpo@bcn\.test\?subject=.*Article%2017/);
+        expect(opened.mock.calls[1][0]).toMatch(/^mailto:apd@cat\.test\?subject=.*suspicious/);
+        await vi.waitFor(async () => expect((await getAllActivity()).map(a => a.transaction!.transactionType).sort())
+            .toEqual(['DPAReport', 'DataDeletionRequest', 'Presentation']));
+    });
+
+    it('keeps what the person refused and what failed', async () => {
+        await hold();
+        await open(one);
+        $('btn-consent-reject').click();
+        await waitFor('screen-wallet');
+        const [entry] = await getAllActivity();
+        expect(entry).toMatchObject({ type: 'refused', transaction: { transactionResult: 'NotCompleted', listOfClaimsPresented: [] } });
+        expect(entry.transaction!.listOfClaimsRequested).toHaveLength(1);
+    });
+});
+
+describe('copies of a credential', () => {
+    it('shows each one once, and destroys its key', async () => {
+        const { keys: [a, b] } = await fake.createKeys(2, 'n');
+        const raw = sdJwt('urn:pid', { name: 'Ada' }).rawSdJwt;
+        const next = sdJwt('urn:pid', { name: 'Ada', n: 2 }).rawSdJwt;
+        await saveCredential({ ...sdJwt('urn:pid', {}), rawSdJwt: raw, holderKey: a, spare: [{ raw: next, key: b }] });
+        await open({ credentials: [both.credentials[0]] });
+        $('btn-consent-accept').click();
+        await waitFor('flow-done');
+        const [kept] = await getAllCredentials();
+        expect(kept).toMatchObject({ rawSdJwt: next, holderKey: b, spare: [] });
+        expect(deleted).toContain(a.id);
+        expect(deleted).not.toContain(b.id);
+    });
+});
+
+describe('the lock', () => {
+    it('closes the wallet after five minutes without use, and refuses what was waiting', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'Date'] });
+        try {
+            await hold();
+            await open({ credentials: [both.credentials[0]] });
+            vi.advanceTimersByTime(4 * 60_000);
+            expect(visible('screen-login')).toBe(false);
+            document.dispatchEvent(new Event('pointerdown'));
+            vi.advanceTimersByTime(4 * 60_000);
+            expect(visible('screen-login')).toBe(false);
+            vi.advanceTimersByTime(2 * 60_000);
+            expect(visible('screen-login')).toBe(true);
+            await vi.waitFor(async () => expect((await getAllActivity())[0].type).toBe('refused'));
+            expect(visible('screen-login')).toBe(true);
+            expect(posted).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
 
@@ -140,7 +277,7 @@ describe('a credential that can no longer be used', () => {
     it('says that it is revoked, and tells the person once', async () => {
         await saveCredential(inList(1));
         await saveCredential(inList(0));
-        sessionStorage.setItem(SESSION_KEY, '1');
+        session();
         await import('./main');
         const labels = () => [...document.querySelectorAll('#credentials-list .credential-status')].map(l => l.textContent).sort();
         await vi.waitFor(() => expect(labels()).toEqual(['REVOKED', 'VALID']));
@@ -195,17 +332,29 @@ describe('receiving a credential', () => {
             '/nonce': () => ({ c_nonce: 'a-nonce-of-the-issuer' }),
             '/credential': async init => {
                 const { proofs, credential_configuration_id } = JSON.parse(init.body as string);
-                const { jwk } = base64urlDecodeJson(proofs.jwt[0].split('.')[0]) as { jwk: JsonWebKey };
-                return { credentials: [{ credential: await make(jwk, credential_configuration_id) }], notification_id: 'n' };
+                const jwks = (proofs.jwt as string[]).map(p => (base64urlDecodeJson(p.split('.')[0]) as { jwk: JsonWebKey }).jwk);
+                const credentials = [];
+                for (const jwk of jwks) credentials.push({ credential: await make(jwk, credential_configuration_id) });
+                return { credentials, notification_id: 'n' };
             },
             '/notification': init => { posted(JSON.parse(init.body as string).event); return {}; },
         };
         vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) =>
             network(url.replace(base, ''), init, answers));
-        sessionStorage.setItem(SESSION_KEY, '1');
+        session();
         await start();
         await import('./main');
-        await vi.waitFor(() => { if (!visible('flow-consent') && !visible('flow-error') && !started()) throw new Error('waiting'); });
+        // The metadata of this issuer are not signed: the wallet warns first.
+        const settled = () => vi.waitFor(() => { if (!visible('flow-consent') && !visible('flow-error') && !started()) throw new Error('waiting'); });
+        await settled();
+        if (!visible('flow-consent')) return;
+        expect($('consent-warnings').textContent).toContain('identity of this issuer');
+        expect(posted).not.toHaveBeenCalled();
+        accept();
+        await vi.waitFor(() => {
+            const asking = visible('flow-consent') && document.querySelector('#flow-consent h2')!.textContent !== 'Check the issuer';
+            if (!asking && !visible('flow-error') && !started()) throw new Error('waiting');
+        });
     }
 
     it('stores it when it is correct and the person accepts', async () => {
@@ -215,6 +364,69 @@ describe('receiving a credential', () => {
         $('btn-consent-accept').click();
         await vi.waitFor(() => expect(posted).toHaveBeenCalledWith('credential_accepted'));
         expect(await getAllCredentials()).toHaveLength(1);
+    });
+
+    it('asks for the copies that the issuer wants, each with its own key, with the attestation of the keys', async () => {
+        const by = await issuer();
+        let copies = 0;
+        network = async (path, init, answers) => {
+            if (path === '/.well-known/openid-credential-issuer') {
+                const meta = await answers[path](init) as { credential_configurations_supported: { pid: object } };
+                Object.assign(meta, { batch_credential_issuance: { batch_size: 5 } });
+                Object.assign(meta.credential_configurations_supported.pid, {
+                    proof_types_supported: { attestation: {} },
+                    credential_metadata: { credential_reuse_policy: { id: 'x', options: [{ details: ['once_only'], batch_size: 3, reissue_trigger_unused: 1 }] } },
+                });
+                return new Response(JSON.stringify(meta));
+            }
+            if (path !== '/credential') return plainNetwork(path, init, answers);
+            const [attestation] = JSON.parse(init.body as string).proofs.attestation as string[];
+            const { nonce, keys } = JSON.parse(atob(attestation.split('.')[1])) as { nonce: string; keys: JsonWebKey[] };
+            expect(nonce).toBe('a-nonce-of-the-issuer');
+            copies = keys.length;
+            const credentials = await Promise.all(keys.reverse().map(async jwk => ({ credential: await signedSdJwt(by, await holder(), { cnf: { jwk }, name: 'Ada' }) })));
+            return new Response(JSON.stringify({ credentials }));
+        };
+        await receive(async () => '');
+        accept();
+        await vi.waitFor(async () => expect(await getAllCredentials()).toHaveLength(1));
+        expect(copies).toBe(3);
+        const [kept] = await getAllCredentials();
+        expect(kept.spare).toHaveLength(2);
+        for (const { raw, key } of [{ raw: kept.rawSdJwt, key: kept.holderKey }, ...kept.spare!]) {
+            const { cnf } = base64urlDecodeJson(raw.split('.')[1]) as { cnf: { jwk: JsonWebKey } };
+            expect(cnf.jwk.x).toBe((await publicJwk(key)).x);
+        }
+    });
+
+    it.each<[string, Error | null, string]>([
+        ['is in no trusted list', null, 'not in the trusted list'],
+        ['is in a list that does not answer', new Error('HTTP 503'), 'not available'],
+    ])('does not store one whose issuer %s', async (_, error, message) => {
+        const by = await issuer();
+        const { NotListedError } = await import('./trust');
+        listed = async () => { throw error ?? new NotListedError('no'); };
+        await receive(async jwk => signedSdJwt(by, await holder(), { cnf: { jwk } }));
+        expect($('flow-error-msg').textContent).toContain(message);
+        expect(await getAllCredentials()).toHaveLength(0);
+    });
+
+    it('asks for nothing when the person does not trust the issuer', async () => {
+        sessionStorage.setItem(PENDING_OFFER_KEY, JSON.stringify({
+            credential_issuer: base, credential_configuration_ids: ['pid'], grants: { [PRE_AUTH_GRANT]: { 'pre-authorized_code': 'c' } },
+        }));
+        const paths: string[] = [];
+        vi.stubGlobal('fetch', async (url: string) => {
+            paths.push(url.replace(base, ''));
+            return new Response(JSON.stringify({ credential_issuer: base, credential_configurations_supported: { pid: { format: 'dc+sd-jwt', vct: 'urn:pid' } } }));
+        });
+        session();
+        await import('./main');
+        await waitFor('flow-consent');
+        $('btn-consent-reject').click();
+        await waitFor('screen-wallet');
+        expect(paths).toEqual(['/.well-known/openid-credential-issuer']);
+        expect((await getAllActivity())[0].type).toBe('failed');
     });
 
     const both = (by: Issuer, mso: object = {}) => async (jwk: JsonWebKey, configId: string) => configId === 'pid'
@@ -230,7 +442,7 @@ describe('receiving a credential', () => {
         await vi.waitFor(() => expect(posted.mock.calls).toEqual([['credential_accepted'], ['credential_accepted']]));
         const stored = await getAllCredentials();
         expect(stored.map(c => c.format).sort()).toEqual(['dc+sd-jwt', 'mso_mdoc']);
-        const keys = await Promise.all(stored.map(c => exportPublicJwk(c.holderKey)));
+        const keys = await Promise.all(stored.map(c => publicJwk(c.holderKey)));
         expect(keys[0].x).not.toBe(keys[1].x);
     });
 
@@ -251,8 +463,6 @@ describe('receiving a credential', () => {
     });
 
     it('asks for every format when the person adds a credential', async () => {
-        HTMLDialogElement.prototype.showModal ??= () => {};
-        HTMLDialogElement.prototype.close ??= () => {};
         await receive(both(await issuer()), [], async () => {
             setTimeout(async () => {
                 await vi.waitFor(() => { if (!visible('screen-wallet')) throw new Error('waiting'); });

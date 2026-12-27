@@ -1,5 +1,5 @@
-import { WALLET_BASE, WALLET_PROVIDER_BASE, PRE_AUTH_GRANT } from './constants';
-import { base64urlEncode, generateRandomString } from './utils';
+import { PRE_AUTH_GRANT, REFUSE_UNREGISTERED_ISSUERS } from './constants';
+import { base64urlDecode, base64urlEncode, base64urlEncodeJson, generateRandomString } from './utils';
 import { buildJwt, exportPublicJwk, sha256 } from './crypto';
 import type {
     CredentialOffer,
@@ -20,8 +20,10 @@ import type {
 } from './types';
 import type { Msg } from './i18n';
 import type { Candidate } from './dcql';
-import { buildMdocDeviceResponse } from './mdocPresentation';
-import { checkVerifier, UntrustedVerifierError, type Verifier } from './trust';
+import { prepareMdocDeviceResponse } from './mdocPresentation';
+import { signAll, type HolderKey } from './provider';
+import { cannotIssue, checkRegistration, type CheckedRegistration } from './registration';
+import { checkIssuerAccess, checkVerifier, UntrustedVerifierError, type Party, type Verifier } from './trust';
 import { CompactEncrypt, compactDecrypt, exportJWK, generateKeyPair, importJWK, importX509, compactVerify, type JWK } from 'jose';
 
 // =========================================================================
@@ -70,14 +72,59 @@ export function wellKnownUrl(identifier: string, name: string): string {
     return url.origin + '/.well-known/' + name + url.pathname.replace(/\/$/, '');
 }
 
-// fetchIssuerMetadata refuses the metadata of another issuer than the one asked
-// for (OID4VCI 1.0 §12.2.4).
-export async function fetchIssuerMetadata(issuerUrl: string): Promise<CredentialIssuerMetadata> {
-    const res = await fetch(wellKnownUrl(issuerUrl, 'openid-credential-issuer'));
+/** What the wallet knows of an issuer, before it asks for a credential. */
+export interface CheckedIssuer {
+    meta: CredentialIssuerMetadata;
+    /** Null when it does not say who it is with an access certificate that the wallet trusts. */
+    party: Party | null;
+    checked: CheckedRegistration | null;
+    /** What the wallet could not check: the person has to accept it. */
+    warnings: Msg[];
+}
+
+/**
+ * The metadata of an issuer, and who it is. It refuses the metadata of another
+ * issuer than the one asked for (OID4VCI 1.0 §12.2.4). Metadata without a correct
+ * signature give a warning (ARF 3.0, ISSU_24, ISSU_34 and RPRC_22a).
+ */
+export async function fetchIssuer(issuerUrl: string): Promise<CheckedIssuer> {
+    const url = wellKnownUrl(issuerUrl, 'openid-credential-issuer');
+    const res = await fetch(url, { headers: { Accept: 'application/jwt, application/json;q=0.5' } });
     if (!res.ok) throw new Error('Failed to fetch issuer metadata: ' + res.status);
-    const metadata: CredentialIssuerMetadata = await res.json();
-    if (metadata.credential_issuer !== issuerUrl) throw new Error('The metadata belongs to another issuer' satisfies Msg);
-    return metadata;
+    const body = (await res.text()).trim();
+    const other = () => new Error('The metadata belongs to another issuer' satisfies Msg);
+    if (!isCompactJws(body)) {
+        const meta = JSON.parse(body) as CredentialIssuerMetadata;
+        if (meta.credential_issuer !== issuerUrl) throw other();
+        return { meta, party: null, checked: null, warnings: [UNKNOWN_ISSUER] };
+    }
+    const { payload, x5c } = await verifyWithLeaf<CredentialIssuerMetadata & { sub?: string; exp?: number }>(body, 'openidvci-issuer-metadata+jwt');
+    if (payload.credential_issuer !== issuerUrl || payload.sub !== issuerUrl) throw other();
+    if (payload.exp !== undefined && payload.exp * 1000 <= Date.now()) throw new Error('The metadata of the issuer has expired' satisfies Msg);
+    let party: Party;
+    try {
+        party = await checkIssuerAccess(x5c, issuerUrl);
+    } catch (e) {
+        console.warn('Issuer not trusted:', e);
+        return { meta: payload, party: null, checked: null, warnings: [UNKNOWN_ISSUER] };
+    }
+    const checked = await checkRegistration(payload.issuer_info, party);
+    return typeof checked === 'string'
+        ? { meta: payload, party, checked: null, warnings: [...party.warnings, checked] }
+        : { meta: payload, party, checked, warnings: party.warnings };
+}
+
+const UNKNOWN_ISSUER: Msg = 'The identity of this issuer could not be verified.';
+
+export const fetchIssuerMetadata = async (issuerUrl: string): Promise<CredentialIssuerMetadata> => (await fetchIssuer(issuerUrl)).meta;
+
+/** The warnings for these credentials. It throws when the wallet refuses issuers that are not well registered. */
+export function issuerWarnings({ meta, checked, warnings }: CheckedIssuer, configIds: string[]): Msg[] {
+    const types = configIds.map(id => credentialConfig(meta, id)).map(c => (c.format === 'mso_mdoc' ? c.doctype : c.vct) ?? '');
+    const problem = checked && cannotIssue(checked.registration, types);
+    const all = problem ? [...warnings, problem] : warnings;
+    if (REFUSE_UNREGISTERED_ISSUERS && all.length > 0) throw new Error(all[0]);
+    return all;
 }
 
 export async function fetchAuthServerMetadata(authServerUrl: string): Promise<AuthServerMetadata> {
@@ -173,19 +220,23 @@ export function analyzeGrant(offer: CredentialOffer): GrantInfo {
 // Token Request
 // =========================================================================
 
+function authHeaders(options?: TokenRequestOptions): Record<string, string> {
+    return {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        ...(options?.dpopProof ? { DPoP: options.dpopProof } : {}),
+        ...(options?.wiaJwt ? { 'OAuth-Client-Attestation': options.wiaJwt } : {}),
+        ...(options?.popJwt ? { 'OAuth-Client-Attestation-PoP': options.popJwt } : {}),
+    };
+}
+
 export async function requestToken(
     tokenEndpoint: string,
     params: Record<string, string>,
     options?: TokenRequestOptions,
 ): Promise<TokenResponse> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded' };
-    if (options?.dpopProof) headers['DPoP'] = options.dpopProof;
-    if (options?.wiaJwt) headers['OAuth-Client-Attestation'] = options.wiaJwt;
-    if (options?.popJwt) headers['OAuth-Client-Attestation-PoP'] = options.popJwt;
-
     const res = await fetch(tokenEndpoint, {
         method: 'POST',
-        headers,
+        headers: authHeaders(options),
         body: new URLSearchParams(params).toString(),
     });
     if (!res.ok) {
@@ -214,22 +265,20 @@ export async function requestNonce(
 // Proof JWT
 // =========================================================================
 
-export async function buildProofJwt(
-    keyPair: CryptoKeyPair,
-    clientId: string,
-    audience: string,
-    nonce: string,
-): Promise<string> {
-    const pubJwk = await exportPublicJwk(keyPair);
-    const header = { typ: 'openid4vci-proof+jwt', alg: 'ES256', jwk: pubJwk };
-    const payload = {
-        iss: clientId,
-        aud: audience,
-        iat: Math.floor(Date.now() / 1000),
-        nonce,
-    };
-    return buildJwt(header, payload, keyPair.privateKey);
+/** A proof for each key, all signed with one confirmation of the person. */
+export async function buildProofJwts(
+    keys: { key: HolderKey; jwk: JsonWebKey }[], clientId: string, audience: string, nonce: string, keyAttestation?: string,
+): Promise<string[]> {
+    const payload = { iss: clientId, aud: audience, iat: Math.floor(Date.now() / 1000), nonce };
+    const inputs = keys.map(({ jwk: { kty, crv, x, y } }) => signingInput({
+        typ: 'openid4vci-proof+jwt', alg: 'ES256', jwk: { kty, crv, x, y }, ...(keyAttestation ? { key_attestation: keyAttestation } : {}),
+    }, payload));
+    const signatures = await signAll(inputs.map((input, i) => ({ key: keys[i].key, data: utf8(input) })));
+    return inputs.map((input, i) => input + '.' + base64urlEncode(signatures[i]));
 }
+
+const utf8 = (text: string) => new TextEncoder().encode(text);
+const signingInput = (header: unknown, payload: unknown) => base64urlEncodeJson(header) + '.' + base64urlEncodeJson(payload);
 
 // =========================================================================
 // Credential Request
@@ -264,7 +313,7 @@ export async function requestCredential(
     accessToken: string,
     tokenType: string,
     credentialConfigId: string,
-    proofJwt: string,
+    proofs: { jwt: string[] } | { attestation: string[] },
     options?: CredentialRequestOptions,
 ): Promise<CredentialResponse> {
     const encryption = options?.encryption;
@@ -275,7 +324,7 @@ export async function requestCredential(
 
     const body: Record<string, unknown> = {
         credential_configuration_id: credentialConfigId,
-        proofs: { jwt: [proofJwt] },
+        proofs,
     };
     // A new key for each answer.
     const answerKeys = encryption?.responseEnc ? await generateKeyPair('ECDH-ES', { crv: 'P-256' }) : null;
@@ -330,6 +379,14 @@ export async function notifyIssuer(
     }
 }
 
+/** The person revokes what a refresh token gave (ARF 3.0, VCR_07a). */
+export async function revokeCredentials(endpoint: string, refreshToken: string, auth: TokenRequestOptions): Promise<void> {
+    const res = await fetch(endpoint, {
+        method: 'POST', headers: authHeaders(auth), body: new URLSearchParams({ refresh_token: refreshToken }).toString(),
+    });
+    if (!res.ok) throw new Error('The issuer could not revoke the credential. Try again later.' satisfies Msg);
+}
+
 // =========================================================================
 // DPoP
 // =========================================================================
@@ -355,45 +412,8 @@ export async function buildDpopProof(
 }
 
 // =========================================================================
-// WIA (Wallet Instance Attestation) — self-signed for testing
+// The wallet towards the authorization server
 // =========================================================================
-
-/**
- * Obtain a Wallet Instance Attestation. Prefers a WP-issued WIA (signed by the
- * Wallet Provider with an x5c chain to a trusted anchor); falls back to a
- * self-signed WIA if the Wallet Provider is unreachable. The wallet's PoP
- * public key is bound via cnf in both cases.
- */
-export async function obtainWia(wiaKeyPair: CryptoKeyPair, clientId: string): Promise<string> {
-    const pubJwk = await exportPublicJwk(wiaKeyPair);
-    try {
-        const res = await fetch(WALLET_PROVIDER_BASE + '/issue-wia', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ client_id: clientId, jwk: pubJwk }),
-        });
-        if (res.ok) {
-            const data = await res.json();
-            if (data.wia) return data.wia as string;
-        }
-    } catch {
-        // WP unreachable — fall back to self-signed below
-    }
-    return generateWia(wiaKeyPair, clientId);
-}
-
-export async function generateWia(wiaKeyPair: CryptoKeyPair, clientId: string): Promise<string> {
-    const pubJwk = await exportPublicJwk(wiaKeyPair);
-    const header = { typ: 'oauth-client-attestation+jwt', alg: 'ES256', jwk: pubJwk };
-    const payload = {
-        iss: WALLET_BASE,
-        sub: clientId,
-        iat: Math.floor(Date.now() / 1000),
-        exp: Math.floor(Date.now() / 1000) + 3600,
-        cnf: { jwk: pubJwk },
-    };
-    return buildJwt(header, payload, wiaKeyPair.privateKey);
-}
 
 export async function generateWiaPop(
     wiaKeyPair: CryptoKeyPair,
@@ -419,17 +439,11 @@ export async function generateWiaPop(
 export async function pushAuthorizationRequest(
     parEndpoint: string,
     params: Record<string, string>,
-    dpopProof?: string,
-    wiaJwt?: string,
-    popJwt?: string,
+    options?: TokenRequestOptions,
 ): Promise<{ request_uri: string; expires_in: number }> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded' };
-    if (dpopProof) headers['DPoP'] = dpopProof;
-    if (wiaJwt) headers['OAuth-Client-Attestation'] = wiaJwt;
-    if (popJwt) headers['OAuth-Client-Attestation-PoP'] = popJwt;
     const res = await fetch(parEndpoint, {
         method: 'POST',
-        headers,
+        headers: authHeaders(options),
         body: new URLSearchParams(params).toString(),
     });
     if (!res.ok) {
@@ -506,27 +520,19 @@ function isCompactJws(s: string): boolean {
  */
 async function verifySignedRequestObject(jws: string): Promise<VerifiedRequest> {
     if (!isCompactJws(jws)) throw new UntrustedVerifierError('The request is not signed');
-    let x5c: string[];
-    let authReq: Oid4vpAuthorizationRequest;
-    try {
-        const header = JSON.parse(new TextDecoder().decode(base64urlToBytes(jws.split('.')[0]))) as { x5c?: string[] };
-        x5c = header.x5c ?? [];
-        // jose's importX509 expects a PEM; wrap the base64 DER from x5c[0] (leaf).
-        const leafKey = await importX509(derToPem(x5c[0]), 'ES256');
-        const { payload, protectedHeader } = await compactVerify(jws, leafKey, { algorithms: ['ES256'] });
-        if (protectedHeader.typ !== 'oauth-authz-req+jwt') throw new Error('wrong typ');
-        authReq = JSON.parse(new TextDecoder().decode(payload)) as Oid4vpAuthorizationRequest;
-    } catch {
+    const { payload, x5c } = await verifyWithLeaf<Oid4vpAuthorizationRequest>(jws, 'oauth-authz-req+jwt').catch(() => {
         throw new UntrustedVerifierError('The request is not signed with an access certificate');
-    }
-    return { authReq, verifier: await checkVerifier(x5c, authReq.client_id) };
+    });
+    return { authReq: payload, verifier: await checkVerifier(x5c, payload.client_id) };
 }
 
-/** Decode a base64url segment to bytes. */
-function base64urlToBytes(s: string): Uint8Array {
-    const b64 = s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=');
-    const bin = atob(b64);
-    return Uint8Array.from(bin, c => c.charCodeAt(0));
+/** The payload of a JWS, signed with the first certificate that it brings. Who that is, is not checked here. */
+async function verifyWithLeaf<T>(jws: string, typ: string): Promise<{ payload: T; x5c: string[] }> {
+    const { x5c = [] } = JSON.parse(new TextDecoder().decode(base64urlDecode(jws.split('.')[0]))) as { x5c?: string[] };
+    // jose's importX509 expects a PEM; wrap the base64 DER from x5c[0] (leaf).
+    const { payload, protectedHeader } = await compactVerify(jws, await importX509(derToPem(x5c[0]), 'ES256'), { algorithms: ['ES256'] });
+    if (protectedHeader.typ !== typ) throw new Error('wrong typ');
+    return { payload: JSON.parse(new TextDecoder().decode(payload)) as T, x5c };
 }
 
 /** Wrap a base64 DER certificate (x5c entry) as a PEM string. */
@@ -535,63 +541,49 @@ function derToPem(b64der: string): string {
     return `-----BEGIN CERTIFICATE-----\n${lines}\n-----END CERTIFICATE-----`;
 }
 
+/** A presentation that waits for the signature of its key. */
+export interface Unsigned {
+    data: Uint8Array;
+    finish(signature: Uint8Array): string;
+}
+
 /**
- * Build VP Token: SD-JWT presentation with selective disclosures + KB-JWT.
- * Format: <issuer-jwt>~<disc1>~<disc2>~...~<kb-jwt>
+ * The presentation of an SD-JWT VC: <issuer-jwt>~<disc1>~<disc2>~...~<kb-jwt>.
+ * With no disclosures it is "<issuer-jwt>~<kb-jwt>".
  */
-export async function buildVpToken(
-    credential: StoredCredential,
-    disclosures: string[],
-    nonce: string,
-    audience: string,
-): Promise<string> {
-    const issuerJwt = credential.rawSdJwt.split('~')[0];
-
-    // Build the SD-JWT without KB-JWT (for sd_hash calculation). Each
-    // disclosure is followed by a '~'; with zero disclosures this is just
-    // "<issuer-jwt>~" (not "<issuer-jwt>~~", which is malformed).
-    const sdJwtWithoutKb = issuerJwt + '~' + disclosures.map(d => d + '~').join('');
-
-    // Compute sd_hash = base64url(SHA-256(sd-jwt-without-kb-jwt))
-    const hash = await sha256(sdJwtWithoutKb);
-    const sdHash = base64urlEncode(hash);
-
-    // Build KB-JWT
-    const kbHeader = { typ: 'kb+jwt', alg: 'ES256' };
-    const kbPayload = {
-        iat: Math.floor(Date.now() / 1000),
-        aud: audience,
-        nonce,
-        sd_hash: sdHash,
-    };
-    const kbJwt = await buildJwt(kbHeader, kbPayload, credential.holderKey.privateKey);
-
-    return sdJwtWithoutKb + kbJwt;
+export async function prepareVpToken(
+    credential: Pick<StoredCredential, 'rawSdJwt'>, disclosures: string[], nonce: string, audience: string,
+): Promise<Unsigned> {
+    const sdJwtWithoutKb = credential.rawSdJwt.split('~')[0] + '~' + disclosures.map(d => d + '~').join('');
+    const input = signingInput({ typ: 'kb+jwt', alg: 'ES256' }, {
+        iat: Math.floor(Date.now() / 1000), aud: audience, nonce, sd_hash: base64urlEncode(await sha256(sdJwtWithoutKb)),
+    });
+    return { data: utf8(input), finish: signature => sdJwtWithoutKb + input + '.' + base64urlEncode(signature) };
 }
 
 /**
  * The vp_token of the credentials that the person chose, by query id. An mdoc
- * is signed over the key that encrypts the answer: the verifier checks it.
+ * is signed over the key that encrypts the answer: the verifier checks it. The
+ * person confirms once for all of them.
  */
 export async function buildAnswer(
     authReq: Oid4vpAuthorizationRequest, chosen: Map<string, Candidate>,
 ): Promise<Record<string, string[]>> {
-    const vpToken: Record<string, string[]> = {};
-    for (const [id, { credential, disclosures, elements }] of chosen) {
-        vpToken[id] = [credential.format === 'mso_mdoc'
-            ? await buildMdocDeviceResponse({
+    const all = await Promise.all([...chosen].map(async ([id, { credential, disclosures, elements }]) => ({
+        id, key: credential.holderKey, unsigned: credential.format === 'mso_mdoc'
+            ? await prepareMdocDeviceResponse({
                 rawMdoc: credential.rawSdJwt, // raw IssuerSigned bytes (field is misnamed)
                 docType: credential.vct,
                 requestedElements: elements,
-                holderKey: credential.holderKey,
                 clientId: authReq.client_id,
                 nonce: authReq.nonce,
                 responseUri: authReq.response_uri,
                 encryptionJwk: responseEncryption(authReq)?.key as { crv: string; kty: string; x: string; y: string },
             })
-            : await buildVpToken(credential, disclosures, authReq.nonce, authReq.client_id)];
-    }
-    return vpToken;
+            : await prepareVpToken(credential, disclosures, authReq.nonce, authReq.client_id),
+    })));
+    const signatures = await signAll(all.map(({ key, unsigned }) => ({ key, data: unsigned.data })));
+    return Object.fromEntries(all.map(({ id, unsigned }, i) => [id, [unsigned.finish(signatures[i])]]));
 }
 
 /** Encryption that the wallet can use, the best one first (HAIP 1.0 §5; ETSI TS 119 472-3, CRYPTO-5-01). */

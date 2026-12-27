@@ -1,65 +1,33 @@
 import { describe, it, expect } from 'vitest';
 import {
-    generateHolderKeyPair, generateExtractableKeyPair,
-    exportPublicJwk, exportKeyPair, importKeyPair,
+    generateKeyPair, exportPublicJwk,
     sha256, buildJwt, generatePkce,
 } from './crypto';
 import { base64urlDecode, base64urlDecodeJson } from './utils';
 
-describe('generateHolderKeyPair', () => {
+describe('generateKeyPair', () => {
     it('generates an EC P-256 key pair', async () => {
-        const kp = await generateHolderKeyPair();
+        const kp = await generateKeyPair();
         expect(kp.publicKey).toBeDefined();
         expect(kp.privateKey).toBeDefined();
         expect(kp.publicKey.algorithm).toMatchObject({ name: 'ECDSA' });
     });
 
     it('generates non-extractable private key', async () => {
-        const kp = await generateHolderKeyPair();
+        const kp = await generateKeyPair();
         expect(kp.privateKey.extractable).toBe(false);
-    });
-});
-
-describe('generateExtractableKeyPair', () => {
-    it('generates extractable keys for DPoP/WIA', async () => {
-        const kp = await generateExtractableKeyPair();
-        expect(kp.privateKey.extractable).toBe(true);
-        expect(kp.publicKey.extractable).toBe(true);
     });
 });
 
 describe('exportPublicJwk', () => {
     it('exports only public key fields (kty, crv, x, y)', async () => {
-        const kp = await generateExtractableKeyPair();
+        const kp = await generateKeyPair();
         const jwk = await exportPublicJwk(kp);
         expect(jwk.kty).toBe('EC');
         expect(jwk.crv).toBe('P-256');
         expect(jwk.x).toBeDefined();
         expect(jwk.y).toBeDefined();
         expect(jwk.d).toBeUndefined();
-    });
-});
-
-describe('exportKeyPair / importKeyPair', () => {
-    it('round-trips an extractable key pair', async () => {
-        const original = await generateExtractableKeyPair();
-        const exported = await exportKeyPair(original);
-
-        expect(exported.privateKey.d).toBeDefined();
-        expect(exported.publicKey.d).toBeUndefined();
-
-        const imported = await importKeyPair(exported);
-        expect(imported.privateKey.algorithm).toMatchObject({ name: 'ECDSA' });
-        expect(imported.publicKey.algorithm).toMatchObject({ name: 'ECDSA' });
-
-        // Verify imported key can sign
-        const data = new TextEncoder().encode('test');
-        const sig = await crypto.subtle.sign(
-            { name: 'ECDSA', hash: 'SHA-256' },
-            imported.privateKey,
-            data,
-        );
-        expect(sig.byteLength).toBeGreaterThan(0);
     });
 });
 
@@ -85,7 +53,7 @@ describe('sha256', () => {
 
 describe('buildJwt', () => {
     it('produces a valid 3-part JWT', async () => {
-        const kp = await generateExtractableKeyPair();
+        const kp = await generateKeyPair();
         const header = { alg: 'ES256', typ: 'jwt' };
         const payload = { iss: 'test', aud: 'aud', iat: 1000 };
 
@@ -101,14 +69,14 @@ describe('buildJwt', () => {
     });
 
     it('signature is 64 bytes (raw ES256)', async () => {
-        const kp = await generateExtractableKeyPair();
+        const kp = await generateKeyPair();
         const jwt = await buildJwt({ alg: 'ES256' }, { test: true }, kp.privateKey);
         const sig = base64urlDecode(jwt.split('.')[2]);
         expect(sig.length).toBe(64);
     });
 
     it('two JWTs signed by the same key produce different signatures', async () => {
-        const kp = await generateExtractableKeyPair();
+        const kp = await generateKeyPair();
         const jwt1 = await buildJwt({ alg: 'ES256' }, { nonce: 'a' }, kp.privateKey);
         const jwt2 = await buildJwt({ alg: 'ES256' }, { nonce: 'b' }, kp.privateKey);
         // Different payloads → different signatures (ECDSA is non-deterministic anyway)

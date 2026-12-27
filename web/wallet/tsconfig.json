@@ -11,7 +11,8 @@
         "skipLibCheck": true,
         "esModuleInterop": true,
         "lib": ["ES2022", "DOM", "DOM.Iterable"],
-        "rootDir": "src",
+        "resolveJsonModule": true,
+        "rootDir": ".",
         "outDir": "dist",
         "sourceMap": true
     },

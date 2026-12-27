@@ -1,6 +1,6 @@
 import { Encoder, Tag } from 'cbor-x';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { exportPublicJwk, generateHolderKeyPair } from './crypto';
+import { exportPublicJwk, generateKeyPair } from './crypto';
 import { checkReceived } from './received';
 import { hide, hideElement, issuer, signedMdoc, signedSdJwt, statusListToken, type Issuer } from './test/credentials';
 import { base64urlDecode, base64urlEncode, base64urlEncodeJson } from './utils';
@@ -15,20 +15,20 @@ let jwk: JsonWebKey;
 beforeAll(async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     by = await issuer();
-    mine = await generateHolderKeyPair();
+    mine = await generateKeyPair();
     jwk = await exportPublicJwk(mine);
 });
 
 const flip = (bytes: Uint8Array, at: number) => { bytes[at] ^= 1; return bytes; };
 
 describe('a received SD-JWT VC', () => {
-    const check = (raw: string) => checkReceived(raw, 'dc+sd-jwt', jwk);
+    const check = (raw: string) => checkReceived(raw, 'dc+sd-jwt', [jwk]);
     const good = async (payload = {}) => signedSdJwt(by, mine, {
         _sd: [await hide('address', { _sd: [await hide('locality', 'BCN')] })], ...payload,
     });
 
     it('is taken when it is correct, also with one disclosure inside another', async () => {
-        await expect(check(await good())).resolves.toBeUndefined();
+        await expect(check(await good())).resolves.toMatchObject({ key: 0 });
     });
 
     it('is refused when it is changed', async () => {
@@ -40,7 +40,7 @@ describe('a received SD-JWT VC', () => {
     });
 
     it('is refused when it is for another key, or for none', async () => {
-        await expect(check(await signedSdJwt(by, await generateHolderKeyPair()))).rejects.toThrow(NOT_MINE);
+        await expect(check(await signedSdJwt(by, await generateKeyPair()))).rejects.toThrow(NOT_MINE);
         await expect(check(await good({ cnf: undefined }))).rejects.toThrow(NOT_MINE);
     });
 
@@ -61,13 +61,13 @@ describe('a received SD-JWT VC', () => {
     });
 
     it('is taken with elements of a list, and with digests that point to nothing', async () => {
-        await expect(check(await good({ list: [await hideElement('x'), { '...': 'decoy' }], more: { _sd: ['other'] } }))).resolves.toBeUndefined();
+        await expect(check(await good({ list: [await hideElement('x'), { '...': 'decoy' }], more: { _sd: ['other'] } }))).resolves.toMatchObject({ key: 0 });
     });
 
     it('is refused before its first day, with some room for the clock', async () => {
         const inMinutes = (m: number) => ({ nbf: Date.now() / 1000 + m * 60 });
         await expect(check(await good(inMinutes(60)))).rejects.toThrow('not valid yet');
-        await expect(check(await good(inMinutes(2)))).resolves.toBeUndefined();
+        await expect(check(await good(inMinutes(2)))).resolves.toMatchObject({ key: 0 });
     });
 
     it('is refused when only one half of the key is ours', async () => {
@@ -86,10 +86,10 @@ describe('a received SD-JWT VC', () => {
 });
 
 describe('a received mdoc', () => {
-    const check = (raw: string) => checkReceived(raw, 'mso_mdoc', jwk);
+    const check = (raw: string) => checkReceived(raw, 'mso_mdoc', [jwk]);
 
     it('is taken when it is correct', async () => {
-        await expect(check(await signedMdoc(by, mine, { name: 'Ada', photo: new Uint8Array(3) }))).resolves.toBeUndefined();
+        await expect(check(await signedMdoc(by, mine, { name: 'Ada', photo: new Uint8Array(3) }))).resolves.toMatchObject({ key: 0 });
     });
 
     it('is refused when a value, or the signature, is changed', async () => {
@@ -108,7 +108,7 @@ describe('a received mdoc', () => {
         };
         const item = (digestID: number) => new Tag(new Uint8Array(encoder.encode(new Map<string, unknown>(
             [['digestID', digestID], ['random', new Uint8Array(16)], ['elementIdentifier', 'age'], ['elementValue', 99]]))), 24);
-        await expect(check(await change({ name: 'Ada' }, () => {}))).resolves.toBeUndefined();
+        await expect(check(await change({ name: 'Ada' }, () => {}))).resolves.toMatchObject({ key: 0 });
         await expect(check(await change({ name: 'Ada' }, items => items.push(item(7))))).rejects.toThrow(WRONG);
         await expect(check(await change({ name: 'Ada' }, items => items.push(items[0])))).rejects.toThrow(WRONG);
     });
@@ -118,7 +118,7 @@ describe('a received mdoc', () => {
     });
 
     it('is refused when it is for another key, or has expired', async () => {
-        await expect(check(await signedMdoc(by, await generateHolderKeyPair(), {}))).rejects.toThrow(NOT_MINE);
+        await expect(check(await signedMdoc(by, await generateKeyPair(), {}))).rejects.toThrow(NOT_MINE);
         const validityInfo = new Map([['validFrom', new Date(0)], ['validUntil', new Date(1000)]]);
         const later = new Map([['validFrom', new Date(Date.now() + 9e6)], ['validUntil', new Date(Date.now() + 9e7)]]);
         await expect(check(await signedMdoc(by, mine, {}, { validityInfo: later }))).rejects.toThrow('not valid yet');

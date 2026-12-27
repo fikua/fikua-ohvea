@@ -37,6 +37,8 @@
                     </div>
                     <h1>Your Digital Wallet</h1>
                     <p class="login-sub">Manage your verifiable credentials securely. Authenticate with biometrics to access your wallet.</p>
+                    <p id="login-message" class="login-message" role="alert"></p>
+                    <button id="btn-login-reset" class="btn hidden">Delete the data of the revoked wallet</button>
 
                     <div id="login-phase-start" class="phase">
                         <button id="btn-login" class="btn btn-accent btn-lg">
@@ -51,6 +53,7 @@
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
                             Create passkey
                         </button>
+                        <p class="login-hint">The passkey opens an account of this wallet at its provider, without your name. The provider keeps the keys of your credentials, and can revoke the wallet if you lose the device.</p>
                     </div>
 
                     <div id="login-phase-install" class="phase hidden">
@@ -63,6 +66,7 @@
                         <button id="btn-skip-install" class="btn-link">Continue in browser</button>
                     </div>
 
+                    <button id="btn-login-lost" class="btn-link">I lost the device of another wallet</button>
                     <div id="login-phase-loading" class="phase hidden">
                         <div class="spinner"></div>
                         <p class="login-status">Authenticating...</p>
@@ -127,15 +131,18 @@
                     <button id="btn-install-dismiss" class="btn-icon btn-icon--sm" aria-label="Dismiss">&times;</button>
                 </div>
 
+                <p id="wallet-notice" class="wallet-notice hidden" role="status"></p>
                 <!-- Tabs -->
                 <div class="tabs">
                     <button class="tab active" data-tab="credentials">Credentials</button>
                     <button class="tab" data-tab="activity">Activity</button>
+                    <button class="tab" data-tab="settings">Wallet</button>
                     <button class="tab" data-tab="logs">Logs</button>
                 </div>
 
                 <!-- Credentials Tab -->
                 <section id="tab-credentials" class="tab-content">
+                    <div id="restore-list" class="restore-list"></div>
                     <div id="credentials-list" class="credentials-grid">
                         <div class="empty-state">
                             <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
@@ -147,6 +154,10 @@
 
                 <!-- Activity Tab -->
                 <section id="tab-activity" class="tab-content hidden">
+                    <div id="activity-actions" class="section-actions hidden">
+                        <button id="btn-activity-export" class="btn btn-sm">Export the activity</button>
+                        <button id="btn-activity-delete" class="btn btn-sm">Delete all</button>
+                    </div>
                     <div id="activity-list" class="activity-list">
                         <div class="empty-state">
                             <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
@@ -156,6 +167,29 @@
                     </div>
                 </section>
 
+                <!-- Wallet Tab -->
+                <section id="tab-settings" class="tab-content settings hidden">
+                    <h3>About this wallet</h3>
+                    <div class="claims-list">
+                        <div class="claim-row"><span class="claim-label">Provider</span><span class="claim-value">Fikua Ohvea</span></div>
+                        <div class="claim-row"><span class="claim-label">Version</span><span id="wallet-version" class="claim-value"></span></div>
+                        <div class="claim-row"><span class="claim-label">Issuer of the PID</span><span id="wallet-pid-provider" class="claim-value"></span></div>
+                        <div class="claim-row"><span class="claim-label">Certification</span><span class="claim-value">Not certified</span></div>
+                    </div>
+                    <p>This is a test wallet. It is not certified, so it does not show the EU trust mark. Do not use it with real data.</p>
+                    <a id="wallet-certification" class="btn-link" target="_blank" rel="noopener noreferrer">What the provider says about its certification</a>
+                    <h3>Change of wallet</h3>
+                    <p>You can take your activity and the list of your credentials to another wallet. There you ask for each credential again.</p>
+                    <div class="section-actions">
+                        <button id="btn-wallet-export" class="btn">Move to another wallet</button>
+                        <button id="btn-wallet-import" class="btn">Bring from another wallet</button>
+                        <input id="wallet-import-file" type="file" class="hidden" aria-label="File of the other wallet">
+                    </div>
+                    <h3>Delete the wallet</h3>
+                    <p>The provider revokes this wallet for ever. Its credentials, keys and activity are deleted.</p>
+                    <button id="btn-wallet-reset" class="btn btn-danger">Delete this wallet</button>
+                    <p id="wallet-message" class="wallet-message" role="status"></p>
+                </section>
                 <!-- Logs Tab -->
                 <section id="tab-logs" class="tab-content hidden">
                     <div id="logs-list" class="logs-list">
@@ -199,6 +233,7 @@
                     <h2>Review Credential</h2>
                     <p class="flow-sub">The following credential has been issued. Review the details before storing it.</p>
                     <div id="consent-issuer" class="consent-issuer"></div>
+                    <div id="consent-warnings" class="consent-warnings hidden" role="alert"></div>
                     <div id="consent-claims" class="consent-claims"></div>
                     <div class="consent-actions">
                         <button id="btn-consent-reject" class="btn">Decline</button>
@@ -253,7 +288,10 @@
                 <div id="detail-header" class="detail-header"></div>
                 <div id="detail-claims" class="detail-claims"></div>
                 <div id="detail-metadata" class="detail-metadata"></div>
+                <p id="detail-message" class="wallet-message" role="status"></p>
                 <div class="detail-actions">
+                    <button id="btn-renew-credential" class="btn hidden">Renew</button>
+                    <button id="btn-revoke-credential" class="btn hidden">Revoke</button>
                     <button id="btn-delete-credential" class="btn btn-danger">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                         Delete Credential
@@ -327,6 +365,41 @@
         </div>
     </dialog>
 
+    <!-- One operation of the activity -->
+    <dialog id="activity-modal" class="modal" aria-labelledby="activity-title">
+        <div class="modal-inner">
+            <div class="modal-header">
+                <h3 id="activity-title"></h3>
+                <button id="btn-close-activity" class="btn-icon" aria-label="Close">&times;</button>
+            </div>
+            <div id="activity-detail" class="activity-detail"></div>
+        </div>
+    </dialog>
+    <!-- Password of a file -->
+    <dialog id="password-modal" class="modal" aria-labelledby="password-title">
+        <form id="password-form" class="modal-inner">
+            <div class="modal-header"><h3 id="password-title"></h3></div>
+            <p id="password-help" class="modal-sub"></p>
+            <div id="password-choices"></div>
+            <label for="password-input">Password (12 characters or more)</label>
+            <input type="password" id="password-input" class="input" autocomplete="new-password" required>
+            <div class="modal-actions">
+                <button type="button" id="btn-password-cancel" class="btn">Cancel</button>
+                <button type="submit" class="btn btn-accent">Continue</button>
+            </div>
+        </form>
+    </dialog>
+    <!-- Revocation code of a new wallet -->
+    <dialog id="revocation-modal" class="modal" aria-labelledby="revocation-title">
+        <div class="modal-inner">
+            <div class="modal-header"><h3 id="revocation-title">Keep this code</h3></div>
+            <p class="modal-sub">If you lose this device, this code revokes the wallet. Keep it in another place. It is shown only now.</p>
+            <p id="revocation-code" class="revocation-code"></p>
+            <div class="modal-actions">
+                <button id="btn-revocation-kept" class="btn btn-accent">I have kept it</button>
+            </div>
+        </div>
+    </dialog>
     <!-- Tx Code Modal -->
     <dialog id="txcode-modal" class="modal">
         <div class="modal-inner">
