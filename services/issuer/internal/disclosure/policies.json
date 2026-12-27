@@ -1,0 +1,10 @@
+{
+  "urn:fikua:padro:barcelona:1": {
+    "id": "padro-barcelona-1",
+    "description": "This certificate of residence is for municipal services and citizen participation. The issuer names the services that may ask for it.",
+    "authority": "Sandbox Padró Provider (TEST)",
+    "authorized_relying_parties": [
+      { "identifier": "NTRES-SANDBOXRP", "service": "demo-portal", "name": "Fikua Ohvea demo portal (TEST)" }
+    ]
+  }
+}

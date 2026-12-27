@@ -95,3 +95,8 @@ CREATE TABLE IF NOT EXISTS reissue_grants (
     data_until          TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_reissue_grants_record ON reissue_grants(issuance_record_id);
+
+-- activation_hash: the hash of the code that the person needs to accept the
+-- offer (ARF 3.0 ISSU_05, ISSU_27c); NULL for an offer of an earlier version.
+ALTER TABLE issuance_records ADD COLUMN IF NOT EXISTS activation_hash BYTEA;
+ALTER TABLE issuance_records ADD COLUMN IF NOT EXISTS activation_tries SMALLINT NOT NULL DEFAULT 0;

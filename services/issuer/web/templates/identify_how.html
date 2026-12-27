@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Identification — Fikua Ohvea</title>
+    <link rel="icon" type="image/svg+xml" href="{{static "favicon.svg"}}">
+    <link rel="stylesheet" href="{{static "identify.css"}}">
+    <link rel="stylesheet" href="{{static "brand/brand.css"}}">
+</head>
+<body>
+    <nav class="nav">
+        <div class="nav-inner">
+            <span class="nav-brand">
+                <img class="nav-logo" src="{{static "favicon.svg"}}" alt="" width="28" height="28">
+                <span class="nav-name">Fikua Ohvea</span>
+                <span class="nav-label">Identification</span>
+            </span>
+        </div>
+    </nav>
+
+    <main>
+        <div class="id-container phase">
+            <div class="id-icon">
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            </div>
+            <h1>{{.Title}}</h1>
+            <p class="id-sub">{{.Text}} This is a test environment: credentials hold fictitious data only.</p>
+
+            <form method="post" action="/identify/pid" class="form-card">
+                <input type="hidden" name="session" value="{{.Session}}">
+                {{if .Error}}<p class="form-alert" role="alert">{{.Error}}</p>{{end}}
+                <div class="id-actions">
+                    {{if .WithPID}}<button type="submit" class="btn btn-accent">Identify with your PID</button>{{end}}
+                    <button type="submit" class="btn" formaction="/identify/reject">Go back to the wallet</button>
+                </div>
+            </form>
+        </div>
+    </main>
+    <footer class="foot">
+        <div class="foot-inner">
+            <p>Sandbox: every credential is a test and has no legal value.</p>
+            <span>Fikua Ohvea · a project by <a href="https://fikua.com/en/projects/">Fikua</a></span>
+            <nav aria-label="Legal texts">
+                <a href="https://fikua.com/en/legal-notice/">Legal notice</a>
+                <a href="https://fikua.com/en/legal/ohvea/privacy/">Privacy</a>
+                <a href="https://fikua.com/en/legal/ohvea/terms/">Terms of use</a>
+                <a href="https://fikua.com/en/legal/ohvea/cookies/">Cookies</a>
+                <a href="https://ohvea.fikua.com/en/legal/licenses/">Licences</a>
+                <a href="mailto:hola@fikua.com">hola@fikua.com</a>
+            </nav>
+        </div>
+    </footer>
+</body>
+</html>

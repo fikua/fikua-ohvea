@@ -336,6 +336,10 @@
         html += `<div class="result-uri" title="Click to copy" id="offer-uri">${esc(offerUri)}</div>`;
         html += `<div class="result-deeplink"><a href="${esc(walletLink)}" class="btn btn-accent" target="_blank">Open in Wallet</a></div>`;
 
+        if (data.activation_code) {
+            html += `<div class="result-code"><p>Activation code. Give it to the person after you check their identity, and not in the same message as the offer. It is not shown again.</p><p><strong id="activation-code">${esc(data.activation_code)}</strong></p></div>`;
+        }
+
         content.innerHTML = html;
 
         const canvas = document.getElementById('qr-canvas');

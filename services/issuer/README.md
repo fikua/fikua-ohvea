@@ -35,6 +35,9 @@ last 5 minutes. Beyond the registered claims they carry `issuance_record_id`
 (the record the credential is built from), `c_nonce` (accepted as the
 wallet's first proof-JWT nonce) and `client_id`.
 
+What the issuer decides on identification, reuse, dates and revocation is in
+[docs/policies.md](docs/policies.md).
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -52,6 +55,12 @@ wallet's first proof-JWT nonce) and `client_id`.
 | `FIKUA_ISSUABLE_SCHEMES` | `urn:eudi:pid:1,urn:fikua:padro:barcelona:1` | schemes this issuer builds configurations for (the identification form renders their claims) |
 | `FIKUA_DSS_URL`, `FIKUA_DSS_CLIENT_ID`, `FIKUA_DSS_CLIENT_SECRET`, `FIKUA_DSS_CREDENTIAL_ID`, `FIKUA_DSS_CREDENTIAL_PASSWORD` | *(unset)* | the default signer: remote signing through Fikua Sign (CSC v2.1 `signHash`). It signs every scheme without its own signer, and the status list |
 | `FIKUA_SIGNERS` | *(unset)* | schemes with their own signer, `<scheme id>=<NAME>,...` (for example `urn:fikua:padro:barcelona:1=PUB_EAA`). Each NAME needs `FIKUA_DSS_<NAME>_CLIENT_ID`, `_CLIENT_SECRET`, `_CREDENTIAL_ID` and `_CREDENTIAL_PASSWORD`. A scheme must be issuable; a wrong entry stops the issuer. `issuing_authority`, `issuing_country` and `x5c` come from each signer's certificate, and `/oid4vci/v1/jwks` publishes every signer's key |
+| `FIKUA_KEY_LEVEL` | `iso_18045_basic` | the lowest level of the keys of a wallet, from its key attestation. `none` accepts keys without attestation: local development and conformance tests only |
+| `FIKUA_SELF_DECLARED_DATA` | *(unset)* | `1` lets a person without an offer write the data of the credential, and nobody checks it. Demos and conformance tests only |
+| `FIKUA_PID_LOGIN_CLIENT_ID` | *(unset)* | client of the relying party's OpenID Provider that identifies with their PID the person who asks for a padró. Unset: the padró needs an offer |
+| `FIKUA_PID_LOGIN_ISSUER`, `FIKUA_PID_LOGIN_SCOPE` | `https://ohvea-relying-party.fikua.com/oidc/v1`, `padro_issuance_pid` | that provider, and its credential scope for the PID |
+| `FIKUA_RESIDENTS_FILE` | *(unset)* | JSON register of residents. Unset: the invented people of `internal/residents/test-residents.json` |
+| `FIKUA_DISCLOSURE_POLICIES_FILE` | *(unset)* | JSON embedded disclosure policies by scheme. Unset: `internal/disclosure/policies.json` |
 | `FIKUA_DB_URL` | *(unset)* | Postgres DSN for issuance records |
 | `FIKUA_OPERATOR_ISSUER` | *(unset)* | the operators' identity provider (Keycloak realm URL, e.g. `https://auth.fikua.com/realms/ohvea`). Unset: the operator routes answer 503 to every request |
 | `FIKUA_OPERATOR_AUDIENCE` | `FIKUA_BASE_URL` | expected `aud` of an operator token |
@@ -79,22 +88,24 @@ make run          # http://localhost:8080
 - `GET /.well-known/openid-credential-issuer` — OID4VCI metadata (no `authorization_servers`: the issuer is its own AS).
 - `GET /oid4vci/v1/jwks` — public JWK Set of the credential-signing key.
 - `GET /oid4vci/v1/issuance/fields?credential_type=…` — the fields a person fills in for that credential, from its scheme in the attestation registry.
-- `POST /oid4vci/v1/issuance` — *operator* — trigger an issuance with the subject's data (checked against those fields), returns a `credential_offer_uri` (by-reference authorization_code credential offer).
+- `POST /oid4vci/v1/issuance` — *operator* — trigger an issuance with the subject's data (checked against those fields), returns a `credential_offer_uri` (by-reference authorization_code credential offer) and the `activation_code` that the person needs to accept it.
 - `GET /oid4vci/v1/credential-offer/{id}` — resolves a `credential_offer_uri` to its Credential Offer JSON.
 - `GET /oid4vci/v1/issuance` — *operator* — paginated, sortable issuance record listing.
 - `POST /oid4vci/v1/nonce` — c_nonce issuance (OID4VCI §7), DPoP-validated when an access token is presented.
-- `POST /oid4vci/v1/credential` — credential issuance (SD-JWT VC or mdoc).
+- `POST /oid4vci/v1/credential` — credential issuance (SD-JWT VC or mdoc), a batch of up to 10 with a key attestation.
 - `POST /oid4vci/v1/notification` — no-op per OID4VCI §10.1 (this issuer doesn't yet track notification_id).
 - `GET /.well-known/oauth-authorization-server` — RFC 8414 metadata of the in-process AS.
 - `GET /oid4vci/v1/as/jwks` — public JWK Set of the access-token key (the AS's `jwks_uri`; not the credential key above).
 - `POST /oid4vci/v1/par` — Pushed Authorization Request.
 - `GET /oid4vci/v1/authorize` — resolves a PAR `request_uri` into an authorization code, or redirects to identification.
-- `POST /oid4vci/v1/token` — authorization_code grant, DPoP-bound RFC 9068 JWT.
+- `POST /oid4vci/v1/token` — authorization_code and refresh_token grants, DPoP-bound RFC 9068 JWT. The refresh token gets new copies of the credential for 30 days, only for the same wallet.
+- `POST /oid4vci/v1/credential/revoke` — the wallet revokes its credentials: form `refresh_token`, with the wallet attestation and DPoP headers of the token endpoint.
+- `GET /wallets`, `GET /disclosure-policies/{name}` — public pages: the accepted wallets, and who may ask for a credential.
 - `POST /oid4vci/v1/issuance/{id}/revoke` — *operator* — revoke an issued credential (status list entry INVALID). A short-lived credential (Rulebook `revocation: not_applicable_short_lived`, such as the padró) has no status list entry and cannot be revoked.
 - `GET /operator/login`, `GET /operator/callback` — the portal's sign-in (code flow with PKCE against the realm, then `303` back to the portal).
 - `GET /operator/session` — `{"name"}` of the signed-in operator, or `401`.
 - `POST /operator/logout` — ends the session and revokes the refresh token; returns the Keycloak `logout_url` for the browser.
-- `GET /identify/?session=…` — the identification page; its form posts to `POST /identify/complete` or `POST /identify/reject`, which answer with a `303` redirect (browser-facing, not wallet-facing). For a request that comes from a credential offer, the same page asks the person to accept (`POST /identify/accept`) or reject the offer. An offer has one answer and expires after 15 minutes; a used, rejected or expired one gives an error page.
+- `GET /identify/?session=…` — the identification page; its form posts to `POST /identify/complete` or `POST /identify/reject`, which answer with a `303` redirect (browser-facing, not wallet-facing). For a request that comes from a credential offer, the same page asks the person to accept (`POST /identify/accept`) or reject the offer. A credential of the register (padró) asks for the PID instead: `POST /identify/pid` goes to the relying party and `GET /identify/pid/callback` comes back. An offer has one answer and expires after 15 minutes; a used, rejected or expired one gives an error page.
 - `GET /health` — health check (reports `degraded` if the attestation-registry catalogue refresh is stale).
 - `GET /openapi.yaml` — OpenAPI spec.
 
@@ -138,7 +149,9 @@ The issuer deletes the subject's data by itself (`internal/issuance/retention.go
 within an hour after a credential is issued, and within 24 hours in any other case
 (an offer nobody accepted, a failed issuance). An issued record stays without data
 while its credential can be revoked: until a day after it expires. The record of a
-credential that cannot be revoked (short-lived) is deleted within 24 hours. The
+credential that cannot be revoked (short-lived) is deleted within 24 hours. For
+a reissue, a copy stays 30 days, sealed with a key that comes from the refresh token of the
+wallet: the issuer cannot open it alone (`internal/issuance/reissue.go`). The
 operator's list does not show a deleted record. The privacy policy of `ohvea.fikua.com` publishes the
 two limits, and a test checks that the purge keeps them.
 

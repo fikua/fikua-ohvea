@@ -68,7 +68,7 @@ func (h *Handler) triggerIssuance(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid request body: "+err.Error()))
 		return
 	}
-	result, err := h.issuance.TriggerIssuance(req)
+	result, err := h.issuance.TriggerIssuance(r.Context(), req)
 	count(r.Context(), opOfferCreate, err)
 	if err != nil {
 		writeOAuthError(w, err)

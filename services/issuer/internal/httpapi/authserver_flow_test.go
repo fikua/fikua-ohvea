@@ -382,7 +382,7 @@ func TestCredentialOfferPage(t *testing.T) {
 		}
 		html(t, e.postForm(t, "/identify/complete", identifyForm(session, map[string]string{"given_name": "Eve"}), nil), 400)
 
-		accepted := e.postForm(t, "/identify/accept", identifyForm(session, nil), nil)
+		accepted := e.postForm(t, "/identify/accept", identifyForm(session, map[string]string{"activation_code": "12345678"}), nil)
 		if accepted.status != http.StatusSeeOther {
 			t.Fatalf("accept = %d %s", accepted.status, accepted.body)
 		}
@@ -410,7 +410,7 @@ func TestCredentialOfferPage(t *testing.T) {
 
 	t.Run("accept needs an offer and a readable form", func(t *testing.T) {
 		_, session := e.identify(t, w)
-		html(t, e.postForm(t, "/identify/accept", identifyForm(session, nil), nil), 400)
+		html(t, e.postForm(t, "/identify/accept", identifyForm(session, map[string]string{"activation_code": "12345678"}), nil), 400)
 		req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/identify/accept", strings.NewReader("a=%zz"))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		html(t, do(t, req), 400)
@@ -560,7 +560,7 @@ func (e *env) openOffer(t *testing.T, w *wallet, issuerState string) (requestURI
 func (e *env) code(t *testing.T, w *wallet) string {
 	t.Helper()
 	uri, session := e.openOffer(t, w, "offer-1")
-	cookie := setCookie(t, e.postForm(t, "/identify/accept", identifyForm(session, nil), nil))
+	cookie := setCookie(t, e.postForm(t, "/identify/accept", identifyForm(session, map[string]string{"activation_code": "12345678"}), nil))
 	return codeFrom(t, e.get(t, authorizePath(uri), cookie.Name+"="+cookie.Value))
 }
 

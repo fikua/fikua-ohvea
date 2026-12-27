@@ -47,6 +47,9 @@ func (noRecords) CreateRecord(context.Context, string, map[string]any, string, s
 	return "rec", nil
 }
 
+func (noRecords) CheckActivation(_ context.Context, _, code string) (bool, int, error) {
+	return code == "12345678", 4, nil
+}
 func (noRecords) KeepWallet(context.Context, string, walletunit.Status) error  { return nil }
 func (noRecords) AllowReissue(context.Context, string, string) (string, error) { return "", nil }
 func (noRecords) Reissue(context.Context, string, string) (string, bool, error) {
@@ -91,6 +94,7 @@ type env struct {
 	store *issuance.Store
 	// issued is a record of store with a revocable credential.
 	issued string
+	h      *Handler
 }
 
 func newEnv(t *testing.T, registry registryclient.Lister, records authserver.IssuanceRecords) *env {
@@ -112,10 +116,11 @@ func newEnv(t *testing.T, registry registryclient.Lister, records authserver.Iss
 	svc := issuance.NewService(testBaseURL, asKey, session.NewStore(), store, store, nil, issuance.Credentials{})
 	h := NewHandler(testBaseURL, cache, []string{"urn:eudi:pid:1"}, nil, svc, as, asKey, web.OpenAPISpec)
 	h.AllowOwnRevocation(oneGrant{issued})
+	h.Identification(nil, true)
 	h.Routes(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, asKey: asKey, as: as, store: store, issued: issued}
+	return &env{srv: srv, asKey: asKey, as: as, store: store, issued: issued, h: h}
 }
 
 func getJSON(t *testing.T, url string) map[string]any {

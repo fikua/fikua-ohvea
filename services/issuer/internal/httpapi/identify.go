@@ -2,8 +2,11 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
@@ -27,6 +30,7 @@ import (
 var (
 	identifyTemplate = web.Page("identify.html")
 	offerTemplate    = web.Page("offer.html")
+	howTemplate      = web.Page("identify_how.html")
 )
 
 const (
@@ -103,6 +107,7 @@ type offerView struct {
 	Session        string
 	CredentialName string
 	CredentialType string
+	Error          string
 }
 
 // identifyPage implements GET /identify/?session=...: the identification
@@ -116,7 +121,7 @@ func (h *Handler) identifyPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isOffer {
-		h.offerPage(w, session, credentialType)
+		h.offerPage(w, http.StatusOK, session, credentialType, "")
 		return
 	}
 	fields, err := h.identifyFormFor(session)
@@ -124,15 +129,19 @@ func (h *Handler) identifyPage(w http.ResponseWriter, r *http.Request) {
 		writeAuthorizeError(w, err)
 		return
 	}
+	if how, ok := h.otherWay(session); ok {
+		renderPage(w, http.StatusOK, howTemplate, how)
+		return
+	}
 	renderIdentify(w, http.StatusOK, formView(session, fields, nil, nil))
 }
 
-func (h *Handler) offerPage(w http.ResponseWriter, session, credentialType string) {
-	view := offerView{Session: session, CredentialName: credentialType, CredentialType: credentialType}
+func (h *Handler) offerPage(w http.ResponseWriter, status int, session, credentialType, problem string) {
+	view := offerView{Session: session, CredentialName: credentialType, CredentialType: credentialType, Error: problem}
 	if def, _, ok := h.catalogue.Resolve(credentialType); ok && def.Rulebook.AttestationType != "" {
 		view.CredentialName = def.Rulebook.AttestationType
 	}
-	renderPage(w, http.StatusOK, offerTemplate, view)
+	renderPage(w, status, offerTemplate, view)
 }
 
 // offerAccept implements POST /identify/accept, the "Accept" button of a
@@ -143,7 +152,14 @@ func (h *Handler) offerAccept(w http.ResponseWriter, r *http.Request) {
 		writeAuthorizeError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid form body: "+err.Error()))
 		return
 	}
-	redirect, cookieValue, recordID, err := h.authServer.AcceptOffer(r.Context(), r.PostForm.Get("session"))
+	session := r.PostForm.Get("session")
+	redirect, cookieValue, recordID, err := h.authServer.AcceptOffer(r.Context(), session, strings.TrimSpace(r.PostForm.Get("activation_code")))
+	var wrong *authserver.WrongCodeError
+	if errors.As(err, &wrong) {
+		slog.InfoContext(r.Context(), "wrong activation code", "tries_left", wrong.Left)
+		h.wrongCode(w, session, wrong.Left)
+		return
+	}
 	count(r.Context(), opOfferAccept, err)
 	if err != nil {
 		writeAuthorizeError(w, err)
@@ -154,6 +170,19 @@ func (h *Handler) offerAccept(w http.ResponseWriter, r *http.Request) {
 		audit.OfferAnswered(r.Context(), recordID, true)
 	}
 	http.Redirect(w, r, redirect, http.StatusSeeOther)
+}
+
+// wrongCode shows the offer again, or its end when no tries are left.
+func (h *Handler) wrongCode(w http.ResponseWriter, session string, left int) {
+	credentialType, _, err := h.authServer.PendingOffer(session)
+	if err == nil && left == 0 {
+		err = oauth2.BadRequest(oauth2.InvalidRequest, "The activation code was wrong too many times. Ask the issuer for a new offer.")
+	}
+	if err != nil {
+		writeAuthorizeError(w, err)
+		return
+	}
+	h.offerPage(w, http.StatusUnprocessableEntity, session, credentialType, fmt.Sprintf("The activation code is not right. Tries left: %d.", left))
 }
 
 // identifyComplete implements POST /identify/complete, the form submit.
@@ -171,6 +200,11 @@ func (h *Handler) identifyComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	session := r.PostForm.Get("session")
 	fields, err := h.identifyFormFor(session)
+	if err == nil {
+		if _, ok := h.otherWay(session); ok {
+			err = oauth2.BadRequest(oauth2.InvalidRequest, "This credential does not take data that the person writes")
+		}
+	}
 	if err != nil {
 		writeAuthorizeError(w, err)
 		return

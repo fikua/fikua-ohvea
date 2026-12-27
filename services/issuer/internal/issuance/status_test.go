@@ -174,7 +174,7 @@ func newCredentialRequest(t *testing.T, method registryclient.RevocationMethod) 
 	store := NewStore()
 	s := NewService(base, newKey(t), session.NewStore(), store, store, accesstoken.New(base, base, keys, noRevocations{}),
 		Credentials{Catalogue: revocationCatalogue{method}, Issuer: claimset.Issuer{Authority: "Test PID Provider", Country: "ES"}})
-	res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
+	res, err := s.TriggerIssuance(context.Background(), TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestOnlyARevocableIssuedCredentialCarriesAStatus(t *testing.T) {
 
 func TestAShortLivedCredentialCannotBeRevoked(t *testing.T) {
 	s, _ := statusService(t)
-	res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
+	res, err := s.TriggerIssuance(context.Background(), TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
 	if err != nil {
 		t.Fatal(err)
 	}

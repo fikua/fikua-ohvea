@@ -1,6 +1,7 @@
 package issuance
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -112,7 +113,7 @@ func subjectInput() map[string]any {
 // record triggers an issuance and returns the completed data of its record.
 func completed(t *testing.T, s *Service) map[string]any {
 	t.Helper()
-	res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
+	res, err := s.TriggerIssuance(context.Background(), TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,10 +127,10 @@ func completed(t *testing.T, s *Service) map[string]any {
 
 func TestTriggerIssuanceChecksTheData(t *testing.T) {
 	s := testService(t)
-	if _, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:nope"}); err == nil || !strings.Contains(err.Error(), "does not issue") {
+	if _, err := s.TriggerIssuance(context.Background(), TriggerIssuanceRequest{CredentialType: "urn:nope"}); err == nil || !strings.Contains(err.Error(), "does not issue") {
 		t.Errorf("unknown type: %v", err)
 	}
-	_, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: map[string]any{"given_name": "Ada"}})
+	_, err := s.TriggerIssuance(context.Background(), TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: map[string]any{"given_name": "Ada"}})
 	if err == nil || !strings.Contains(err.Error(), "birth_date: required") {
 		t.Errorf("missing data: %v", err)
 	}
@@ -140,7 +141,7 @@ func TestTheOfferHasEveryFormat(t *testing.T) {
 	const sdjwt, mdoc = "urn:eudi:pid:1", "urn:eudi:pid:1.mdoc"
 	for asked, want := range map[string][]string{sdjwt: {sdjwt, mdoc}, mdoc: {mdoc, sdjwt}} {
 		s := testService(t)
-		res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: asked, CredentialData: subjectInput()})
+		res, err := s.TriggerIssuance(context.Background(), TriggerIssuanceRequest{CredentialType: asked, CredentialData: subjectInput()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -274,7 +275,7 @@ func TestEachFormatHasItsOwnStatus(t *testing.T) {
 	s, _ := statusService(t)
 	def := pidScheme()
 	def.Rulebook.Revocation = "attestation_status_list"
-	res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
+	res, err := s.TriggerIssuance(context.Background(), TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
 	if err != nil {
 		t.Fatal(err)
 	}

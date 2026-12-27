@@ -37,6 +37,7 @@ type Store struct {
 	byIssuerState map[string]string // issuer_state -> record id
 	wallets       map[string]map[statusKey]walletunit.Status
 	grants        map[grantKey]Grant
+	activations   map[string]activation
 
 	statusMu      sync.Mutex
 	statusByIdx   map[int64]statusEntry
@@ -56,6 +57,7 @@ func NewStore() *Store {
 		byIssuerState: make(map[string]string),
 		wallets:       make(map[string]map[statusKey]walletunit.Status),
 		grants:        make(map[grantKey]Grant),
+		activations:   make(map[string]activation),
 		statusByIdx:   make(map[int64]statusEntry),
 		statusByRecID: make(map[string][]int64),
 		newIdx:        randomIdx,

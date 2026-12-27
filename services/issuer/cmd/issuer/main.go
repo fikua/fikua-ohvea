@@ -36,11 +36,14 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/config"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/credentialconfig"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/disclosure"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/operatorsession"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/pidlogin"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/residents"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/walletunit"
 	"github.com/fikua/fikua-ohvea/services/issuer/web"
@@ -143,6 +146,14 @@ func main() {
 	mux := http.NewServeMux()
 	api := httpapi.NewHandler(cfg.BaseURL, cache, cfg.IssuableSchemes, issuerKey, issuanceService, authServer, asKey, web.OpenAPISpec)
 	api.AllowOwnRevocation(records)
+	api.Identification(identifyByPID(cfg), cfg.SelfDeclared)
+	policies, err := disclosure.Load(cfg.DisclosurePoliciesFile, cfg.BaseURL)
+	if err != nil {
+		telemetry.Fatal("disclosure policies not loaded", "startup.disclosure_policies", err)
+	}
+	api.Inform(func(ctx context.Context) ([]string, error) {
+		return walletProviders.Names(ctx, cfg.WalletProvidersListURL)
+	}, policies)
 	identify(api, cfg)
 	portalOrigin := protectOperatorRoutes(api, mux, cfg)
 	api.Routes(mux)
@@ -152,6 +163,28 @@ func main() {
 		telemetry.Fatal("server stopped", "server.stopped", err)
 	}
 }
+
+// identifyByPID is how a person gets their padró: with the PID, from the
+// register of residents.
+func identifyByPID(cfg config.Config) map[string]httpapi.ByPID {
+	if cfg.SelfDeclared {
+		slog.Warn("a person can write the data of a credential, and nobody checks it")
+	}
+	if cfg.PIDLoginClientID == "" {
+		return nil
+	}
+	register, err := residents.Load(cfg.ResidentsFile)
+	if err != nil {
+		telemetry.Fatal("register of residents not loaded", "startup.residents", err)
+	}
+	return map[string]httpapi.ByPID{padroScheme: {Register: register, Login: pidlogin.New(pidlogin.Config{
+		Issuer: cfg.PIDLoginIssuer, ClientID: cfg.PIDLoginClientID, Scope: cfg.PIDLoginScope,
+		CallbackURL: cfg.BaseURL + httpapi.PIDCallbackPath, HTTPClient: telemetry.HTTPClient(10 * time.Second),
+	})}}
+}
+
+// padroScheme is the scheme whose data comes from the register of residents.
+const padroScheme = "urn:fikua:padro:barcelona:1"
 
 // identify gives the issuer its access certificate, when there is one, and the
 // registration certificates of its services.

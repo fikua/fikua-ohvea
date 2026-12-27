@@ -267,7 +267,9 @@ func TestCovers(t *testing.T) {
 		}
 	}
 
-	ended := mustLoad(t, use, "            createdAt: *start\n            revokedAt: 2027-02-01T00:00:00Z\n            credentials")
+	// Both uses of the service read the birthdate.
+	end := "            createdAt: *start\n            revokedAt: 2027-02-01T00:00:00Z\n            credentials"
+	ended := mustLoad(t, use, end, use, end)
 	if !ended.Covers(rp, "", birthdate, now) {
 		t.Error("an intended use does not count before its end date")
 	}

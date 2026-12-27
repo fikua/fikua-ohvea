@@ -7,6 +7,7 @@ package credentialconfig
 import (
 	"time"
 
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/disclosure"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 )
 
@@ -80,9 +81,11 @@ func (c *Config) UseOnce(batchSize, trigger int) {
 }
 
 type CredentialMetadata struct {
-	ReusePolicy *ReusePolicy `json:"credential_reuse_policy,omitempty"`
-	Display     []Display    `json:"display"`
-	Claims      []Claim      `json:"claims"`
+	// DisclosurePolicy: see package disclosure.
+	DisclosurePolicy *disclosure.Policy `json:"embedded_disclosure_policy,omitempty"`
+	ReusePolicy      *ReusePolicy       `json:"credential_reuse_policy,omitempty"`
+	Display          []Display          `json:"display"`
+	Claims           []Claim            `json:"claims"`
 }
 
 type Display struct {

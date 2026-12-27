@@ -139,6 +139,7 @@ func (s *Store) remove(recordID string) {
 	delete(s.byIssuerState, s.records[recordID].IssuerState)
 	delete(s.records, recordID)
 	delete(s.wallets, recordID)
+	delete(s.activations, recordID)
 	for hash, g := range s.grants {
 		if g.RecordID == recordID {
 			delete(s.grants, hash)

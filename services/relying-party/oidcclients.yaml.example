@@ -29,6 +29,15 @@ clients:
     # Optional, false by default. true: no QR code, only a wallet on the same
     # device, whose return to this browser is checked (HAIP §5.1).
     # same_device_only: false
+  # The issuer, that reads the PID of a person to issue their padró
+  # (FIKUA_PID_LOGIN_CLIENT_ID of services/issuer).
+  - client_id: ohvea-issuer-padro
+    token_endpoint_auth_method: none
+    redirect_uris:
+      - "https://ohvea-issuer.fikua.com/identify/pid/callback"
+    scope: "openid"
+    release_claims: true
+    same_device_only: true
 
 # Per OpenID4VP 1.0 §5.5 ("Using Scope Parameter to Request
 # Presentations"): each entry here is a scope value a Relying Party's own
@@ -48,6 +57,11 @@ credential_scopes:
     # this scope only ever learns a random `sub`, new for each login, never any
     # disclosed claim — see CredentialScope.Claims's doc comment.
     claims: []
+
+  - name: padro_issuance_pid
+    credential_type: "urn:eudi:pid:1"
+    intended_use: padro-issuance-pid
+    claims: [given_name, family_name, birthdate]
 
   - name: padro_girona
     credential_type: "urn:fikua:padro:girona:1"

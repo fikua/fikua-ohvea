@@ -88,7 +88,7 @@ func (f *fixture) code() string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	_, cookie, _, err := f.svc.AcceptOffer(ctx, mustSession(f.t, page.IdentifyRedirect))
+	_, cookie, _, err := f.svc.AcceptOffer(ctx, mustSession(f.t, page.IdentifyRedirect), "12345678")
 	if err != nil {
 		f.t.Fatal(err)
 	}

@@ -1,0 +1,14 @@
+[
+  {
+    "given_name": "Erika", "family_name": "Mustermann", "birth_date": "1984-01-26", "nationality": "DE",
+    "document_type": "PASSPORT", "document_number": "TEST0000001",
+    "resident_street": "Carrer de Prova, 2", "resident_municipality": "Barcelona", "resident_district": "Gràcia",
+    "resident_postal_code": "08012", "registration_date": "2019-05-20"
+  },
+  {
+    "given_name": "Laia", "family_name": "Puig Serra", "birth_date": "1992-03-14", "nationality": "ES",
+    "document_type": "DNI", "document_number": "00000000T",
+    "resident_street": "Carrer de Prova, 1", "resident_municipality": "Barcelona", "resident_district": "Eixample",
+    "resident_postal_code": "08001", "registration_date": "2020-09-01"
+  }
+]

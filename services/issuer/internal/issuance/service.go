@@ -146,6 +146,9 @@ type TriggerIssuanceRequest struct {
 type TriggerIssuanceResult struct {
 	IssuanceID         string `json:"issuance_id"`
 	CredentialOfferURI string `json:"credential_offer_uri"`
+	// ActivationCode is what the person needs to accept the offer. The operator
+	// gives it by another channel, once.
+	ActivationCode string `json:"activation_code"`
 }
 
 // TriggerIssuance creates an issuance record and an authorization_code
@@ -156,7 +159,7 @@ type TriggerIssuanceResult struct {
 // response — OID4VCI §4.1's two delivery styles are equivalent, but the
 // deep link a wallet actually scans/opens embeds this URI, not the
 // offer object itself.
-func (s *Service) TriggerIssuance(req TriggerIssuanceRequest) (TriggerIssuanceResult, error) {
+func (s *Service) TriggerIssuance(ctx context.Context, req TriggerIssuanceRequest) (TriggerIssuanceResult, error) {
 	credentialType := req.CredentialType
 	def, _, ok := s.catalogue.Resolve(credentialType)
 	if !ok {
@@ -176,6 +179,14 @@ func (s *Service) TriggerIssuance(req TriggerIssuanceRequest) (TriggerIssuanceRe
 	issuerState := session.RandomToken(16)
 	s.issuances.UpdateIssuerState(rec.ID, issuerState)
 
+	code, err := newActivationCode()
+	if err == nil {
+		err = s.issuances.SetActivation(ctx, rec.ID, activationHash(rec.ID, code))
+	}
+	if err != nil {
+		return TriggerIssuanceResult{}, oauth2.ServiceUnavailable(oauth2.ServerError, "Failed to protect the offer")
+	}
+
 	offer := oid4vci.AuthorizationCodeOffer(s.baseURL, credentialconfig.IDs(def, credentialType), issuerState)
 	offerJSON, err := json.Marshal(offer)
 	if err != nil {
@@ -185,7 +196,7 @@ func (s *Service) TriggerIssuance(req TriggerIssuanceRequest) (TriggerIssuanceRe
 	s.issuances.UpdateStatus(rec.ID, statusOfferCreated)
 
 	offerURI := s.baseURL + "/oid4vci/v1/credential-offer/" + offerID
-	return TriggerIssuanceResult{IssuanceID: rec.ID, CredentialOfferURI: offerURI}, nil
+	return TriggerIssuanceResult{IssuanceID: rec.ID, CredentialOfferURI: offerURI, ActivationCode: code}, nil
 }
 
 // GetCredentialOffer resolves a by-reference credential offer id

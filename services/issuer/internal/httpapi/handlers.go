@@ -24,6 +24,7 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/credentialconfig"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/disclosure"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oid4vci"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
@@ -50,6 +51,12 @@ type Handler struct {
 	access     *accesscert.Key
 	registered []*registration.Source
 	grants     Grants
+	// byPID and selfDeclared: see Identification.
+	byPID        map[string]ByPID
+	selfDeclared bool
+	// wallets and policies: see Inform.
+	wallets  WalletNames
+	policies disclosure.Policies
 }
 
 // NewHandler builds an httpapi Handler. authServer is the in-process
@@ -104,6 +111,10 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /identify/complete", h.identifyComplete)
 	mux.HandleFunc("POST /identify/accept", h.offerAccept)
 	mux.HandleFunc("POST /identify/reject", h.identifyReject)
+	mux.HandleFunc("POST /identify/pid", h.identifyPID)
+	mux.HandleFunc("GET /wallets", h.acceptedWallets)
+	mux.HandleFunc("GET "+disclosure.PathPrefix+"{name}", h.disclosurePolicy)
+	mux.HandleFunc("GET "+pidCallbackPath, h.identifyPIDCallback)
 	mux.Handle("GET /static/", web.Static.Handler())
 }
 
@@ -135,6 +146,7 @@ func (h *Handler) credentialConfigurations() (configs map[string]any, statusPeri
 		if levels := h.issuance.KeyLevels(); levels != nil {
 			cfg.RequireKeyAttestation(levels, period)
 		}
+		cfg.CredentialMetadata.DisclosurePolicy = h.policies[credentialconfig.SchemeID(id)]
 		cfg.UseOnce(issuance.BatchSize, issuance.ReissueTrigger)
 		configs[id] = cfg
 	}

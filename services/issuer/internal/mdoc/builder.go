@@ -8,6 +8,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/validity"
 )
 
 // defaultValidityDays is 1 year, matching the Java issuer's MdocBuilder
@@ -132,11 +133,11 @@ func (b *Builder) BuildBase64URL() (string, error) {
 }
 
 func (b *Builder) buildValidityInfo() validityInfo {
-	now := time.Now()
+	from, until := validity.Period(time.Now(), b.validity)
 	return validityInfo{
-		Signed:     tdate(now),
-		ValidFrom:  tdate(now),
-		ValidUntil: tdate(now.Add(b.validity)),
+		Signed:     tdate(from),
+		ValidFrom:  tdate(from),
+		ValidUntil: tdate(until),
 	}
 }
 

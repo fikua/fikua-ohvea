@@ -11,6 +11,7 @@ package authserver
 import (
 	"context"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
@@ -97,6 +98,9 @@ type IssuanceRecords interface {
 	// CloseOffer records the person's answer to an open offer. ok is false
 	// when it is not open any more: an offer has one answer.
 	CloseOffer(ctx context.Context, recordID string, accepted bool) (ok bool, err error)
+	// CheckActivation tells whether code is the one the operator gave for an
+	// offer; left is how many tries remain, and with none the offer closes.
+	CheckActivation(ctx context.Context, recordID, code string) (ok bool, left int, err error)
 	// CreateRecord records a new issuance carrying the credential data
 	// collected by the identification flow, returning its id.
 	CreateRecord(ctx context.Context, credentialType string, credentialData map[string]any, sourceType, sourceRef string) (recordID string, err error)
@@ -404,8 +408,9 @@ func (s *Service) PendingOffer(sessionToken string) (credentialType string, isOf
 // AcceptOffer implements POST /identify/accept: the person accepts the
 // credential offer. It closes the offer, so no other authorization can use
 // it, and sends the browser back to /authorize like CompleteIdentification
-// (same cookie, same replay). recordID is empty on a replay.
-func (s *Service) AcceptOffer(ctx context.Context, sessionToken string) (redirect, cookieValue, recordID string, err error) {
+// (same cookie, same replay). recordID is empty on a replay. code is the
+// activation code: a wrong one gives a WrongCodeError.
+func (s *Service) AcceptOffer(ctx context.Context, sessionToken, code string) (redirect, cookieValue, recordID string, err error) {
 	if cached, ok := s.sessions.GetIdentifyReplay(sessionToken); ok {
 		return cached, "", "", nil
 	}
@@ -413,6 +418,16 @@ func (s *Service) AcceptOffer(ctx context.Context, sessionToken string) (redirec
 		return "", "", "", err
 	} else if !isOffer {
 		return "", "", "", oauth2.BadRequest(oauth2.InvalidRequest, "This session has no credential offer to accept")
+	}
+	// Before the session ends: the person can correct a typing error.
+	if pending, ok := s.sessions.GetPendingAuth(sessionToken); ok {
+		valid, left, err := s.records.CheckActivation(ctx, pending[pendingOfferKey], code)
+		if err != nil {
+			return "", "", "", errRecordsUnavailable(err)
+		}
+		if !valid {
+			return "", "", "", &WrongCodeError{Left: left}
+		}
 	}
 	params, ok := s.sessions.ConsumePendingAuth(sessionToken)
 	if !ok {
@@ -424,6 +439,14 @@ func (s *Service) AcceptOffer(ctx context.Context, sessionToken string) (redirec
 	}
 	redirect, cookieValue = s.backToAuthorize(sessionToken, recordID, params)
 	return redirect, cookieValue, recordID, nil
+}
+
+// WrongCodeError is the answer to a wrong activation code. With no tries left,
+// the offer is closed.
+type WrongCodeError struct{ Left int }
+
+func (e *WrongCodeError) Error() string {
+	return "the activation code is not right, tries left: " + strconv.Itoa(e.Left)
 }
 
 func (s *Service) closeOffer(ctx context.Context, recordID string, accepted bool) error {

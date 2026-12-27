@@ -11,6 +11,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwt"
 
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/validity"
 )
 
 // defaultValiditySeconds is 1 year, matching the Java issuer's
@@ -121,11 +122,11 @@ func (b *Builder) Build() (string, error) {
 	}
 	sortDigests(top)
 
-	now := time.Now()
+	from, until := validity.Period(time.Now(), time.Duration(b.validitySeconds)*time.Second)
 	builder := jwt.NewBuilder().
 		Issuer(b.issuer).
-		IssuedAt(now).
-		Expiration(now.Add(time.Duration(b.validitySeconds)*time.Second)).
+		IssuedAt(from).
+		Expiration(until).
 		Claim("vct", b.vct)
 	if len(made) > 0 {
 		builder = builder.Claim("_sd_alg", "sha-256")
