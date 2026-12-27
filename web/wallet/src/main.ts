@@ -9,10 +9,12 @@ import {
 import { esc, formatTime, formatDate, generateRandomString, isHttpUrl } from './utils';
 import {
     generateHolderKeyPair, generateExtractableKeyPair, generatePkce,
-    exportKeyPair, importKeyPair,
+    exportKeyPair, exportPublicJwk, importKeyPair,
 } from './crypto';
-import { openDb, saveCredential, getCredential, getAllCredentials, removeCredential, forgetIssuanceTokens, logActivity, getAllActivity } from './storage';
+import { openDb, saveCredential, getCredential, getAllCredentials, removeCredential, forgetIssuanceTokens, markRevoked, logActivity, getAllActivity } from './storage';
 import { getPrfWiaKeyPair } from './prf';
+import { checkReceived } from './received';
+import { currentStatus, knownStatus, type Status } from './status';
 import { parseSdJwt } from './sdjwt';
 import { parseMdoc } from './mdoc';
 import { InvalidQueryError, NoMatchError, planPresentation, type Candidate, type Plan } from './dcql';
@@ -32,7 +34,7 @@ import { UntrustedVerifierError, type Verifier } from './trust';
 import type {
     CredentialOffer, CredentialIssuerMetadata, AuthServerMetadata,
     CredentialResponse, GrantInfo, OfferData, StoredCredential,
-    AuthFlowState, AuthCodeGrant,
+    AuthFlowState, AuthCodeGrant, DcqlQuery,
 } from './types';
 
 // =========================================================================
@@ -310,6 +312,30 @@ function formatClaimValue(key: string, value: unknown): string {
 // Rendering — Credentials
 // =========================================================================
 
+const STATUS_TEXTS: Record<Status, { text: Msg; style: string }> = {
+    valid: { text: 'VALID', style: 'valid' },
+    expired: { text: 'EXPIRED', style: 'revoked' },
+    revoked: { text: 'REVOKED', style: 'revoked' },
+    suspended: { text: 'SUSPENDED', style: 'pending' },
+    unknown: { text: 'NOT CHECKED', style: 'pending' },
+};
+
+function statusLabel(status: Status): string {
+    const { text, style } = STATUS_TEXTS[status];
+    return `<span class="credential-status status--${style}">${t(text)}</span>`;
+}
+
+// Reads the status list and writes the label again. The first time that a
+// credential is revoked, the wallet keeps it and tells the person (VCR_19).
+async function refreshStatus(cred: StoredCredential, place: HTMLElement): Promise<void> {
+    const status = await currentStatus(cred);
+    const label = place.querySelector('.credential-status');
+    if (label) label.outerHTML = statusLabel(status);
+    if (status !== 'revoked' || !await markRevoked(cred.id)) return;
+    await logActivity('Credential revoked', getCredentialDisplayName(cred), cred.issuerName, 'deleted');
+    await renderActivity();
+}
+
 async function renderCredentials(): Promise<void> {
     const credentials = await getAllCredentials();
     const list = $('credentials-list');
@@ -346,7 +372,7 @@ async function renderCredentials(): Promise<void> {
                     <strong>${esc(name)}</strong>
                     <span>${esc(cred.issuerName || cred.issuer)}</span>
                 </div>
-                <span class="credential-status status--valid">${t('VALID')}</span>
+                ${statusLabel(knownStatus(cred))}
             </div>
             <div class="credential-details">
                 <span>${esc(cred.format || 'dc+sd-jwt')}</span>
@@ -356,6 +382,7 @@ async function renderCredentials(): Promise<void> {
             ${previewClaims ? '<div class="credential-claims-preview">' + previewClaims + '</div>' : ''}`;
         card.addEventListener('click', () => showCredentialDetail(cred.id));
         list.appendChild(card);
+        void refreshStatus(cred, card);
     }
 }
 
@@ -413,8 +440,10 @@ async function showCredentialDetail(credId: string): Promise<void> {
             </div>
             <h2>${esc(name)}</h2>
             <p class="detail-issuer">${esc(cred.issuerName || cred.issuer)}</p>
-            <span class="credential-status status--valid">${t('VALID')}</span>
+            ${statusLabel(knownStatus(cred))}
         </div>`;
+
+    void refreshStatus(cred, $('detail-header'));
 
     const skipKeys = new Set(['iss', 'sub', 'iat', 'exp', 'vct']);
     let claimsHtml = '<h3>' + t('Claims') + '</h3><div class="claims-list">';
@@ -820,7 +849,14 @@ async function processCredentialResponse(
         expiresAt = parsed.expiresAt ? new Date(parsed.expiresAt * 1000).toISOString() : null;
     }
 
-    checkCredentialType(credConfig, vct);
+    updateFlowStatus('Checking the credential...');
+    try {
+        checkCredentialType(credConfig, vct);
+        await checkReceived(rawCredential, format, await exportPublicJwk(holderKeyPair));
+    } catch (err) {
+        await notifyIssuer('credential_failure', issuerMeta, tokenResponse, credResponse.notification_id);
+        throw err;
+    }
 
     const accepted = await showCredentialConsent(claims, issuerUrl, issuerMeta);
 
@@ -1030,7 +1066,7 @@ async function handlePresentationRequest(uri: string): Promise<void> {
 
         // 3. What the wallet can answer (DCQL).
         updateFlowStatus('Searching for matching credential...');
-        const plan = await planPresentation(authReq.dcql_query, await getAllCredentials());
+        const plan = await planWithUsable(authReq.dcql_query);
         plog('ok', 'The wallet can answer: ' + [...plan.candidates.keys()].join(', '));
 
         // 4. The person sees what goes, and chooses.
@@ -1099,6 +1135,22 @@ async function handlePresentationRequest(uri: string): Promise<void> {
         }
         if (err instanceof InvalidQueryError) plog('error', 'Invalid DCQL query');
         showFlowError(err instanceof Error ? err.message : 'Presentation failed');
+    }
+}
+
+// Leaves out what is expired or revoked: the verifier would refuse it. Only the
+// lists of the credentials that answer the request are read: the other issuers
+// do not learn that the person is sharing something.
+async function planWithUsable(query: DcqlQuery | undefined): Promise<Plan> {
+    const held = await getAllCredentials();
+    const answers = [...(await planPresentation(query, held)).candidates.values()].flat().map(c => c.credential);
+    const statuses = new Map(await Promise.all(answers.map(async c => [c.id, await currentStatus(c)] as const)));
+    const usable = held.filter(c => !['expired', 'revoked', 'suspended'].includes(statuses.get(c.id) ?? ''));
+    try {
+        return await planPresentation(query, usable);
+    } catch (err) {
+        if (!(err instanceof NoMatchError)) throw err;
+        throw new Error('Your credential has expired, or the issuer revoked or suspended it. No data was sent.' satisfies Msg);
     }
 }
 

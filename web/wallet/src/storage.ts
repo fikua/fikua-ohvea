@@ -111,6 +111,14 @@ export async function forgetIssuanceTokens(): Promise<void> {
     }
 }
 
+/** Keeps that a credential is revoked. False when it was known, or it is no longer here. */
+export async function markRevoked(id: string): Promise<boolean> {
+    const cred = await getCredential(id);
+    if (!cred || cred.revoked) return false;
+    await saveCredential({ ...cred, revoked: true });
+    return true;
+}
+
 export async function logActivity(
     action: string,
     credentialName: string,

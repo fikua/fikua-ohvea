@@ -246,7 +246,7 @@ export async function requestCredential(
  * the person deletes a stored credential (ARF 3.0, PAD_03).
  */
 export async function notifyIssuer(
-    event: 'credential_accepted' | 'credential_deleted',
+    event: 'credential_accepted' | 'credential_deleted' | 'credential_failure',
     issuerMeta: Pick<CredentialIssuerMetadata, 'notification_endpoint'>,
     token: { access_token: string; token_type: string },
     notificationId?: string,

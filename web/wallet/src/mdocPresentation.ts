@@ -24,11 +24,11 @@ import { base64urlDecode, base64urlEncode } from './utils';
 // and binary keys; the same instance encodes and decodes for symmetry.
 const codec = new Encoder({ useRecords: false, mapsAsObjects: false, variableMapSize: true, tagUint8Array: false });
 
-function cborEncode(value: unknown): Uint8Array {
+export function cborEncode(value: unknown): Uint8Array {
     return new Uint8Array(codec.encode(value));
 }
 
-function cborDecode(bytes: Uint8Array): unknown {
+export function cborDecode(bytes: Uint8Array): unknown {
     return codec.decode(bytes);
 }
 
