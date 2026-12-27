@@ -3,10 +3,17 @@ package verifier
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
+	"math/big"
 	"strings"
 	"testing"
+	"time"
+
+	joseCert "github.com/lestrrat-go/jwx/v3/cert"
 
 	"github.com/fikua/fikua-ohvea/internal/trust"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
@@ -566,5 +573,28 @@ func TestHandleResponseRefusesAStatusItCannotRead(t *testing.T) {
 		if result := presentPID(t, svc, newTestIssuerKey(t), status); result.Status != StatusError || !strings.Contains(result.ErrorDescription, "status") {
 			t.Errorf("%s: %+v", name, result)
 		}
+	}
+}
+
+// The wallet learns that the check failed, not the address nor the reason.
+func TestRevocationFailureDoesNotTellTheAddress(t *testing.T) {
+	issuer := newTestIssuerKey(t)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test-issuer"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		CRLDistributionPoints: []string{"http://127.0.0.1:1/ca.crl"},
+		IssuingCertificateURL: []string{"http://127.0.0.1:1/ca.crt"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &issuer.priv.PublicKey, issuer.priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer.x5cChain = &joseCert.Chain{}
+	if err := issuer.x5cChain.AddString(base64.StdEncoding.EncodeToString(der)); err != nil {
+		t.Fatal(err)
+	}
+	result := presentPID(t, newTestService(t), issuer, nil)
+	if result.Status != StatusError || !strings.HasSuffix(result.ErrorDescription, "the revocation of the issuer certificate cannot be checked") {
+		t.Fatalf("got %+v", result)
 	}
 }

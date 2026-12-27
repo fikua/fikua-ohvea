@@ -167,6 +167,16 @@ func TestRevocation(t *testing.T) {
 			p.serve("/ca.crl", p.crl(ca, before, after, nil))
 			return Provider{issuance: certs(leaf)}, certs(leaf)
 		}, ""},
+		{"leaf and its CA in the trusted list", func(p *pki) (Provider, []*x509.Certificate) {
+			ca := p.issue("ca", true, nil, "", "")
+			leaf := p.issue("leaf", false, &ca, "/ca.crl", "")
+			p.serve("/ca.crl", p.crl(ca, before, after, nil))
+			return Provider{issuance: certs(leaf, ca)}, certs(leaf)
+		}, ""},
+		{"address written by a revoked CA", func(p *pki) (Provider, []*x509.Certificate) {
+			provider, _, ca := p.revokedCA(before, after)
+			return provider, certs(p.issue("leaf", false, &ca, "/internal", ""), ca)
+		}, "revoked"},
 		{"leaf in the trusted list, revoked", func(p *pki) (Provider, []*x509.Certificate) {
 			ca := p.issue("ca", true, nil, "", "")
 			leaf := p.issue("leaf", false, &ca, "/ca.crl", "/ca.crt")
@@ -463,5 +473,40 @@ func TestRevocationRedirects(t *testing.T) {
 	}
 	if err := get(func(string, int) string { return "ftp://ca.example/ca.crl" }); err == nil || !strings.Contains(err.Error(), "only an absolute http") {
 		t.Errorf("redirect to another scheme: %v", err)
+	}
+}
+
+// Whoever has the key of a trusted leaf can send many certificates of its CA.
+func TestRevocationKeepsOneListPerCA(t *testing.T) {
+	p := newPKI(t)
+	now := time.Now()
+	ca := p.issue("ca", true, nil, "", "")
+	leaf := p.issue("leaf", false, &ca, "/ca.crl", "")
+	p.serve("/ca.crl", p.crl(ca, now.Add(-time.Hour), now.Add(48*time.Hour), nil))
+	r := NewRevocation()
+	for range 5 {
+		if err := r.Check(context.Background(), Provider{issuance: certs(leaf)}, certs(leaf, p.twin(ca, nil, ""))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(r.crls) != 1 || p.count("/ca.crl") != 1 {
+		t.Errorf("%d lists in memory and %d downloads, want 1 and 1", len(r.crls), p.count("/ca.crl"))
+	}
+}
+
+func TestRevocationCAAtTheSameAddress(t *testing.T) {
+	p := newPKI(t)
+	now := time.Now()
+	good, other := p.issue("good", true, nil, "", ""), p.issue("other", true, nil, "", "")
+	p.serve("/ca.crt", good.cert.Raw)
+	p.serve("/ca.crl", p.crl(good, now.Add(-time.Hour), now.Add(48*time.Hour), nil))
+	r := NewRevocation()
+	bad := p.issue("leaf", false, &other, "/ca.crl", "/ca.crt")
+	if r.Check(context.Background(), Provider{issuance: certs(bad)}, certs(bad)) == nil {
+		t.Fatal("the certificate of another CA was accepted")
+	}
+	leaf := p.issue("leaf", false, &good, "/ca.crl", "/ca.crt")
+	if err := r.Check(context.Background(), Provider{issuance: certs(leaf)}, certs(leaf)); err != nil {
+		t.Fatal(err)
 	}
 }

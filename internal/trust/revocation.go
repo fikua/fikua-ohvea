@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -77,7 +78,7 @@ func (r *Revocation) Check(ctx context.Context, provider Provider, chain []*x509
 	}
 	err := ErrNotTrusted
 	for _, path := range paths {
-		if err = r.checkPath(ctx, path, chain[1:]); err == nil {
+		if err = r.checkPath(ctx, path, slices.Concat(provider.issuance, chain[1:])); err == nil {
 			return nil
 		}
 	}
@@ -85,13 +86,15 @@ func (r *Revocation) Check(ctx context.Context, provider Provider, chain []*x509
 }
 
 // checkPath checks path, which ends at an anchor. The anchor is not checked,
-// unless it is the leaf: then its CA is in sent or has to be downloaded.
-func (r *Revocation) checkPath(ctx context.Context, path, sent []*x509.Certificate) error {
+// unless it is the leaf: then its CA is in known or has to be downloaded.
+func (r *Revocation) checkPath(ctx context.Context, path, known []*x509.Certificate) error {
 	if len(path) == 1 {
-		return r.checkOne(ctx, path[0], issuerOf(path[0], sent))
+		return r.checkOne(ctx, path[0], issuerOf(path[0], known))
 	}
-	for i, cert := range path[:len(path)-1] {
-		if err := r.checkOne(ctx, cert, path[i+1]); err != nil {
+	// From the anchor down: the addresses that a CA wrote are followed only
+	// when that CA is not revoked.
+	for i := len(path) - 2; i >= 0; i-- {
+		if err := r.checkOne(ctx, path[i], path[i+1]); err != nil {
 			return err
 		}
 	}
@@ -130,7 +133,7 @@ func (r *Revocation) crl(ctx context.Context, crlURL string, cert, issuer *x509.
 	}
 
 	// The key has the CA too: a list is good or bad for one CA only.
-	doc := documentAt(&r.mu, r.crls, crlURL+" "+fingerprint(issuer))
+	doc := documentAt(&r.mu, r.crls, crlURL+" "+caID(issuer))
 	crl, err := doc.getUntil(now, func() (*x509.RevocationList, error) {
 		crl, err := r.fetchCRL(ctx, crlURL, issuer, now)
 		if err == nil && doc.ok && crl.ThisUpdate.Before(doc.value.ThisUpdate) {
@@ -196,7 +199,7 @@ func (r *Revocation) fetchIssuer(ctx context.Context, cert *x509.Certificate, no
 	err := errors.New("the certificate of the CA is not known")
 	for _, issuerURL := range cert.IssuingCertificateURL {
 		var issuer *x509.Certificate
-		issuer, err = documentAt(&r.mu, r.issuers, issuerURL+" "+fingerprint(cert)).get(now, func() (*x509.Certificate, error) {
+		issuer, err = documentAt(&r.mu, r.issuers, issuerURL+" "+digest(cert.Raw)).get(now, func() (*x509.Certificate, error) {
 			body, err := r.download(ctx, issuerURL)
 			if err != nil {
 				return nil, err
@@ -274,7 +277,14 @@ func issuerOf(cert *x509.Certificate, candidates []*x509.Certificate) *x509.Cert
 	return nil
 }
 
-func fingerprint(cert *x509.Certificate) string {
-	sum := sha256.Sum256(cert.Raw)
+// caID names what of a CA certificate decides if a list is good. Not the
+// whole certificate: whoever sends the chain can make many for one CA, and
+// each one would keep its list in memory.
+func caID(ca *x509.Certificate) string {
+	return fmt.Sprintf("%s %s %d", digest(ca.RawSubject), digest(ca.RawSubjectPublicKeyInfo), ca.KeyUsage)
+}
+
+func digest(data []byte) string {
+	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
