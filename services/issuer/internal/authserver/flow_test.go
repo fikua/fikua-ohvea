@@ -240,7 +240,7 @@ func TestRejectIdentification_RedirectsWithAccessDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, _ := url.Parse(redirect)
-	if u.Query().Get("error") != "access_denied" || u.Query().Get("state") != "s1" {
+	if u.Query().Get("error") != "access_denied" || u.Query().Get("state") != "s1" || u.Query().Get("iss") != svc.baseURL {
 		t.Fatalf("unexpected reject redirect %q", redirect)
 	}
 }

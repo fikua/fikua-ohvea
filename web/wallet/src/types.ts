@@ -43,6 +43,9 @@ export interface CredentialIssuerMetadata {
 
 export interface CredentialConfiguration {
     format: string;
+    scope?: string;
+    vct?: string; // dc+sd-jwt
+    doctype?: string; // mso_mdoc
     credential_metadata?: {
         display?: Array<{ name: string; description?: string }>;
     };
@@ -64,6 +67,7 @@ export interface AuthServerMetadata {
     code_challenge_methods_supported?: string[];
     dpop_signing_alg_values_supported?: string[];
     require_pushed_authorization_requests?: boolean;
+    authorization_response_iss_parameter_supported?: boolean;
 }
 
 export interface TokenResponse {
@@ -99,8 +103,6 @@ export interface StoredCredential {
     vct: string;
     claims: Record<string, unknown>;
     metadata: CredentialMetadata;
-    accessToken: string;
-    tokenType: string;
     holderKey: CryptoKeyPair;
     issuedAt: number;
 }
@@ -109,8 +111,6 @@ export interface CredentialMetadata {
     alg: string;
     issuedAt: string | null;
     expiresAt: string | null;
-    notificationId: string | null;
-    notificationEndpoint: string | null;
 }
 
 export interface ActivityEntry {
@@ -159,6 +159,10 @@ export interface ParsedMdoc {
     raw: string;
     docType: string;
     claims: Record<string, unknown>;
+    /** The same claims by namespace and element. */
+    nameSpaces: Map<string, Map<string, unknown>>;
+    /** Certificates of the issuer (DER), leaf first. */
+    x5chain: Uint8Array[];
     validFrom: string | null;
     validUntil: string | null;
 }
@@ -235,6 +239,7 @@ export interface Oid4vpAuthorizationRequest {
 
 export interface DcqlQuery {
     credentials: DcqlCredentialQuery[];
+    credential_sets?: { options: string[][]; required?: boolean }[];
 }
 
 export interface DcqlCredentialQuery {
@@ -242,11 +247,13 @@ export interface DcqlCredentialQuery {
     format: string;
     // vct_values for dc+sd-jwt; doctype_value for mso_mdoc.
     meta?: { vct_values?: string[]; doctype_value?: string };
+    trusted_authorities?: { type: string; values: string[] }[];
     claims?: DcqlClaimQuery[];
+    claim_sets?: string[][];
 }
 
 export interface DcqlClaimQuery {
-    path: string[];
-    values?: string[];
-    essential?: boolean;
+    id?: string;
+    path: (string | number | null)[];
+    values?: (string | number | boolean)[];
 }

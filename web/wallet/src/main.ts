@@ -11,20 +11,22 @@ import {
     generateHolderKeyPair, generateExtractableKeyPair, generatePkce,
     exportKeyPair, importKeyPair,
 } from './crypto';
-import { openDb, saveCredential, getCredential, getAllCredentials, deleteCredentialById, logActivity, getAllActivity } from './storage';
+import { openDb, saveCredential, getCredential, getAllCredentials, removeCredential, forgetIssuanceTokens, logActivity, getAllActivity } from './storage';
 import { getPrfWiaKeyPair } from './prf';
 import { parseSdJwt } from './sdjwt';
 import { parseMdoc } from './mdoc';
-import { buildMdocDeviceResponse } from './mdocPresentation';
+import { InvalidQueryError, NoMatchError, planPresentation, type Candidate, type Plan } from './dcql';
+import { drawPresentationConsent } from './presentationConsent';
 import { startScanning } from './qr-scanner';
 import {
     parseCredentialOfferFromUrl, presentationRequestFromUrl, isPresentationRequest, fetchCredentialOffer,
     fetchIssuerMetadata, fetchAuthServerMetadata, resolveAuthServerUrl,
+    credentialConfig, checkCredentialType, authorizationCode,
     analyzeGrant, requestToken, requestNonce,
-    buildProofJwt, requestCredential, sendNotification,
+    buildProofJwt, requestCredential, notifyIssuer,
     buildDpopProof, obtainWia, generateWiaPop,
     pushAuthorizationRequest, getPreAuthCode, getPreAuthTxCode,
-    fetchRequestObject, responseEncryption, buildVpToken, submitPresentation,
+    fetchRequestObject, buildAnswer, submitPresentation,
 } from './protocol';
 import { UntrustedVerifierError, type Verifier } from './trust';
 import type {
@@ -452,15 +454,7 @@ async function deleteCredential(credId: string): Promise<void> {
     const cred = await getCredential(credId);
     if (!cred) return;
 
-    if (cred.metadata?.notificationId && cred.metadata?.notificationEndpoint) {
-        await sendNotification(
-            cred.metadata.notificationEndpoint, cred.accessToken, cred.tokenType,
-            cred.metadata.notificationId, 'credential_deleted', 'User deleted the credential from wallet',
-        );
-    }
-
-    await deleteCredentialById(credId);
-    await logActivity('Credential deleted', getCredentialDisplayName(cred), cred.issuerName || cred.issuer, 'deleted');
+    await removeCredential(cred, getCredentialDisplayName(cred));
     await renderCredentials();
     await renderActivity();
     showScreen('wallet');
@@ -628,6 +622,10 @@ async function executeAuthCodeFlow(
     configId: string, authServerUrl: string,
 ): Promise<void> {
     const issuerUrl = offer?.credential_issuer ?? ISSUER_BASE;
+    // The scope of the metadata, never the identifier of the configuration
+    // (HAIP 1.0 §4.2).
+    const scope = credentialConfig(issuerMeta, configId).scope;
+    if (!scope) throw new Error('The issuer does not say how to ask for this credential' satisfies Msg);
     const clientId = WALLET_BASE;
     const redirectUri = WALLET_BASE + '/';
     const state = generateRandomString(16);
@@ -653,7 +651,7 @@ async function executeAuthCodeFlow(
             client_id: clientId,
             redirect_uri: redirectUri,
             response_type: 'code',
-            scope: configId,
+            scope,
             state,
             code_challenge: pkce.code_challenge,
             code_challenge_method: 'S256',
@@ -694,7 +692,7 @@ async function executeAuthCodeFlow(
     } else {
         authorizeUrl += '?response_type=code&client_id=' + encodeURIComponent(clientId)
             + '&redirect_uri=' + encodeURIComponent(redirectUri)
-            + '&scope=' + encodeURIComponent(configId)
+            + '&scope=' + encodeURIComponent(scope)
             + '&state=' + state
             + '&code_challenge=' + pkce.code_challenge
             + '&code_challenge_method=S256';
@@ -717,9 +715,7 @@ async function executeAuthCodeFlow(
 }
 
 async function handleAuthCallback(params: URLSearchParams): Promise<boolean> {
-    const code = params.get('code');
-    const state = params.get('state');
-    if (!code) return false;
+    if (!params.has('code') && !params.has('error')) return false;
 
     window.history.replaceState({}, '', window.location.pathname);
 
@@ -728,12 +724,12 @@ async function handleAuthCallback(params: URLSearchParams): Promise<boolean> {
     if (!flowStateJson) { showFlowError('No flow state found for authorization callback'); return true; }
 
     const flowState: AuthFlowState = JSON.parse(flowStateJson);
-    if (flowState.state !== state) { showFlowError('Authorization state mismatch'); return true; }
 
     showScreen('flow');
     showFlowPhase('processing');
 
     try {
+        const code = authorizationCode(params, flowState);
         const dpopKeyPair = flowState.dpopKeyPair ? await importKeyPair(flowState.dpopKeyPair) : null;
         const wiaKeyPair = flowState.wiaKeyPair ? await importKeyPair(flowState.wiaKeyPair) : null;
 
@@ -793,10 +789,10 @@ async function processCredentialResponse(
 ): Promise<void> {
     updateFlowStatus('Processing credential...');
     const rawCredential = credResponse.credentials[0].credential;
-    const credConfig = issuerMeta.credential_configurations_supported?.[configId];
-    const format = credConfig?.format ?? 'dc+sd-jwt';
+    const credConfig = credentialConfig(issuerMeta, configId);
+    const format = credConfig.format;
     const issuerDisplay = issuerMeta.display?.[0]?.name ?? issuerUrl;
-    const credName = credConfig?.credential_metadata?.display?.[0]?.name ?? getClaimLabel(configId);
+    const credName = credConfig.credential_metadata?.display?.[0]?.name ?? getClaimLabel(configId);
 
     // Parse according to format
     let claims: Record<string, unknown>;
@@ -824,6 +820,8 @@ async function processCredentialResponse(
         expiresAt = parsed.expiresAt ? new Date(parsed.expiresAt * 1000).toISOString() : null;
     }
 
+    checkCredentialType(credConfig, vct);
+
     const accepted = await showCredentialConsent(claims, issuerUrl, issuerMeta);
 
     if (accepted) {
@@ -841,34 +839,19 @@ async function processCredentialResponse(
                 alg,
                 issuedAt,
                 expiresAt,
-                notificationId: credResponse.notification_id ?? null,
-                notificationEndpoint: issuerMeta.notification_endpoint ?? null,
             },
-            accessToken: tokenResponse.access_token,
-            tokenType: tokenResponse.token_type,
             holderKey: holderKeyPair,
             issuedAt: Date.now(),
         });
 
-        if (credResponse.notification_id && issuerMeta.notification_endpoint) {
-            await sendNotification(
-                issuerMeta.notification_endpoint, tokenResponse.access_token,
-                tokenResponse.token_type, credResponse.notification_id, 'credential_accepted',
-            );
-        }
+        await notifyIssuer('credential_accepted', issuerMeta, tokenResponse, credResponse.notification_id);
 
         await logActivity('Credential received', credName, issuerDisplay, 'issued');
         await renderCredentials();
         await renderActivity();
         showScreen('wallet');
     } else {
-        if (credResponse.notification_id && issuerMeta.notification_endpoint) {
-            await sendNotification(
-                issuerMeta.notification_endpoint, tokenResponse.access_token,
-                tokenResponse.token_type, credResponse.notification_id,
-                'credential_failure', 'User declined the credential',
-            );
-        }
+        await notifyIssuer('credential_deleted', issuerMeta, tokenResponse, credResponse.notification_id);
         showScreen('wallet');
     }
 }
@@ -1045,78 +1028,26 @@ async function handlePresentationRequest(uri: string): Promise<void> {
             return;
         }
 
-        // 3. Parse DCQL query
-        const credQuery = authReq.dcql_query?.credentials?.[0];
-        if (!credQuery) {
-            showFlowError('No credential query in authorization request');
-            return;
-        }
-        const isMdoc = credQuery.format === 'mso_mdoc';
-        // mdoc claim paths are [namespace, element]; sd-jwt paths are [claim].
-        // Either way the element/claim name is the last path segment.
-        const requestedClaims = (credQuery.claims ?? []).map(c => c.path[c.path.length - 1]);
-        // Type values: doctype_value for mdoc, vct_values for sd-jwt.
-        const typeValues = isMdoc
-            ? (credQuery.meta?.doctype_value ? [credQuery.meta.doctype_value] : [])
-            : (credQuery.meta?.vct_values ?? []);
-        plog('info', 'Requested type: ' + typeValues.join(', '));
-        plog('info', 'Requested claims: ' + requestedClaims.join(', '));
-
-        // 4. Find matching credential (by vct/docType, both stored in c.vct).
+        // 3. What the wallet can answer (DCQL).
         updateFlowStatus('Searching for matching credential...');
-        const wantFormat = isMdoc ? 'mso_mdoc' : 'dc+sd-jwt';
-        const allCreds = await getAllCredentials();
-        const matching = allCreds.find(c =>
-            c.format === wantFormat && (typeValues.length === 0 || typeValues.includes(c.vct)),
-        );
+        const plan = await planPresentation(authReq.dcql_query, await getAllCredentials());
+        plog('ok', 'The wallet can answer: ' + [...plan.candidates.keys()].join(', '));
 
-        if (!matching) {
-            showFlowError('No matching credential found for type:', typeValues.join(', '));
-            return;
-        }
-        plog('ok', 'Found matching credential: ' + getCredentialDisplayName(matching));
-
-        // 5. Show presentation consent
-        const accepted = await showPresentationConsent(
-            matching, requestedClaims, verifier,
-        );
-
-        if (!accepted) {
+        // 4. The person sees what goes, and chooses.
+        const chosen = await showPresentationConsent(plan, verifier);
+        if (!chosen) {
             plog('info', 'User declined presentation');
             showScreen('wallet');
             return;
         }
 
-        // 6. Build VP Token
+        // 5. Build VP Token
         showFlowPhase('processing');
         updateFlowStatus('Building VP Token...');
-        let presentation: string;
-        if (isMdoc) {
-            // ISO mdoc: build a DeviceResponse bound to the verifier via the
-            // OID4VP session transcript (includes the response-encryption key
-            // thumbprint for direct_post.jwt).
-            presentation = await buildMdocDeviceResponse({
-                rawMdoc: matching.rawSdJwt, // raw IssuerSigned bytes (field is misnamed)
-                docType: matching.vct,
-                requestedElements: requestedClaims,
-                holderKey: matching.holderKey,
-                clientId: authReq.client_id,
-                nonce: authReq.nonce,
-                responseUri: authReq.response_uri,
-                // The key that encrypts the answer: the verifier checks it.
-                encryptionJwk: responseEncryption(authReq)?.key as { crv: string; kty: string; x: string; y: string },
-            });
-        } else {
-            presentation = await buildVpToken(
-                matching, requestedClaims, authReq.nonce, authReq.client_id,
-            );
-        }
-        // OID4VP 1.0 Final with DCQL: vp_token is keyed by the DCQL credential
-        // id, and each value is an ARRAY of presentation strings.
-        const vpToken = { [credQuery.id]: [presentation] };
-        plog('ok', 'VP Token built (' + presentation.length + ' bytes)');
+        const vpToken = await buildAnswer(authReq, chosen);
+        plog('ok', 'VP Token built for: ' + Object.keys(vpToken).join(', '));
 
-        // 7. Submit to verifier
+        // 6. Submit to verifier
         updateFlowStatus('Sending presentation to verifier...');
         const res = await submitPresentation(authReq, vpToken);
         if (!res.ok) {
@@ -1130,8 +1061,10 @@ async function handlePresentationRequest(uri: string): Promise<void> {
         const responseBody = await res.json().catch(() => ({} as Record<string, string>));
         const redirectUri = (responseBody as Record<string, string>).redirect_uri;
 
-        // 8. Log activity + show success
-        await logActivity('Credential presented', getCredentialDisplayName(matching), verifier.name, 'presented');
+        // 7. Log activity + show success
+        for (const { credential } of chosen.values()) {
+            await logActivity('Credential presented', getCredentialDisplayName(credential), verifier.name, 'presented');
+        }
         await renderActivity();
         updateFlowStatus('Presentation complete!');
 
@@ -1158,40 +1091,44 @@ async function handlePresentationRequest(uri: string): Promise<void> {
             showFlowError('The identity of who asks for your data could not be verified. The request is not trustworthy. No data was sent.');
             return;
         }
+        if (err instanceof NoMatchError) {
+            showFlowError(err.held
+                ? 'Your credential does not have all the data asked for. No data was sent. Type:'
+                : 'No matching credential found for type:', err.types.join(', '));
+            return;
+        }
+        if (err instanceof InvalidQueryError) plog('error', 'Invalid DCQL query');
         showFlowError(err instanceof Error ? err.message : 'Presentation failed');
     }
 }
 
-function showPresentationConsent(
-    credential: StoredCredential,
-    requestedClaims: string[],
-    verifier: Verifier,
-): Promise<boolean> {
+// Null when the person declines.
+function showPresentationConsent(plan: Plan, verifier: Verifier): Promise<Map<string, Candidate> | null> {
     return new Promise((resolve) => {
-        consentResolve = resolve;
+        let chosen = new Map<string, Candidate>();
+        const accept = $('btn-consent-accept') as HTMLButtonElement;
+        consentResolve = accepted => {
+            accept.disabled = false; // the same button stores a credential
+            resolve(accepted ? chosen : null);
+        };
         showFlowPhase('consent');
+        setConsentTexts('Share Credential', 'The verifier will receive exactly this data.', 'Share');
 
-        setConsentTexts('Share Credential', 'A verifier is requesting the following claims from your credential.', 'Share');
-
-        // Show verifier info
         $('consent-issuer').innerHTML = `
             <div class="consent-issuer-info">
                 <strong>${esc(verifier.name)}</strong>
                 <span>${esc(verifier.organization)}</span>
-                <span>${esc(getCredentialDisplayName(credential))}</span>
             </div>`;
 
-        // Show requested claims with current values
-        const requested = new Set(requestedClaims);
-        let html = '';
-        for (const [key, value] of Object.entries(credential.claims)) {
-            if (!requested.has(key)) continue;
-            html += `<div class="consent-claim">
-                <span class="consent-claim-label">${esc(getClaimLabel(key))}</span>
-                <span class="consent-claim-value">${esc(formatClaimValue(key, value))}</span>
-            </div>`;
-        }
-        $('consent-claims').innerHTML = html;
+        drawPresentationConsent($('consent-claims'), plan, {
+            credential: getCredentialDisplayName,
+            detail: c => c.issuerName + ' · ' + formatDate(c.issuedAt),
+            label: getClaimLabel,
+            value: formatClaimValue,
+        }, now => {
+            chosen = now;
+            accept.disabled = now.size === 0;
+        });
     });
 }
 
@@ -1338,12 +1275,14 @@ async function onSessionStart(): Promise<void> {
 
 async function init(): Promise<void> {
     await openDb();
+    // The wallet opens also when this clean-up fails: it tries again next time.
+    await forgetIssuanceTokens().catch(err => console.warn('Clean-up failed:', err));
     applyPrivacy();
 
     const params = new URLSearchParams(window.location.search);
 
     // Handle auth code callback
-    if (params.get('code') && hasSession()) {
+    if ((params.has('code') || params.has('error')) && hasSession()) {
         const handled = await handleAuthCallback(params);
         if (handled) return;
     }
