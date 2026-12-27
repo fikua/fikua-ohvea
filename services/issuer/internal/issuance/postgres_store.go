@@ -14,13 +14,14 @@ import (
 // the table it expects — applied idempotently at boot by the caller
 // (cmd/issuer/main.go), not by this type.
 type PostgresStore struct {
-	db *sql.DB
+	db     *sql.DB
+	newIdx func() (int64, error) // randomIdx, but in tests
 }
 
 // NewPostgresStore builds a PostgresStore around an already-open,
 // already-pinged *sql.DB.
 func NewPostgresStore(db *sql.DB) *PostgresStore {
-	return &PostgresStore{db: db}
+	return &PostgresStore{db: db, newIdx: randomIdx}
 }
 
 const recordColumns = "id, credential_type, credential_data, source_type, source_ref, status, issuer_state, created_at, updated_at"
@@ -151,15 +152,42 @@ func scanRecordRows(row rowScanner) (Record, error) {
 	return rec, err
 }
 
-// AllocateIdx implements StatusListStore. The primary key decides between two
-// allocations of the same idx: the second one inserts nothing and tries again.
-func (s *PostgresStore) AllocateIdx(issuanceRecordID string, expires time.Time) (int64, error) {
+// withRecordLocked runs do in a transaction that holds the record. An
+// allocation and a revocation of one record go one after the other: at the same
+// time, neither would see the other, and the new entry would stay valid.
+func (s *PostgresStore) withRecordLocked(issuanceRecordID string, do func(*sql.Tx) error) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`SELECT 1 FROM issuance_records WHERE id = $1 FOR UPDATE`, issuanceRecordID); err != nil {
+		return err
+	}
+	if err := do(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// AllocateIdx implements StatusListStore.
+func (s *PostgresStore) AllocateIdx(issuanceRecordID string, expires time.Time) (idx int64, err error) {
+	err = s.withRecordLocked(issuanceRecordID, func(tx *sql.Tx) error {
+		idx, err = s.insertEntry(tx, issuanceRecordID, expires)
+		return err
+	})
+	return idx, err
+}
+
+// insertEntry: the primary key decides between two allocations of the same idx.
+// The second one inserts nothing and tries again.
+func (s *PostgresStore) insertEntry(tx *sql.Tx, issuanceRecordID string, expires time.Time) (int64, error) {
 	for range allocateTries {
-		idx, err := randomIdx()
+		idx, err := s.newIdx()
 		if err != nil {
 			return 0, err
 		}
-		res, err := s.db.ExecContext(context.Background(), `
+		res, err := tx.Exec(`
 			INSERT INTO status_list_entries (idx, issuance_record_id, status, expires_at)
 			SELECT $1::bigint, $2::text, COALESCE(max(status), $3::smallint), $4::timestamptz
 			FROM status_list_entries WHERE issuance_record_id = $2
@@ -177,13 +205,16 @@ func (s *PostgresStore) AllocateIdx(issuanceRecordID string, expires time.Time) 
 
 // SetStatus implements StatusListStore.
 func (s *PostgresStore) SetStatus(issuanceRecordID string, value uint8) bool {
-	res, err := s.db.ExecContext(context.Background(),
-		`UPDATE status_list_entries SET status = $1, updated_at = now() WHERE issuance_record_id = $2`,
-		value, issuanceRecordID)
-	if err != nil {
-		return false
-	}
-	n, err := res.RowsAffected()
+	var n int64
+	err := s.withRecordLocked(issuanceRecordID, func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE status_list_entries SET status = $1, updated_at = now() WHERE issuance_record_id = $2`,
+			value, issuanceRecordID)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
 	return err == nil && n > 0
 }
 

@@ -418,6 +418,12 @@ func (s *Service) allocateStatus(def registryclient.Definition, issuanceRecordID
 	if err != nil {
 		return nil, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to allocate status list index: "+err.Error())
 	}
+	// Another request with the same token, after the revocation: there is no
+	// new credential. The entry is already invalid, so the list is built again.
+	if v, _ := s.statusList.StatusOf(issuanceRecordID); v != StatusValid {
+		s.invalidateStatusListToken()
+		return nil, oauth2.BadRequest(oauth2.CredentialRequestDenied, "The credential was revoked")
+	}
 	return &statusRef{idx, s.baseURL + "/oid4vci/v1/status-list/" + statusListID}, nil
 }
 

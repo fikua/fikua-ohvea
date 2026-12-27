@@ -17,16 +17,21 @@ const StatusListSize = 1 << 20
 // the list in use, all of them fail once in 2^32.
 const allocateTries = 32
 
+// firstIdx leaves the start of the list to the counter of 0.1.26. After a
+// rollback, that version goes on counting: an index that is taken would stop
+// every issuance.
+const firstIdx = 1 << 16
+
 var errStatusListFull = errors.New("no free index found in the status list")
 
 // randomIdx is an index of the list, so that it tells nothing about the
 // credential nor the order of issuance (ARF 3.0 VCR_17).
 func randomIdx() (int64, error) {
-	n, err := rand.Int(rand.Reader, big.NewInt(StatusListSize))
+	n, err := rand.Int(rand.Reader, big.NewInt(StatusListSize-firstIdx))
 	if err != nil {
 		return 0, err
 	}
-	return n.Int64(), nil
+	return firstIdx + n.Int64(), nil
 }
 
 // Status list values, per draft-ietf-oauth-status-list-21 §7.1's registry

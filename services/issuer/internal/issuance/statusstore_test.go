@@ -1,7 +1,7 @@
 package issuance
 
 import (
-	"os/exec"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -80,9 +80,9 @@ func TestIndexesAreRandom(t *testing.T) {
 // The database of 0.1.26 keeps its credentials, and that version can start
 // again on the new one.
 func TestTheSchemaOfTheEarlierVersion(t *testing.T) {
-	old, err := exec.Command("git", "show", "v0.1.26:services/issuer/db/schema.sql").Output()
+	old, err := os.ReadFile("testdata/schema-0.1.26.sql")
 	if err != nil {
-		t.Skip("no tag v0.1.26 in this checkout")
+		t.Fatal(err)
 	}
 	conn := testDB(t, string(old))
 	if _, err := conn.Exec(`
@@ -105,6 +105,10 @@ func TestTheSchemaOfTheEarlierVersion(t *testing.T) {
 	}
 	if n, err := s.PurgeExpiredStatuses(t.Context(), time.Now().Add(366*24*time.Hour)); err != nil || n != 1 {
 		t.Errorf("purged %d, %v; the credential of the earlier version may still be valid", n, err)
+	}
+	// The other entry of the record is alive: the record stays, to revoke it.
+	if _, ok := s.FindByID("a"); !ok {
+		t.Error("the record was deleted: its credential cannot be revoked")
 	}
 	if _, err := conn.Exec(string(old)); err != nil {
 		t.Errorf("the earlier version does not start: %v", err)

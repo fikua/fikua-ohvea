@@ -38,6 +38,7 @@ type Store struct {
 	statusMu      sync.Mutex
 	statusByIdx   map[int64]statusEntry
 	statusByRecID map[string][]int64
+	newIdx        func() (int64, error) // randomIdx, but in tests
 }
 
 type statusEntry struct {
@@ -52,6 +53,7 @@ func NewStore() *Store {
 		byIssuerState: make(map[string]string),
 		statusByIdx:   make(map[int64]statusEntry),
 		statusByRecID: make(map[string][]int64),
+		newIdx:        randomIdx,
 	}
 }
 
@@ -212,7 +214,7 @@ func (s *Store) AllocateIdx(issuanceRecordID string, expires time.Time) (int64, 
 		status = max(status, s.statusByIdx[idx].status)
 	}
 	for range allocateTries {
-		idx, err := randomIdx()
+		idx, err := s.newIdx()
 		if err != nil {
 			return 0, err
 		}
