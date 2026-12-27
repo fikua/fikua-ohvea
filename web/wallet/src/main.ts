@@ -24,7 +24,7 @@ import {
     buildProofJwt, requestCredential, sendNotification,
     buildDpopProof, obtainWia, generateWiaPop,
     pushAuthorizationRequest, getPreAuthCode, getPreAuthTxCode,
-    fetchRequestObject, buildVpToken, submitPresentation,
+    fetchRequestObject, responseEncryption, buildVpToken, submitPresentation,
 } from './protocol';
 import { UntrustedVerifierError, type Verifier } from './trust';
 import type {
@@ -1030,12 +1030,9 @@ async function handlePresentationRequest(uri: string): Promise<void> {
             return;
         }
 
-        // 2c. With response_mode direct_post / direct_post.jwt, redirect_uri MUST
-        // NOT be present (it is mutually exclusive with response_uri, OID4VP
-        // §5.9.3). Reject the request — do not present.
-        const isDirectPost = authReq.response_mode === 'direct_post'
-            || authReq.response_mode === 'direct_post.jwt';
-        if (isDirectPost && authReq.redirect_uri) {
+        // 2c. redirect_uri MUST NOT be present with response_uri (OID4VP §8.2).
+        // Reject the request — do not present.
+        if (authReq.redirect_uri) {
             showFlowError('Rejected: redirect_uri must not be present with direct_post');
             return;
         }
@@ -1106,7 +1103,8 @@ async function handlePresentationRequest(uri: string): Promise<void> {
                 clientId: authReq.client_id,
                 nonce: authReq.nonce,
                 responseUri: authReq.response_uri,
-                encryptionJwk: selectResponseEncryptionJwk(authReq),
+                // The key that encrypts the answer: the verifier checks it.
+                encryptionJwk: responseEncryption(authReq)?.key as { crv: string; kty: string; x: string; y: string },
             });
         } else {
             presentation = await buildVpToken(
@@ -1162,17 +1160,6 @@ async function handlePresentationRequest(uri: string): Promise<void> {
         }
         showFlowError(err instanceof Error ? err.message : 'Presentation failed');
     }
-}
-
-// Pick the verifier's EC response-encryption JWK from client_metadata.jwks,
-// used for the mdoc session-transcript thumbprint. Null if absent.
-function selectResponseEncryptionJwk(
-    authReq: import('./types').Oid4vpAuthorizationRequest,
-): { crv: string; kty: string; x: string; y: string } | null {
-    const jwks = (authReq.client_metadata?.jwks as { keys?: Array<Record<string, string>> } | undefined);
-    const keys = jwks?.keys ?? [];
-    const k = keys.find(j => j.kty === 'EC' && j.use === 'enc') ?? keys.find(j => j.kty === 'EC');
-    return k ? { crv: k.crv, kty: k.kty, x: k.x, y: k.y } : null;
 }
 
 function showPresentationConsent(
