@@ -507,11 +507,11 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 		// The status list of an mdoc is not checked yet
 		// (docs/issuer-trust-validation.md).
 		checkIssuer := func(chain []*x509.Certificate) error {
-			if err := checkAuthorities(cred, chain); err != nil {
+			issuer, err := s.issuers.FindIssuer(ctx, docType, chain)
+			if err != nil {
 				return err
 			}
-			_, err := s.issuers.FindIssuer(ctx, docType, chain)
-			return err
+			return checkAuthorities(cred, issuer, chain)
 		}
 		claims, err := mdocverify.Verify(vpToken, docType, v.ClientID, v.Nonce, thumbprint, v.ResponseURI, checkIssuer)
 		return claims, nil, err
@@ -524,12 +524,12 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 	if verifyErr == nil {
 		verifyErr = checkVCT(cred, result.VCT)
 	}
-	if verifyErr == nil {
-		verifyErr = checkAuthorities(cred, result.IssuerChain)
-	}
 	var issuer trust.Provider
 	if verifyErr == nil {
 		issuer, verifyErr = s.issuers.FindIssuer(ctx, result.VCT, result.IssuerChain)
+	}
+	if verifyErr == nil {
+		verifyErr = checkAuthorities(cred, issuer, result.IssuerChain)
 	}
 	if verifyErr == nil {
 		if err := s.revocation.Check(ctx, issuer, result.IssuerChain); err != nil {

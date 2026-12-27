@@ -70,14 +70,8 @@ func NewRevocation() *Revocation {
 // the certificates as they came: the sender chooses those, and could put
 // before a revoked CA another certificate with its name and key.
 func (r *Revocation) Check(ctx context.Context, provider Provider, chain []*x509.Certificate) error {
-	paths := verifiedPaths(chain, provider.issuance, r.now())
-	if len(provider.issuance) == 0 && len(chain) > 0 {
-		// A provider without anchors was not found in a list (Lists always
-		// gives them): only the leaf is known.
-		paths = [][]*x509.Certificate{chain[:1]}
-	}
 	err := ErrNotTrusted
-	for _, path := range paths {
+	for _, path := range provider.issuancePaths(chain, r.now()) {
 		if err = r.checkPath(ctx, path, slices.Concat(provider.issuance, chain[1:])); err == nil {
 			return nil
 		}

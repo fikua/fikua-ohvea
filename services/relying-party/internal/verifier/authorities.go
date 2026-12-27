@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/fikua/fikua-ohvea/internal/trust"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 )
@@ -35,19 +36,16 @@ func checkAuthoritiesQuery(authorities []session.DCQLTrustedAuthority) error {
 
 // checkAuthorities refuses a credential of an issuer that the query did not
 // ask for: the wallet filters by it, and the Verifier checks the answer
-// (OID4VP 1.0 §8.6). One certificate of the chain with one of the identifiers
-// is enough.
-func checkAuthorities(cred session.DCQLCredentialQuery, chain []*x509.Certificate) error {
+// (OID4VP 1.0 §8.6). One of the identifiers in the verified path from the
+// issuer to the trusted list is enough.
+func checkAuthorities(cred session.DCQLCredentialQuery, issuer trust.Provider, chain []*x509.Certificate) error {
 	if len(cred.TrustedAuthorities) == 0 {
 		return nil
 	}
-	for _, certificate := range chain {
-		if len(certificate.AuthorityKeyId) == 0 {
-			continue
-		}
-		id := base64.RawURLEncoding.EncodeToString(certificate.AuthorityKeyId)
+	for _, id := range issuer.AuthorityKeyIDs(chain) {
+		value := base64.RawURLEncoding.EncodeToString(id)
 		for _, authority := range cred.TrustedAuthorities {
-			if slices.Contains(authority.Values, id) {
+			if slices.Contains(authority.Values, value) {
 				return nil
 			}
 		}

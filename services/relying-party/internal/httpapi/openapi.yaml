@@ -52,9 +52,8 @@ paths:
       summary: Create a verification session
       description: >-
         Builds a fresh state/nonce, DCQL query and signed Request Object
-        for the verification frontend to render as a QR code. A
-        malformed or empty body falls back to the PID defaults rather
-        than erroring.
+        for the verification frontend to render as a QR code. An empty
+        body asks for the PID; one that cannot be read is a 400.
       operationId: oid4vpCreateSession
       requestBody:
         content:

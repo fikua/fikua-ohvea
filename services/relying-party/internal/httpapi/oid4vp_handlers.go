@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -65,15 +67,18 @@ const defaultCredentialID = "requested_credential"
 // usually via a QR code the frontend renders from it.
 func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 	var req createSessionRequest
-	// A body is optional here, and a malformed one falls through to the
-	// defaults rather than erroring — matching the Java controller, which
-	// logged and carried on. The wallet-facing endpoints below are strict;
-	// this one is called by our own frontend.
-	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&req)
+	// A body is optional here. One that cannot be read is refused: the
+	// defaults would ask for something else than the client wanted.
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeOAuthError(w, oauth2.BadRequest(oauth2.InvalidRequest, "The body is not a valid session request"))
+		return
 	}
 
 	credentials := req.Credentials
+	if len(credentials) > 0 && len(req.TrustedAuthorities) > 0 {
+		writeOAuthError(w, oauth2.BadRequest(oauth2.InvalidRequest, "trusted_authorities goes in each one of the credentials"))
+		return
+	}
 	if len(credentials) == 0 {
 		flat := credentialRequest{
 			ID:             defaultCredentialID,

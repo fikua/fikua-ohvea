@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -149,6 +150,15 @@ func issuerOfCA(t *testing.T, keyID string) sdjwtAccIssuer {
 	return sdjwtAccCert(t, x509.Certificate{Subject: pkix.Name{CommonName: "Issuer"}, KeyUsage: x509.KeyUsageDigitalSignature}, &ca)
 }
 
+// withFakeAuthority adds a certificate that the issuer's CA did not make, with
+// the issuer's own key and the key identifier of another authority.
+func withFakeAuthority(t *testing.T, issuer sdjwtAccIssuer, keyID string) sdjwtAccIssuer {
+	t.Helper()
+	fake := issuerOfCA(t, keyID)
+	issuer.chain = append(slices.Clone(issuer.chain), fake.chain...)
+	return issuer
+}
+
 // HAIP 1.0 §5, OpenID4VP 1.0 §6.1.1.1 and §8.6.
 func TestTrustedAuthorities(t *testing.T) {
 	api := newSDJWTAccAPI(t)
@@ -190,6 +200,31 @@ func TestTrustedAuthorities(t *testing.T) {
 				t.Errorf("the reason is not told: %s", rec.Body)
 			}
 		})
+	}
+
+	// Anyone can add a certificate to a chain. This one names the authority
+	// asked for and signs nothing.
+	t.Run("a made-up certificate in the chain", func(t *testing.T) {
+		_, created := api.create(t, ask(other))
+		request := api.request(t, created["request_uri"])
+		card := sdjwtAccNewCard(t, sdjwtAccDisclose("given_name", "Ada"))
+		card.issuer = withFakeAuthority(t, issuerOfCA(t, "authority-1"), "authority-2")
+		rec := api.postForm("/oid4vp/v1/response", url.Values{"state": {request.State}, "vp_token": {card.presentation(t, request)}})
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "trusted_authorities") {
+			t.Errorf("response = %d %s", rec.Code, rec.Body)
+		}
+	})
+
+	second := ask(other)
+	second["trusted_authorities"] = append(second["trusted_authorities"].([]any), sdjwtAccObject{"type": "aki", "values": []string{"a+b/"}})
+	mixed := sdjwtAccObject{"trusted_authorities": ask(aki)["trusted_authorities"], "credentials": []any{sdjwtAccObject{"id": "one", "credential_type": sdjwtAccVCT}}}
+	for name, body := range map[string]sdjwtAccObject{
+		"the second entry is wrong": second, "outside the credentials": mixed,
+		"not a list": {"trusted_authorities": sdjwtAccObject{"type": "aki", "values": []string{aki}}},
+	} {
+		if code, _ := api.create(t, body); code != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", name, code)
+		}
 	}
 
 	for name, authority := range map[string]sdjwtAccObject{
