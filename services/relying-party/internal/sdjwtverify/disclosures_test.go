@@ -75,6 +75,7 @@ func TestProcessPayload(t *testing.T) {
 		{"_sd is not an array", object{"_sd": "x"}, nil, nil, "_sd is not an array"},
 		{"digest is not a string", object{"_sd": []any{1.0}}, nil, nil, "not a string"},
 		{"element digest is not a string", object{"a": []any{object{"...": 1.0}}}, nil, nil, "not a string"},
+		{"... with another key in an element", object{"a": []any{object{"...": es.digest, "x": 1.0}}}, send(es), nil, "reserved"},
 		{"... outside an array", object{"a": object{"...": "x"}}, nil, nil, "reserved"},
 		{"other hash", object{"_sd_alg": "sha-512", "_sd": sd(name)}, send(name), nil, "_sd_alg"},
 		{"hash is null", object{"_sd_alg": nil}, nil, nil, "_sd_alg"},

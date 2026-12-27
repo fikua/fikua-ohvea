@@ -330,17 +330,23 @@ func findProvider(providers []Provider, chain []*x509.Certificate, now time.Time
 // anchored tells whether chain (leaf first) ends at one of the anchors: the
 // leaf is an anchor itself, or an anchor that is a CA issued it.
 func anchored(chain, anchors []*x509.Certificate, now time.Time) bool {
+	return len(verifiedPaths(chain, anchors, now)) > 0
+}
+
+// verifiedPaths returns every path from the leaf of chain to one of the
+// anchors, both included. A leaf that is an anchor is a path of one.
+func verifiedPaths(chain, anchors []*x509.Certificate, now time.Time) [][]*x509.Certificate {
 	if len(chain) == 0 {
-		return false
+		return nil
 	}
 	leaf := chain[0]
 	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
-		return false
+		return nil
 	}
 	roots, intermediates := x509.NewCertPool(), x509.NewCertPool()
 	for _, anchor := range anchors {
 		if leaf.Equal(anchor) {
-			return true
+			return [][]*x509.Certificate{{leaf}}
 		}
 		if anchor.IsCA {
 			roots.AddCert(anchor)
@@ -349,13 +355,16 @@ func anchored(chain, anchors []*x509.Certificate, now time.Time) bool {
 	for _, c := range chain[1:] {
 		intermediates.AddCert(c)
 	}
-	_, err := leaf.Verify(x509.VerifyOptions{
+	paths, err := leaf.Verify(x509.VerifyOptions{
 		Roots:         roots,
 		Intermediates: intermediates,
 		CurrentTime:   now,
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
 	})
-	return err == nil
+	if err != nil {
+		return nil
+	}
+	return paths
 }
 
 func parsePEM(data []byte) ([]*x509.Certificate, error) {

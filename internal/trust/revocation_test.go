@@ -25,6 +25,8 @@ type pki struct {
 	mu    sync.Mutex
 	files map[string][]byte
 	hits  map[string]int
+
+	rootKey *ecdsa.PrivateKey // of the root of revokedCA
 }
 
 func newPKI(t *testing.T) *pki {
@@ -63,12 +65,34 @@ func (p *pki) count(path string) int {
 
 // issue makes a certificate of parent (self-signed when nil) that names the
 // list and the CA certificate at the given paths, if any.
-func (p *pki) issue(name string, isCA bool, parent *identity, crlPath, caPath string) identity {
+func (p *pki) issue(name string, isCA bool, parent *identity, crlPath, caPath string, moreLists ...string) identity {
 	p.t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		p.t.Fatal(err)
 	}
+	return p.make(name, isCA, key, parent, crlPath, caPath, moreLists...)
+}
+
+// twin is another certificate with the name and the key of ca.
+func (p *pki) twin(ca identity, parent *identity, crlPath string) identity {
+	return p.make(ca.cert.Subject.CommonName, true, ca.key, parent, crlPath, crlPath)
+}
+
+// revokedCA is a leaf of an intermediate CA that the root, in the trusted
+// list, revoked.
+func (p *pki) revokedCA(before, after time.Time) (provider Provider, leaf, ca identity) {
+	root := p.issue("root", true, nil, "", "")
+	p.rootKey = root.key
+	ca = p.issue("ca", true, &root, "/root.crl", "")
+	leaf = p.issue("leaf", false, &ca, "/ca.crl", "")
+	p.serve("/ca.crl", p.crl(ca, before, after, nil))
+	p.serve("/root.crl", p.crl(root, before, after, nil, ca))
+	return Provider{issuance: certs(root)}, leaf, ca
+}
+
+func (p *pki) make(name string, isCA bool, key *ecdsa.PrivateKey, parent *identity, crlPath, caPath string, moreLists ...string) identity {
+	p.t.Helper()
 	serial, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
 	template := &x509.Certificate{
 		SerialNumber: serial, Subject: pkix.Name{CommonName: name},
@@ -79,7 +103,7 @@ func (p *pki) issue(name string, isCA bool, parent *identity, crlPath, caPath st
 		template.KeyUsage = x509.KeyUsageCertSign | x509.KeyUsageCRLSign
 	}
 	if crlPath != "" {
-		template.CRLDistributionPoints = []string{p.url + crlPath}
+		template.CRLDistributionPoints = append([]string{p.url + crlPath}, moreLists...)
 	}
 	if caPath != "" {
 		template.IssuingCertificateURL = []string{p.url + caPath}
@@ -165,6 +189,60 @@ func TestRevocation(t *testing.T) {
 			p.serve("/ca.crl", p.crl(ca, before, after, nil))
 			return Provider{issuance: certs(ca)}, certs(leaf, ca)
 		}, ""},
+		{"leaf in the trusted list, the CA above it is not checked", func(p *pki) (Provider, []*x509.Certificate) {
+			root := p.issue("root", true, nil, "", "")
+			ca := p.issue("ca", true, &root, "/missing.crl", "")
+			leaf := p.issue("leaf", false, &ca, "/ca.crl", "")
+			p.serve("/ca.crl", p.crl(ca, before, after, nil))
+			return Provider{issuance: certs(leaf)}, certs(leaf, ca, root)
+		}, ""},
+		{"revoked CA behind a self-signed twin", func(p *pki) (Provider, []*x509.Certificate) {
+			provider, leaf, ca := p.revokedCA(before, after)
+			return provider, certs(leaf, p.twin(ca, nil, "/internal"), ca)
+		}, "revoked"},
+		{"revoked CA behind a twin of another CA", func(p *pki) (Provider, []*x509.Certificate) {
+			provider, leaf, ca := p.revokedCA(before, after)
+			other := p.issue("other", true, nil, "", "")
+			return provider, certs(leaf, p.twin(ca, &other, "/internal"), ca, other)
+		}, "revoked"},
+		{"revoked CA that its root certified again", func(p *pki) (Provider, []*x509.Certificate) {
+			provider, leaf, ca := p.revokedCA(before, after)
+			root := identity{provider.issuance[0], p.rootKey}
+			return provider, certs(leaf, ca, p.twin(ca, &root, "/root.crl"))
+		}, ""},
+		{"chain that ends at no anchor", func(p *pki) (Provider, []*x509.Certificate) {
+			ca, other := p.issue("ca", true, nil, "", ""), p.issue("other", true, nil, "", "")
+			return Provider{issuance: certs(other)}, certs(p.issue("leaf", false, &ca, "", ""), ca)
+		}, "not in the trusted list"},
+		{"second address of the list", func(p *pki) (Provider, []*x509.Certificate) {
+			ca := p.issue("ca", true, nil, "", "")
+			leaf := p.issue("leaf", false, &ca, "/missing.crl", "", p.url+"/ca.crl")
+			p.serve("/ca.crl", p.crl(ca, before, after, nil, leaf))
+			return Provider{issuance: certs(ca)}, certs(leaf)
+		}, "revoked"},
+		{"list of a CA with another name and the same key", func(p *pki) (Provider, []*x509.Certificate) {
+			ca := p.issue("ca", true, nil, "", "")
+			other := p.make("other", true, ca.key, nil, "", "")
+			p.serve("/ca.crl", p.crl(other, before, after, nil))
+			return Provider{issuance: certs(ca)}, certs(p.issue("leaf", false, &ca, "/ca.crl", ""))
+		}, "signature of the CA"},
+		{"entry with a critical extension", func(p *pki) (Provider, []*x509.Certificate) {
+			ca := p.issue("ca", true, nil, "", "")
+			list := &x509.RevocationList{Number: big.NewInt(1), ThisUpdate: before, NextUpdate: after,
+				RevokedCertificateEntries: []x509.RevocationListEntry{{SerialNumber: big.NewInt(5), RevocationTime: before,
+					ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 29}, Critical: true, Value: []byte{0x30, 0x00}}}}}}
+			der, err := x509.CreateRevocationList(rand.Reader, list, ca.cert, ca.key)
+			if err != nil {
+				p.t.Fatal(err)
+			}
+			p.serve("/ca.crl", der)
+			return Provider{issuance: certs(ca)}, certs(p.issue("leaf", false, &ca, "/ca.crl", ""))
+		}, "an entry has the critical extension"},
+		{"list too large", func(p *pki) (Provider, []*x509.Certificate) {
+			ca := p.issue("ca", true, nil, "", "")
+			p.serve("/ca.crl", append(p.crl(ca, before, after, nil), make([]byte, maxResponseBytes)...))
+			return Provider{issuance: certs(ca)}, certs(p.issue("leaf", false, &ca, "/ca.crl", ""))
+		}, "is larger than"},
 		{"no list named", func(p *pki) (Provider, []*x509.Certificate) {
 			ca := p.issue("ca", true, nil, "", "")
 			return Provider{issuance: certs(ca)}, certs(p.issue("leaf", false, &ca, "", ""))
@@ -216,7 +294,8 @@ func TestRevocation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			provider, chain := tt.prepare(newPKI(t))
+			p := newPKI(t)
+			provider, chain := tt.prepare(p)
 			err := NewRevocation().Check(context.Background(), provider, chain)
 			if tt.want == "" && err != nil {
 				t.Fatalf("want it accepted, got %v", err)
@@ -226,6 +305,9 @@ func TestRevocation(t *testing.T) {
 			}
 			if (tt.want == "revoked") != errors.Is(err, ErrRevoked) {
 				t.Errorf("ErrRevoked does not match: %v", err)
+			}
+			if p.count("/internal") > 0 {
+				t.Error("it followed an address that no trusted CA signed")
 			}
 		})
 	}
@@ -289,5 +371,96 @@ func TestRevocationKeepsTheList(t *testing.T) {
 	step(171*time.Minute, false, 6)
 	if err := check(); !errors.Is(err, ErrRevoked) {
 		t.Fatalf("got %v, want ErrRevoked", err)
+	}
+}
+
+func TestRevocationKeepsTheListOfEachCA(t *testing.T) {
+	p := newPKI(t)
+	now := time.Now()
+	good, other := p.issue("good", true, nil, "", ""), p.issue("other", true, nil, "", "")
+	goodLeaf := p.issue("leaf", false, &good, "/ca.crl", "")
+	otherLeaf := p.issue("leaf", false, &other, "/ca.crl", "")
+	p.serve("/ca.crl", p.crl(good, now.Add(-time.Hour), now.Add(48*time.Hour), nil))
+	r := NewRevocation()
+
+	// The same address: a failure for one CA says nothing about the other.
+	for range 2 {
+		if r.Check(context.Background(), Provider{issuance: certs(other)}, certs(otherLeaf)) == nil {
+			t.Fatal("a list of another CA was accepted")
+		}
+		if err := r.Check(context.Background(), Provider{issuance: certs(good)}, certs(goodLeaf)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRevocationBadSignatureDoesNotReplaceTheList(t *testing.T) {
+	p := newPKI(t)
+	start := time.Now()
+	now := start
+	ca, fake := p.issue("ca", true, nil, "", ""), p.issue("ca", true, nil, "", "")
+	leaf := p.issue("leaf", false, &ca, "/ca.crl", "")
+	r := NewRevocation()
+	r.now = func() time.Time { return now }
+
+	p.serve("/ca.crl", p.crl(ca, start.Add(-time.Hour), start.Add(40*time.Hour), nil))
+	for _, after := range []time.Duration{0, 2 * time.Hour} {
+		now = start.Add(after)
+		if err := r.Check(context.Background(), Provider{issuance: certs(ca)}, certs(leaf)); err != nil {
+			t.Fatalf("after %s: %v", after, err)
+		}
+		p.serve("/ca.crl", p.crl(fake, start, start.Add(40*time.Hour), nil, leaf))
+	}
+	if got := p.count("/ca.crl"); got != 2 {
+		t.Fatalf("%d downloads, want 2", got)
+	}
+}
+
+func TestRevocationForgetsACancelledDownload(t *testing.T) {
+	p := newPKI(t)
+	now := time.Now()
+	ca := p.issue("ca", true, nil, "", "")
+	leaf := p.issue("leaf", false, &ca, "/ca.crl", "")
+	p.serve("/ca.crl", p.crl(ca, now.Add(-time.Hour), now.Add(48*time.Hour), nil))
+	r := NewRevocation()
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if r.Check(cancelled, Provider{issuance: certs(ca)}, certs(leaf)) == nil {
+		t.Fatal("accepted without a list")
+	}
+	if err := r.Check(context.Background(), Provider{issuance: certs(ca)}, certs(leaf)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRevocationRedirects(t *testing.T) {
+	r := NewRevocation()
+	get := func(target func(self string, hop int) string) error {
+		var server *httptest.Server
+		hop := 0
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hop++
+			if to := target(server.URL, hop); to != "" {
+				w.Header().Set("Location", to)
+				w.WriteHeader(http.StatusFound)
+			}
+		}))
+		defer server.Close()
+		_, err := r.download(context.Background(), server.URL)
+		return err
+	}
+	if err := get(func(self string, hop int) string {
+		if hop > 3 {
+			return ""
+		}
+		return self
+	}); err != nil {
+		t.Errorf("three redirects: %v", err)
+	}
+	if err := get(func(self string, _ int) string { return self }); err == nil || !strings.Contains(err.Error(), "too many redirects") {
+		t.Errorf("endless redirects: %v", err)
+	}
+	if err := get(func(string, int) string { return "ftp://ca.example/ca.crl" }); err == nil || !strings.Contains(err.Error(), "only an absolute http") {
+		t.Errorf("redirect to another scheme: %v", err)
 	}
 }

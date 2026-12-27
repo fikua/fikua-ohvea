@@ -22,7 +22,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -506,7 +508,14 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 	}
 	if verifyErr == nil {
 		if err := s.revocation.Check(ctx, issuer, result.IssuerChain); err != nil {
-			verifyErr = fmt.Errorf("issuer certificate: %w", err)
+			verifyErr = errors.New("the revocation of the issuer certificate cannot be checked")
+			if errors.Is(err, trust.ErrRevoked) {
+				verifyErr = errors.New("the issuer certificate is revoked")
+			} else {
+				// The detail has addresses and network errors: for the
+				// operator, not for the wallet.
+				slog.WarnContext(ctx, verifyErr.Error(), "error.type", "issuer_revocation_unavailable", "error.message", err.Error())
+			}
 		}
 	}
 	// The status list fetch runs even when verifyErr is set: HAIP §7 point

@@ -3,8 +3,10 @@ package trust
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/asn1"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -28,7 +30,8 @@ var crlDistributionPoints = asn1.ObjectIdentifier{2, 5, 29, 31}
 // that each one names. It keeps the lists in memory, one hour at most.
 //
 // It follows addresses found in certificates, over http too (a CRL has the
-// signature of its CA): call it only with a chain that FindIssuer accepted.
+// signature of its CA). They are only those of certificates that a trusted CA
+// signed.
 type Revocation struct {
 	client *http.Client
 	now    func() time.Time
@@ -61,36 +64,49 @@ func NewRevocation() *Revocation {
 // its certificates below the trust anchor is revoked (ErrRevoked) or its list
 // cannot be consulted. A certificate that names no list has nothing to
 // consult, and is accepted.
+//
+// It follows the verified paths from the leaf to an anchor of provider, never
+// the certificates as they came: the sender chooses those, and could put
+// before a revoked CA another certificate with its name and key.
 func (r *Revocation) Check(ctx context.Context, provider Provider, chain []*x509.Certificate) error {
-	if len(chain) == 0 {
-		return errors.New("no certificate to check")
+	paths := verifiedPaths(chain, provider.issuance, r.now())
+	if len(provider.issuance) == 0 && len(chain) > 0 {
+		// A provider without anchors was not found in a list (Lists always
+		// gives them): only the leaf is known.
+		paths = [][]*x509.Certificate{chain[:1]}
 	}
-	cert, rest := chain[0], chain[1:]
-	leafIsAnchor := isOneOf(cert, provider.issuance)
-	for {
-		if err := r.checkOne(ctx, cert, append(rest[:len(rest):len(rest)], provider.issuance...)); err != nil {
-			return err
-		}
-		if leafIsAnchor {
+	err := ErrNotTrusted
+	for _, path := range paths {
+		if err = r.checkPath(ctx, path, chain[1:]); err == nil {
 			return nil
 		}
-		parent := issuerOf(cert, rest)
-		if parent == nil || isOneOf(parent, provider.issuance) || parent.CheckSignatureFrom(parent) == nil {
-			return nil
-		}
-		// One certificate less in each turn, so a loop in the chain ends.
-		cert, rest = parent, without(rest, parent)
 	}
+	return err
 }
 
-func (r *Revocation) checkOne(ctx context.Context, cert *x509.Certificate, candidates []*x509.Certificate) error {
+// checkPath checks path, which ends at an anchor. The anchor is not checked,
+// unless it is the leaf: then its CA is in sent or has to be downloaded.
+func (r *Revocation) checkPath(ctx context.Context, path, sent []*x509.Certificate) error {
+	if len(path) == 1 {
+		return r.checkOne(ctx, path[0], issuerOf(path[0], sent))
+	}
+	for i, cert := range path[:len(path)-1] {
+		if err := r.checkOne(ctx, cert, path[i+1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkOne checks cert, which issuer issued (nil: not known yet).
+func (r *Revocation) checkOne(ctx context.Context, cert, issuer *x509.Certificate) error {
 	if !namesRevocationList(cert) {
 		return nil
 	}
-	err := errors.New("it has no http address")
+	err := errors.New("it has no address")
 	for _, crlURL := range cert.CRLDistributionPoints {
 		var crl *x509.RevocationList
-		if crl, err = r.crl(ctx, crlURL, cert, candidates); err != nil {
+		if crl, err = r.crl(ctx, crlURL, cert, issuer); err != nil {
 			continue
 		}
 		for _, entry := range crl.RevokedCertificateEntries {
@@ -104,9 +120,8 @@ func (r *Revocation) checkOne(ctx context.Context, cert *x509.Certificate, candi
 }
 
 // crl returns the current list at crlURL, signed by the CA of cert.
-func (r *Revocation) crl(ctx context.Context, crlURL string, cert *x509.Certificate, candidates []*x509.Certificate) (*x509.RevocationList, error) {
+func (r *Revocation) crl(ctx context.Context, crlURL string, cert, issuer *x509.Certificate) (*x509.RevocationList, error) {
 	now := r.now()
-	issuer := issuerOf(cert, candidates)
 	if issuer == nil {
 		var err error
 		if issuer, err = r.fetchIssuer(ctx, cert, now); err != nil {
@@ -114,7 +129,8 @@ func (r *Revocation) crl(ctx context.Context, crlURL string, cert *x509.Certific
 		}
 	}
 
-	doc := documentAt(&r.mu, r.crls, crlURL)
+	// The key has the CA too: a list is good or bad for one CA only.
+	doc := documentAt(&r.mu, r.crls, crlURL+" "+fingerprint(issuer))
 	crl, err := doc.getUntil(now, func() (*x509.RevocationList, error) {
 		crl, err := r.fetchCRL(ctx, crlURL, issuer, now)
 		if err == nil && doc.ok && crl.ThisUpdate.Before(doc.value.ThisUpdate) {
@@ -127,11 +143,6 @@ func (r *Revocation) crl(ctx context.Context, crlURL string, cert *x509.Certific
 	}
 	if !now.Before(crl.NextUpdate) {
 		return nil, fmt.Errorf("it expired on %s", crl.NextUpdate.Format(time.RFC3339))
-	}
-	// Again for a list in memory: another certificate can name the same
-	// address.
-	if err := signedBy(crl, issuer); err != nil {
-		return nil, err
 	}
 	return crl, nil
 }
@@ -185,7 +196,7 @@ func (r *Revocation) fetchIssuer(ctx context.Context, cert *x509.Certificate, no
 	err := errors.New("the certificate of the CA is not known")
 	for _, issuerURL := range cert.IssuingCertificateURL {
 		var issuer *x509.Certificate
-		issuer, err = documentAt(&r.mu, r.issuers, issuerURL).get(now, func() (*x509.Certificate, error) {
+		issuer, err = documentAt(&r.mu, r.issuers, issuerURL+" "+fingerprint(cert)).get(now, func() (*x509.Certificate, error) {
 			body, err := r.download(ctx, issuerURL)
 			if err != nil {
 				return nil, err
@@ -199,14 +210,10 @@ func (r *Revocation) fetchIssuer(ctx context.Context, cert *x509.Certificate, no
 			}
 			return ca, nil
 		})
-		if err != nil {
-			err = fmt.Errorf("the certificate of the CA is not available: %w", err)
-			continue
-		}
-		if issuerOf(cert, []*x509.Certificate{issuer}) != nil {
+		if err == nil {
 			return issuer, nil
 		}
-		err = errors.New("the certificate of the CA is another one")
+		err = fmt.Errorf("the certificate of the CA is not available: %w", err)
 	}
 	return nil, err
 }
@@ -267,21 +274,7 @@ func issuerOf(cert *x509.Certificate, candidates []*x509.Certificate) *x509.Cert
 	return nil
 }
 
-func isOneOf(cert *x509.Certificate, certs []*x509.Certificate) bool {
-	for _, c := range certs {
-		if cert.Equal(c) {
-			return true
-		}
-	}
-	return false
-}
-
-func without(certs []*x509.Certificate, cert *x509.Certificate) []*x509.Certificate {
-	var out []*x509.Certificate
-	for _, c := range certs {
-		if !c.Equal(cert) {
-			out = append(out, c)
-		}
-	}
-	return out
+func fingerprint(cert *x509.Certificate) string {
+	sum := sha256.Sum256(cert.Raw)
+	return hex.EncodeToString(sum[:])
 }
