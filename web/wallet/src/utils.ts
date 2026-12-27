@@ -1,3 +1,5 @@
+import { currentLang } from './i18n';
+
 export function base64urlEncode(data: Uint8Array): string {
     let str = '';
     for (let i = 0; i < data.length; i++) str += String.fromCharCode(data[i]);
@@ -30,7 +32,8 @@ export function esc(str: unknown): string {
 
 export function formatTime(ts: number): string {
     const d = new Date(ts);
-    return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const lang = currentLang();
+    return d.toLocaleDateString(lang) + ' ' + d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
 }
 
 export function formatDate(ts: number): string {

@@ -141,7 +141,7 @@ async function checked(
         credential: {
             id: crypto.randomUUID(), rawSdJwt: raw, holderKey: key, spare, ...first,
             issuer: issuerUrl, issuerName: provider?.name ?? meta.display?.[0]?.name ?? issuerUrl,
-            credentialConfigId: configId, issuedAt: Date.now(),
+            credentialConfigId: configId, name: config.credential_metadata?.display?.[0]?.name, issuedAt: Date.now(),
             ...(provider ? { provider } : {}), ...(grantId ? { grantId } : {}),
             reusePolicy: config.credential_metadata?.credential_reuse_policy,
             disclosurePolicy: config.credential_metadata?.embedded_disclosure_policy,

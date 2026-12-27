@@ -86,6 +86,10 @@ lists:
           - type: issuance
             name: Sandbox Wallet Solution (TEST)
             certificate: certs/wallet-provider-wallet.pem
+          # The provider signs the status lists of its wallets with the same seal.
+          - type: revocation
+            name: Sandbox Wallet Solution status list (TEST)
+            certificate: certs/wallet-provider-wallet.pem
 
   - name: access-certificate-providers
     profile: access-certificate-providers

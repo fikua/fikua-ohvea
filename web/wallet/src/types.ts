@@ -140,6 +140,8 @@ export interface StoredCredential {
     /** The issuer in the register, for the activity and to move to another wallet. */
     provider?: Provider;
     credentialConfigId: string;
+    /** The name that the issuer gives to this type of credential. */
+    name?: string;
     vct: string;
     claims: Record<string, unknown>;
     metadata: CredentialMetadata;
