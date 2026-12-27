@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/walletunit"
 )
 
 // Record is one issuance attempt. credentialData is a JSON-object string,
@@ -34,6 +35,9 @@ type Store struct {
 	mu            sync.Mutex
 	records       map[string]Record
 	byIssuerState map[string]string // issuer_state -> record id
+	wallets       map[string]map[statusKey]walletunit.Status
+	grants        map[grantKey]Grant
+	activations   map[string]activation
 
 	statusMu      sync.Mutex
 	statusByIdx   map[int64]statusEntry
@@ -51,6 +55,9 @@ func NewStore() *Store {
 	return &Store{
 		records:       make(map[string]Record),
 		byIssuerState: make(map[string]string),
+		wallets:       make(map[string]map[statusKey]walletunit.Status),
+		grants:        make(map[grantKey]Grant),
+		activations:   make(map[string]activation),
 		statusByIdx:   make(map[int64]statusEntry),
 		statusByRecID: make(map[string][]int64),
 		newIdx:        randomIdx,
@@ -279,8 +286,7 @@ func (s *Store) PurgeExpiredStatuses(_ context.Context, now time.Time) (int64, e
 		s.statusByRecID[id] = kept
 		if len(kept) == 0 {
 			delete(s.statusByRecID, id)
-			delete(s.byIssuerState, s.records[id].IssuerState)
-			delete(s.records, id)
+			s.remove(id)
 		}
 	}
 	return purged, nil
@@ -293,18 +299,26 @@ func (s *Store) PurgeSubjectData(_ context.Context, issuedBefore, createdBefore 
 	var purged int64
 	for id, rec := range s.records {
 		old := rec.CreatedAt.Before(createdBefore)
-		if !old && (rec.Status != statusIssued || !rec.UpdatedAt.Before(issuedBefore)) {
-			continue
+		dataOld := old
+		if rec.Status == statusIssued {
+			dataOld = rec.UpdatedAt.Before(issuedBefore)
 		}
-		if rec.CredentialData != noData {
+		if dataOld && rec.CredentialData != noData {
 			purged++
 			rec.CredentialData = noData
 			s.records[id] = rec
 		}
-		if _, hasEntry := s.StatusOf(id); old && !hasEntry {
-			delete(s.records, id)
-			delete(s.byIssuerState, rec.IssuerState)
+		if _, hasEntry := s.StatusOf(id); old && !hasEntry && !s.reissuable(id) {
+			s.remove(id)
 		}
 	}
 	return purged, nil
+}
+
+// PurgeReissueData implements SubjectDataPurger.
+func (s *Store) PurgeReissueData(_ context.Context, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.forgetData(func(g Grant) bool { return g.DataUntil.Before(now) })
+	return nil
 }

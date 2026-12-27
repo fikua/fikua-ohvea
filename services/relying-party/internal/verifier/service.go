@@ -31,13 +31,13 @@ import (
 	"time"
 
 	"github.com/fikua/fikua-ohvea/internal/accesscert"
+	"github.com/fikua/fikua-ohvea/internal/statuslistcheck"
 	"github.com/fikua/fikua-ohvea/internal/trust"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/relying-party/internal/crypto"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/mdocverify"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/sdjwtverify"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
-	"github.com/fikua/fikua-ohvea/services/relying-party/internal/statuslistcheck"
 )
 
 // APIPrefix is where this Verifier's wallet- and frontend-facing endpoints

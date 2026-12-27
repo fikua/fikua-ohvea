@@ -33,10 +33,16 @@
                     <p class="form-label">{{.CredentialName}}</p>
                     <p class="form-hint">{{.CredentialType}}</p>
                 </div>
+                {{if .Error}}<p class="form-alert" role="alert">{{.Error}}</p>{{end}}
+                <div class="form-group">
+                    <label class="form-label" for="activation-code">Activation code</label>
+                    <input class="form-input{{if .Error}} form-input--error{{end}}" id="activation-code" name="activation_code" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" aria-describedby="activation-hint" required>
+                    <p class="form-hint" id="activation-hint">The 8 digits that the issuer gave you after it checked your identity.</p>
+                </div>
                 <p class="form-hint">The offer works once. If you reject it, ask the issuer for a new one.</p>
                 <div class="id-actions">
                     <button type="submit" class="btn btn-accent">Accept</button>
-                    <button type="submit" class="btn" formaction="/identify/reject">Reject</button>
+                    <button type="submit" class="btn" formaction="/identify/reject" formnovalidate>Reject</button>
                 </div>
             </form>
         </div>

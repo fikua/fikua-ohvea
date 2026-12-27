@@ -11,8 +11,13 @@ package authserver
 import (
 	"context"
 	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/walletunit"
 )
 
 // boundClientIDKey is the internal (non-spec) key used to carry the
@@ -93,9 +98,21 @@ type IssuanceRecords interface {
 	// CloseOffer records the person's answer to an open offer. ok is false
 	// when it is not open any more: an offer has one answer.
 	CloseOffer(ctx context.Context, recordID string, accepted bool) (ok bool, err error)
+	// CheckActivation tells whether code is the one the operator gave for an
+	// offer; left is how many tries remain, and with none the offer closes.
+	CheckActivation(ctx context.Context, recordID, code string) (ok bool, left int, err error)
 	// CreateRecord records a new issuance carrying the credential data
 	// collected by the identification flow, returning its id.
 	CreateRecord(ctx context.Context, credentialType string, credentialData map[string]any, sourceType, sourceRef string) (recordID string, err error)
+	// KeepWallet remembers where the Wallet Provider says whether the wallet
+	// that has recordID is revoked.
+	KeepWallet(ctx context.Context, recordID string, status walletunit.Status) error
+	// AllowReissue returns a refresh token of recordID for holder; empty when
+	// that record cannot be issued again.
+	AllowReissue(ctx context.Context, recordID, holder string) (token string, err error)
+	// Reissue opens the record of a refresh token of holder again. ok is false
+	// when there is none.
+	Reissue(ctx context.Context, token, holder string) (recordID string, ok bool, err error)
 }
 
 // Service implements the authorization server's endpoints.
@@ -112,16 +129,16 @@ type Service struct {
 // issuer's base URL, e.g. "https://ohvea-issuer.fikua.com"), used as the
 // expected `htu` of every DPoP proof presented here and the expected
 // `aud` of every client-attestation PoP. records resolves and creates
-// issuance records. minter signs the access tokens. checkProvider decides
-// which Wallet Providers may attest a client.
-func NewService(baseURL string, sessions *Store, records IssuanceRecords, minter *oauth2.Minter, checkProvider oauth2.CheckWalletProvider) *Service {
+// issuance records. minter signs the access tokens. checkWallet decides
+// which wallets can be a client.
+func NewService(baseURL string, sessions *Store, records IssuanceRecords, minter *oauth2.Minter, checkWallet oauth2.CheckWallet) *Service {
 	return &Service{
 		baseURL:      baseURL,
 		sessions:     sessions,
 		records:      records,
 		minter:       minter,
 		jtis:         oauth2.NewJTIStore(),
-		attestations: oauth2.NewClientAttestationValidator(checkProvider, baseURL),
+		attestations: oauth2.NewClientAttestationValidator(checkWallet, baseURL),
 	}
 }
 
@@ -171,11 +188,11 @@ func (s *Service) HandlePar(ctx context.Context, params map[string]string, wiaHe
 		return "", 0, oauth2.BadRequest(oauth2.InvalidRequest, "request_uri must not be provided in a pushed authorization request")
 	}
 
-	clientID, attErr := s.attestations.Resolve(ctx, wiaHeader, popHeader, params["client_assertion_type"], params["client_assertion"])
+	wallet, attErr := s.attestations.Resolve(ctx, wiaHeader, popHeader, params["client_assertion_type"], params["client_assertion"])
 	if attErr != nil {
 		return "", 0, attErr
 	}
-	if clientID == "" {
+	if wallet.ClientID == "" {
 		return "", 0, oauth2.BadRequest(oauth2.InvalidRequest, "Client attestation is required")
 	}
 	// Bound to the authorization code at /authorize time and re-checked
@@ -186,7 +203,7 @@ func (s *Service) HandlePar(ctx context.Context, params map[string]string, wiaHe
 	// internal key on the same params map that rides along through
 	// StoreParRequest/StorePendingAuth to CreateAuthCode's session
 	// metadata.
-	params[boundClientIDKey] = clientID
+	params[boundClientIDKey] = wallet.ClientID
 
 	// The issuer registers no clients (it authenticates them by their
 	// wallet attestation), so no redirect_uri is registered either: the
@@ -391,8 +408,9 @@ func (s *Service) PendingOffer(sessionToken string) (credentialType string, isOf
 // AcceptOffer implements POST /identify/accept: the person accepts the
 // credential offer. It closes the offer, so no other authorization can use
 // it, and sends the browser back to /authorize like CompleteIdentification
-// (same cookie, same replay). recordID is empty on a replay.
-func (s *Service) AcceptOffer(ctx context.Context, sessionToken string) (redirect, cookieValue, recordID string, err error) {
+// (same cookie, same replay). recordID is empty on a replay. code is the
+// activation code: a wrong one gives a WrongCodeError.
+func (s *Service) AcceptOffer(ctx context.Context, sessionToken, code string) (redirect, cookieValue, recordID string, err error) {
 	if cached, ok := s.sessions.GetIdentifyReplay(sessionToken); ok {
 		return cached, "", "", nil
 	}
@@ -400,6 +418,16 @@ func (s *Service) AcceptOffer(ctx context.Context, sessionToken string) (redirec
 		return "", "", "", err
 	} else if !isOffer {
 		return "", "", "", oauth2.BadRequest(oauth2.InvalidRequest, "This session has no credential offer to accept")
+	}
+	// Before the session ends: the person can correct a typing error.
+	if pending, ok := s.sessions.GetPendingAuth(sessionToken); ok {
+		valid, left, err := s.records.CheckActivation(ctx, pending[pendingOfferKey], code)
+		if err != nil {
+			return "", "", "", errRecordsUnavailable(err)
+		}
+		if !valid {
+			return "", "", "", &WrongCodeError{Left: left}
+		}
 	}
 	params, ok := s.sessions.ConsumePendingAuth(sessionToken)
 	if !ok {
@@ -411,6 +439,14 @@ func (s *Service) AcceptOffer(ctx context.Context, sessionToken string) (redirec
 	}
 	redirect, cookieValue = s.backToAuthorize(sessionToken, recordID, params)
 	return redirect, cookieValue, recordID, nil
+}
+
+// WrongCodeError is the answer to a wrong activation code. With no tries left,
+// the offer is closed.
+type WrongCodeError struct{ Left int }
+
+func (e *WrongCodeError) Error() string {
+	return "the activation code is not right, tries left: " + strconv.Itoa(e.Left)
 }
 
 func (s *Service) closeOffer(ctx context.Context, recordID string, accepted bool) error {
@@ -535,34 +571,117 @@ func (s *Service) RejectIdentification(ctx context.Context, sessionToken string)
 	return redirect, recordID, nil
 }
 
-// HandleAuthCodeToken implements the authorization_code grant at the
-// token endpoint: client attestation and DPoP are validated, then the
-// authorization code is consumed (irrecoverably — a subsequent PKCE
-// failure does not un-consume it, matching upstream), then PKCE S256 is
-// verified before minting a DPoP-bound RFC 9068 access token.
-func (s *Service) HandleAuthCodeToken(ctx context.Context, req oauth2.TokenRequest, dpopHeader, wiaHeader, popHeader string) (oauth2.TokenResponse, error) {
+// authenticated is a wallet that proved who it is at the token endpoint.
+type authenticated struct {
+	wallet  walletunit.Instance
+	dpopKey jwk.Key
+	dpopJKT string
+}
+
+// holder names the wallet unit of a refresh token: its client, the key of its
+// instance (ATCA §8) and its DPoP key. Another wallet unit has none of the two
+// keys (ARF 3.0 ISSU_65).
+func (a authenticated) holder() string {
+	return strings.Join([]string{a.wallet.ClientID, a.wallet.KeyThumbprint, a.dpopJKT}, " ")
+}
+
+// authenticate validates the client attestation and the DPoP proof of a
+// request to path.
+func (s *Service) authenticate(ctx context.Context, req oauth2.TokenRequest, path, dpopHeader, wiaHeader, popHeader string) (authenticated, error) {
 	// Resolve tries the header transport first (wiaHeader/popHeader), then
 	// falls back to the request's own form-based assertion — mirroring
 	// HandlePar's same precedence, so a client authenticating via
 	// client_assertion/client_assertion_type at /token (instead of the
 	// OAuth-Client-Attestation headers) is no longer silently ignored.
-	clientID, attErr := s.attestations.Resolve(ctx, wiaHeader, popHeader, req.ClientAssertionType, req.ClientAssertion)
-	if attErr != nil {
-		return oauth2.TokenResponse{}, attErr
+	wallet, err := s.attestations.Resolve(ctx, wiaHeader, popHeader, req.ClientAssertionType, req.ClientAssertion)
+	if err != nil {
+		return authenticated{}, err
 	}
-	if clientID == "" {
-		return oauth2.TokenResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "Client attestation is required")
+	if wallet.ClientID == "" {
+		return authenticated{}, oauth2.BadRequest(oauth2.InvalidRequest, "Client attestation is required")
 	}
 	// RFC 6749 §5.2: an explicit client_id form parameter naming a
 	// different client than the one this request's attestation
 	// authenticates must be rejected — this AS doesn't use client_id
 	// for authentication, but a mismatch here means the caller is trying
 	// to claim an identity its attestation doesn't back.
-	if req.ClientID != "" && req.ClientID != clientID {
-		return oauth2.TokenResponse{}, oauth2.Unauthorized(oauth2.InvalidClient, "client_id does not match the attested client")
+	if req.ClientID != "" && req.ClientID != wallet.ClientID {
+		return authenticated{}, oauth2.Unauthorized(oauth2.InvalidClient, "client_id does not match the attested client")
 	}
+	key, err := oauth2.ValidateDPoPProof(dpopHeader, "POST", s.baseURL+path, "", s.jtis)
+	if err != nil {
+		return authenticated{}, err
+	}
+	thumbprint, err := oauth2.DPoPThumbprint(key)
+	if err != nil {
+		return authenticated{}, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to compute DPoP thumbprint: "+err.Error())
+	}
+	return authenticated{wallet: wallet, dpopKey: key, dpopJKT: thumbprint}, nil
+}
 
-	dpopKey, err := oauth2.ValidateDPoPProof(dpopHeader, "POST", s.baseURL+"/oid4vci/v1/token", "", s.jtis)
+const tokenPath = "/oid4vci/v1/token"
+
+// HandleRefreshToken implements the refresh_token grant, for a new issuance of
+// the same credential to the same wallet unit (OID4VCI 1.0 §13.5, HAIP §4.4).
+// The refresh token does not change: it is bound to the keys of the wallet
+// unit (FAPI 2.0 §5.3.2.1 does not want a rotation).
+func (s *Service) HandleRefreshToken(ctx context.Context, req oauth2.TokenRequest, dpopHeader, wiaHeader, popHeader string) (oauth2.TokenResponse, error) {
+	client, err := s.authenticate(ctx, req, tokenPath, dpopHeader, wiaHeader, popHeader)
+	if err != nil {
+		return oauth2.TokenResponse{}, err
+	}
+	recordID, ok, err := s.records.Reissue(ctx, req.RefreshToken, client.holder())
+	if err != nil {
+		return oauth2.TokenResponse{}, errRecordsUnavailable(err)
+	}
+	if !ok {
+		return oauth2.TokenResponse{}, oauth2.BadRequest(oauth2.InvalidGrant, "Invalid refresh token")
+	}
+	response, _, err := s.mint(ctx, client, recordID)
+	return response, err
+}
+
+// Holder authenticates the wallet unit of a request to path that is not for a
+// token. The result is what AllowReissue got.
+func (s *Service) Holder(ctx context.Context, req oauth2.TokenRequest, path, dpopHeader, wiaHeader, popHeader string) (string, error) {
+	client, err := s.authenticate(ctx, req, path, dpopHeader, wiaHeader, popHeader)
+	if err != nil {
+		return "", err
+	}
+	return client.holder(), nil
+}
+
+// mint returns the access token of recordID for client, and remembers its
+// wallet: the credential is revoked with it (TS3 §2.4.3).
+func (s *Service) mint(ctx context.Context, client authenticated, recordID string) (oauth2.TokenResponse, string, error) {
+	if status := client.wallet.Status; status != nil && recordID != "" {
+		if err := s.records.KeepWallet(ctx, recordID, *status); err != nil {
+			return oauth2.TokenResponse{}, "", errRecordsUnavailable(err)
+		}
+	}
+	accessToken, jti, err := s.minter.Mint(oauth2.AccessTokenClaims{
+		IssuanceRecordID: recordID,
+		// The c_nonce travels inside the token, so the credential
+		// endpoint can accept the wallet's first proof JWT without a
+		// call to the Nonce Endpoint — which stays available for
+		// subsequent ones.
+		CNonce:   generateNonce(),
+		ClientID: client.wallet.ClientID,
+		DPoPKey:  client.dpopKey,
+	})
+	if err != nil {
+		return oauth2.TokenResponse{}, "", oauth2.BadRequest(oauth2.InvalidRequest, "Failed to mint access token: "+err.Error())
+	}
+	return oauth2.DPoPToken(accessToken), jti, nil
+}
+
+// HandleAuthCodeToken implements the authorization_code grant at the
+// token endpoint: client attestation and DPoP are validated, then the
+// authorization code is consumed (irrecoverably — a subsequent PKCE
+// failure does not un-consume it, matching upstream), then PKCE S256 is
+// verified before minting a DPoP-bound RFC 9068 access token.
+func (s *Service) HandleAuthCodeToken(ctx context.Context, req oauth2.TokenRequest, dpopHeader, wiaHeader, popHeader string) (oauth2.TokenResponse, error) {
+	client, err := s.authenticate(ctx, req, tokenPath, dpopHeader, wiaHeader, popHeader)
 	if err != nil {
 		return oauth2.TokenResponse{}, err
 	}
@@ -586,18 +705,15 @@ func (s *Service) HandleAuthCodeToken(ctx context.Context, req oauth2.TokenReque
 	// Authorization code binding to client (RFC 6749 §4.1.3): the client
 	// presenting the code at /token must be the same one the PAR/authorize
 	// request came from — not merely any client with valid attestation.
-	if boundClientID, _ := sess.Metadata[boundClientIDKey].(string); boundClientID != "" && boundClientID != clientID {
+	if boundClientID, _ := sess.Metadata[boundClientIDKey].(string); boundClientID != "" && boundClientID != client.wallet.ClientID {
 		return oauth2.TokenResponse{}, oauth2.BadRequest(oauth2.InvalidGrant, "Authorization code was not issued to this client")
 	}
 
 	// DPoP-PAR binding (RFC 9449 §10.1): if a dpop_jkt was bound to this
 	// authorization at PAR time, the token endpoint's own DPoP proof must
 	// be for that exact key.
-	if boundJKT, _ := sess.Metadata["dpop_jkt"].(string); boundJKT != "" {
-		thumbprint, err := oauth2.DPoPThumbprint(dpopKey)
-		if err != nil || thumbprint != boundJKT {
-			return oauth2.TokenResponse{}, oauth2.BadRequest(oauth2.InvalidGrant, "DPoP proof key does not match the one bound at the PAR endpoint")
-		}
+	if boundJKT, _ := sess.Metadata["dpop_jkt"].(string); boundJKT != "" && client.dpopJKT != boundJKT {
+		return oauth2.TokenResponse{}, oauth2.BadRequest(oauth2.InvalidGrant, "DPoP proof key does not match the one bound at the PAR endpoint")
 	}
 
 	// RFC 7636 §4.6: a missing code_verifier is a PKCE verification
@@ -613,22 +729,15 @@ func (s *Service) HandleAuthCodeToken(ctx context.Context, req oauth2.TokenReque
 	}
 
 	issuanceRecordID, _ := sess.Metadata["issuanceRecordId"].(string)
-	accessToken, jti, err := s.minter.Mint(oauth2.AccessTokenClaims{
-		IssuanceRecordID: issuanceRecordID,
-		// The c_nonce travels inside the token, so the credential
-		// endpoint can accept the wallet's first proof JWT without a
-		// call to the Nonce Endpoint — which stays available for
-		// subsequent ones.
-		CNonce:   generateNonce(),
-		ClientID: clientID,
-		DPoPKey:  dpopKey,
-	})
+	response, jti, err := s.mint(ctx, client, issuanceRecordID)
 	if err != nil {
-		return oauth2.TokenResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to mint access token: "+err.Error())
+		return oauth2.TokenResponse{}, err
 	}
 	s.sessions.RecordIssuedJTI(req.Code, jti)
-
-	return oauth2.DPoPToken(accessToken), nil
+	if response.RefreshToken, err = s.records.AllowReissue(ctx, issuanceRecordID, client.holder()); err != nil {
+		return oauth2.TokenResponse{}, errRecordsUnavailable(err)
+	}
+	return response, nil
 }
 
 // IsRevoked reports whether the access token identified by jti was

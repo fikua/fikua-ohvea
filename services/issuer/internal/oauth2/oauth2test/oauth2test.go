@@ -27,6 +27,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jws"
 
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/walletunit"
 )
 
 // BaseURL is the issuer URL the client attestations' PoP is minted for.
@@ -166,8 +167,8 @@ type WIA struct {
 	Pop      map[string]any
 }
 
-// TrustAnyProvider accepts every Wallet Provider.
-func TrustAnyProvider(context.Context, []*x509.Certificate) error { return nil }
+// TrustAnyProvider accepts every wallet of every Wallet Provider.
+func TrustAnyProvider(context.Context, []*x509.Certificate, walletunit.Instance) error { return nil }
 
 func NewWIA(t testing.TB, clientID string) *WIA {
 	t.Helper()
@@ -195,7 +196,14 @@ func JWKMap(t testing.TB, k jwk.Key) map[string]any {
 	return m
 }
 
-// jwts returns the WIA and PoP compact JWTs.
+// NewPoP signs another PoP: each one works once.
+func (w *WIA) NewPoP(t testing.TB) string {
+	w.Pop["jti"] = RandomString()
+	_, pop := w.JWTs(t)
+	return pop
+}
+
+// JWTs returns the WIA and PoP compact JWTs.
 func (w *WIA) JWTs(t testing.TB) (wiaJWT, popJWT string) {
 	t.Helper()
 	opts := Opts{Typ: "oauth-client-attestation+jwt", Signer: w.Provider, X5C: w.Chain}
@@ -261,4 +269,31 @@ func LoadASKey(t testing.TB) *fikuacrypto.SigningKey {
 		t.Fatal(err)
 	}
 	return key
+}
+
+// KeyAttestation signs a KA for keys with the Wallet Provider of w. change edits
+// its claims.
+func (w *WIA) KeyAttestation(t testing.TB, nonce string, change func(map[string]any), keys ...*ecdsa.PrivateKey) string {
+	t.Helper()
+	attested := make([]any, len(keys))
+	for i, key := range keys {
+		attested[i] = JWKMap(t, PublicJWK(t, key))
+	}
+	claims := map[string]any{
+		"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(), "nonce": nonce, "attested_keys": attested,
+		"key_storage": []string{"iso_18045_basic"}, "user_authentication": []string{"iso_18045_basic"},
+		"key_storage_status": StatusClaim(7, 400*24*time.Hour),
+	}
+	if change != nil {
+		change(claims)
+	}
+	return SignJWT(t, Opts{Typ: "key-attestation+jwt", Signer: w.Provider, X5C: w.Chain}, claims)
+}
+
+// StatusClaim is a client_status or key_storage_status, kept for period.
+func StatusClaim(idx int, period time.Duration) map[string]any {
+	return map[string]any{
+		"status": map[string]any{"status_list": map[string]any{"idx": idx, "uri": "https://wp.test/list"}},
+		"exp":    time.Now().Add(period).Unix(),
+	}
 }

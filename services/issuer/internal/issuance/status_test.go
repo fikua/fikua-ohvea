@@ -84,14 +84,14 @@ func TestARevocableCredentialHasAStatus(t *testing.T) {
 		t.Error("no status list entry")
 	}
 
-	cred, err := s.buildSDJWTCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), time.Hour, status)
+	cred, err := s.buildSDJWTCredential(s.issuerKey, walletTestKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), time.Hour, status)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := sdjwtPayload(t, cred)["status"]; !ok {
 		t.Error("the SD-JWT VC has no status claim")
 	}
-	mdocCred, err := s.buildMdocCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), time.Hour, status)
+	mdocCred, err := s.buildMdocCredential(s.issuerKey, walletTestKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), time.Hour, status)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,14 +116,14 @@ func TestAShortLivedCredentialHasNoStatus(t *testing.T) {
 		t.Error("a short-lived credential took a status list entry")
 	}
 
-	cred, err := s.buildSDJWTCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), time.Hour, status)
+	cred, err := s.buildSDJWTCredential(s.issuerKey, walletTestKey(t), def.Scheme.SchemaFor(registryclient.FormatSDJWTVC), completed(t, s), time.Hour, status)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if v, ok := sdjwtPayload(t, cred)["status"]; ok {
 		t.Errorf("the SD-JWT VC has a status claim: %v", v)
 	}
-	mdocCred, err := s.buildMdocCredential(s.issuerKey, walletKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), time.Hour, status)
+	mdocCred, err := s.buildMdocCredential(s.issuerKey, walletTestKey(t), def.Scheme.SchemaFor(registryclient.FormatMDoc), completed(t, s), time.Hour, status)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func newCredentialRequest(t *testing.T, method registryclient.RevocationMethod) 
 	store := NewStore()
 	s := NewService(base, newKey(t), session.NewStore(), store, store, accesstoken.New(base, base, keys, noRevocations{}),
 		Credentials{Catalogue: revocationCatalogue{method}, Issuer: claimset.Issuer{Authority: "Test PID Provider", Country: "ES"}})
-	res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
+	res, err := s.TriggerIssuance(context.Background(), TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestOnlyARevocableIssuedCredentialCarriesAStatus(t *testing.T) {
 
 func TestAShortLivedCredentialCannotBeRevoked(t *testing.T) {
 	s, _ := statusService(t)
-	res, err := s.TriggerIssuance(TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
+	res, err := s.TriggerIssuance(context.Background(), TriggerIssuanceRequest{CredentialType: "urn:eudi:pid:1", CredentialData: subjectInput()})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ func TestTheMetadataOffersEncryption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := json.Marshal(BuildCredentialIssuerMetadata("https://issuer.test", nil, key))
+	raw, err := json.Marshal(BuildCredentialIssuerMetadata("https://issuer.test", nil, key, 10))
 	if err != nil {
 		t.Fatal(err)
 	}

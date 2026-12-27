@@ -316,6 +316,51 @@ paths:
         "400":
           $ref: "#/components/responses/OAuthError"
 
+  /oid4vci/v1/credential/revoke:
+    post:
+      summary: Revoke the credentials of an issuance, from the wallet
+      operationId: revokeOwnCredentials
+      parameters:
+        - $ref: "#/components/parameters/ClientAttestation"
+        - $ref: "#/components/parameters/ClientAttestationPoP"
+        - { name: DPoP, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "204":
+          description: Revoked
+        "400":
+          $ref: "#/components/responses/OAuthError"
+
+  /wallets:
+    get:
+      summary: Page with the wallets that this issuer accepts
+      operationId: acceptedWallets
+      responses:
+        "200":
+          description: HTML page.
+        "503":
+          description: The trusted list is not available.
+
+  /disclosure-policies/{name}:
+    get:
+      summary: Page that explains an embedded disclosure policy
+      operationId: disclosurePolicy
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: HTML page.
+        "404":
+          description: No policy with this name.
+
   /.well-known/oauth-authorization-server:
     get:
       summary: RFC 8414 authorization server metadata
@@ -412,7 +457,7 @@ paths:
   /oid4vci/v1/token:
     post:
       tags: [oauth2]
-      summary: Token endpoint (authorization_code grant only)
+      summary: Token endpoint (authorization_code and refresh_token grants)
       description: >-
         Validates PKCE `code_verifier`, DPoP proof-of-possession, and
         client attestation against the client the code was bound to at
@@ -521,20 +566,68 @@ paths:
           application/x-www-form-urlencoded:
             schema:
               type: object
-              required: [session]
+              required: [session, activation_code]
               properties:
                 session: { type: string }
+                activation_code:
+                  type: string
+                  pattern: "^[0-9]{8}$"
+                  description: The code of the operator. Five wrong ones close the offer.
       responses:
         "303":
           description: Redirect back to `/oid4vci/v1/authorize`.
           headers:
             Set-Cookie:
               schema: { type: string }
+        "422":
+          description: The offer again. The code is not right.
+          content:
+            text/html:
+              schema: { type: string }
         "400":
           description: An HTML error page (unknown session, or an offer already used or expired).
           content:
             text/html:
               schema: { type: string }
+
+  /identify/pid:
+    post:
+      summary: Identify with the PID
+      description: >-
+        For a credential whose data comes from a register. Redirects to the
+        OpenID Provider of the relying party.
+      operationId: identifyPID
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [session]
+              properties:
+                session: { type: string }
+      responses:
+        "303":
+          description: Redirect to the OpenID Provider. Sets the `__Secure-pid_login` cookie.
+        "400":
+          description: An HTML error page.
+
+  /identify/pid/callback:
+    get:
+      summary: Way back from the OpenID Provider
+      operationId: identifyPIDCallback
+      parameters:
+        - { name: state, in: query, required: true, schema: { type: string } }
+        - { name: code, in: query, schema: { type: string } }
+      responses:
+        "303":
+          description: Redirect back to `/oid4vci/v1/authorize`.
+        "400":
+          description: An HTML error page. This browser did not start the identification.
+        "403":
+          description: The register has nobody with this name and date of birth.
+        "502":
+          description: The PID could not be checked.
 
   /identify/reject:
     post:

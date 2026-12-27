@@ -13,7 +13,10 @@ import (
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
 )
 
-const AuthorizationCodeGrantType = "authorization_code"
+const (
+	AuthorizationCodeGrantType = "authorization_code"
+	RefreshTokenGrantType      = "refresh_token"
+)
 
 // AccessTokenTTL is how long a minted access token stays valid. Short by
 // OAuth2 standards, and deliberately so: these tokens are stateless JWTs
@@ -33,6 +36,7 @@ type TokenRequest struct {
 	Code         string
 	RedirectURI  string
 	CodeVerifier string
+	RefreshToken string
 	// ClientID is the (optional) explicit client_id form parameter, per
 	// RFC 6749 §5.1 — this AS authenticates the client via its
 	// attestation, not this parameter, but if present it must agree with
@@ -58,23 +62,19 @@ func TokenRequestFromForm(form map[string]string) TokenRequest {
 		Code:                form["code"],
 		RedirectURI:         form["redirect_uri"],
 		CodeVerifier:        form["code_verifier"],
+		RefreshToken:        form["refresh_token"],
 		ClientID:            form["client_id"],
 		ClientAssertionType: form["client_assertion_type"],
 		ClientAssertion:     form["client_assertion"],
 	}
 }
 
-// IsAuthorizationCode reports whether this request uses the
-// authorization_code grant — the only grant this HAIP-only AS supports.
-func (r TokenRequest) IsAuthorizationCode() bool {
-	return r.GrantType == AuthorizationCodeGrantType
-}
-
 // TokenResponse is the token-endpoint success response.
 type TokenResponse struct {
-	AccessToken string `json:"access_token"`
-	TokenType   string `json:"token_type"`
-	ExpiresIn   int    `json:"expires_in"`
+	AccessToken  string `json:"access_token"`
+	TokenType    string `json:"token_type"`
+	ExpiresIn    int    `json:"expires_in"`
+	RefreshToken string `json:"refresh_token,omitempty"`
 }
 
 // AccessTokenClaims is everything an access token carries beyond the

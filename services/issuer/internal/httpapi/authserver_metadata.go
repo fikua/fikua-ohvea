@@ -1,5 +1,7 @@
 package httpapi
 
+import "github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
+
 // authServerMetadata is the OAuth 2.0 Authorization Server Metadata
 // document (RFC 8414), served at /.well-known/oauth-authorization-server,
 // shaped for this AS's HAIP-only profile.
@@ -34,7 +36,7 @@ func buildHAIPAuthServerMetadata(baseURL string) authServerMetadata {
 		PushedAuthorizationRequestEndpoint:            baseURL + "/oid4vci/v1/par",
 		JWKSURI:                                       baseURL + "/oid4vci/v1/as/jwks",
 		ResponseTypesSupported:                        []string{"code"},
-		GrantTypesSupported:                           []string{"authorization_code"},
+		GrantTypesSupported:                           []string{oauth2.AuthorizationCodeGrantType, oauth2.RefreshTokenGrantType},
 		CodeChallengeMethodsSupported:                 []string{"S256"},
 		TokenEndpointAuthMethodsSupported:             []string{"attest_jwt_client_auth"},
 		DPoPSigningAlgValuesSupported:                 []string{"ES256"},

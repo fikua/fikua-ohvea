@@ -93,9 +93,14 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 		req.ClientID = basicClientID
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if !req.IsAuthorizationCode() {
+	handle := h.authServer.HandleAuthCodeToken
+	switch req.GrantType {
+	case oauth2.AuthorizationCodeGrantType:
+	case oauth2.RefreshTokenGrantType:
+		handle = h.authServer.HandleRefreshToken
+	default:
 		audit.TokenRejected(r.Context(), string(oauth2.UnsupportedGrantType))
-		writeOAuthError(w, oauth2.BadRequest(oauth2.UnsupportedGrantType, "Only the authorization_code grant is supported"))
+		writeOAuthError(w, oauth2.BadRequest(oauth2.UnsupportedGrantType, "Only the authorization_code and refresh_token grants are supported"))
 		return
 	}
 
@@ -107,7 +112,7 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 	}
 	wiaHeader, popHeader := clientAttestationHeaders(r)
 
-	resp, err := h.authServer.HandleAuthCodeToken(r.Context(), req, dpopHeader, wiaHeader, popHeader)
+	resp, err := handle(r.Context(), req, dpopHeader, wiaHeader, popHeader)
 	count(r.Context(), opTokenIssue, err)
 	if err != nil {
 		audit.TokenRejected(r.Context(), oauthErrorCode(err))

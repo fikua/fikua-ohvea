@@ -1,6 +1,10 @@
 package oid4vci
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
+)
 
 // CredentialRequest is the OID4VCI §7.2 credential-endpoint request body.
 type CredentialRequest struct {
@@ -18,16 +22,30 @@ type Proof struct {
 	JWT       string `json:"jwt"`
 }
 
-// ExtractProofJWT returns the wallet's key-proof JWT, checking the OID4VCI
-// 1.0 Final plural "proofs" format first, then falling back to the older
-// singular "proof" format — matching the Java issuer's
-// CredentialRequest.extractProofJwt().
-func (r CredentialRequest) ExtractProofJWT() string {
-	if jwts, ok := r.Proofs["jwt"]; ok && len(jwts) > 0 {
-		return jwts[0]
+// KeyProofs are the key proofs of a request, of one type.
+type KeyProofs struct {
+	JWTs []string
+	// Attestation is the Key Attestation of an attestation proof.
+	Attestation string
+}
+
+// KeyProofs returns the proofs of the request: the plural "proofs" of OID4VCI
+// 1.0, or the older singular "proof".
+func (r CredentialRequest) KeyProofs() (KeyProofs, error) {
+	if len(r.Proofs) > 1 {
+		return KeyProofs{}, oauth2.BadRequest(oauth2.InvalidProof, "proofs must have one proof type")
 	}
-	if r.Proof != nil && r.Proof.ProofType == "jwt" {
-		return r.Proof.JWT
+	for kind, proofs := range r.Proofs {
+		switch {
+		case kind == "jwt" && len(proofs) > 0:
+			return KeyProofs{JWTs: proofs}, nil
+		case kind == "attestation" && len(proofs) == 1:
+			return KeyProofs{Attestation: proofs[0]}, nil
+		}
+		return KeyProofs{}, oauth2.BadRequest(oauth2.InvalidProof, "proof_type must be jwt, or attestation with one element")
 	}
-	return ""
+	if r.Proof != nil && r.Proof.ProofType == "jwt" && r.Proof.JWT != "" {
+		return KeyProofs{JWTs: []string{r.Proof.JWT}}, nil
+	}
+	return KeyProofs{}, oauth2.BadRequest(oauth2.InvalidProof, "A key proof is required")
 }

@@ -48,6 +48,23 @@ type Config struct {
 	// TestWalletProvidersFile is a PEM file of Wallet Providers accepted
 	// besides the list, for conformance tests and local development.
 	TestWalletProvidersFile string
+	// SelfDeclared lets a person write the data of a credential, that nobody
+	// checks (FIKUA_SELF_DECLARED_DATA=1): demos and conformance tests only.
+	SelfDeclared bool
+	// PIDLogin identifies the person of a padró with their PID, in the OpenID
+	// Provider of the relying party. An empty client turns it off.
+	PIDLoginIssuer   string
+	PIDLoginClientID string
+	PIDLoginScope    string
+	// DisclosurePoliciesFile holds the embedded disclosure policies. Empty: the
+	// ones of the sandbox.
+	DisclosurePoliciesFile string
+	// ResidentsFile is the register of the padró. Empty: invented people.
+	ResidentsFile string
+	// KeyLevel is the lowest protection of a wallet key that this issuer
+	// accepts (ISO/IEC 18045), declared in a Key Attestation. "none" accepts
+	// keys without one.
+	KeyLevel string
 	// DSSURL, if non-empty, switches this issuer to remote signing via
 	// Fikua Sign (CSC v2.1) at this base URL
 	// (e.g. "https://dss.fikua.com"), instead of the local
@@ -133,6 +150,13 @@ func Load() Config {
 		WalletProvidersListURL:  getenv("FIKUA_WALLET_PROVIDERS_LIST_URL", "https://ohvea-trust.fikua.com/lote/wallet-providers"),
 		ListSignerFile:          getenv("FIKUA_LIST_SIGNER_FILE", ""),
 		TestWalletProvidersFile: getenv("FIKUA_TEST_WALLET_PROVIDERS_FILE", ""),
+		SelfDeclared:            getenv("FIKUA_SELF_DECLARED_DATA", "") == "1",
+		PIDLoginIssuer:          strings.TrimRight(getenv("FIKUA_PID_LOGIN_ISSUER", "https://ohvea-relying-party.fikua.com/oidc/v1"), "/"),
+		PIDLoginClientID:        getenv("FIKUA_PID_LOGIN_CLIENT_ID", ""),
+		PIDLoginScope:           getenv("FIKUA_PID_LOGIN_SCOPE", "padro_issuance_pid"),
+		DisclosurePoliciesFile:  getenv("FIKUA_DISCLOSURE_POLICIES_FILE", ""),
+		ResidentsFile:           getenv("FIKUA_RESIDENTS_FILE", ""),
+		KeyLevel:                getenv("FIKUA_KEY_LEVEL", "iso_18045_basic"),
 		DSSURL:                  getenv("FIKUA_DSS_URL", ""),
 		DSSClientID:             getenv("FIKUA_DSS_CLIENT_ID", ""),
 		DSSClientSecret:         getenv("FIKUA_DSS_CLIENT_SECRET", ""),

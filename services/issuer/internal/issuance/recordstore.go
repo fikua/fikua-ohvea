@@ -29,6 +29,8 @@ func offerOpen(rec Record) bool {
 // depends on this interface, never a concrete store type.
 type RecordStore interface {
 	SubjectDataPurger
+	WalletStore
+	ActivationStore
 	Create(credentialType, credentialData, sourceType, sourceRef string) Record
 	FindByID(id string) (Record, bool)
 	FindByIssuerState(issuerState string) (Record, bool)

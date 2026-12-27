@@ -8,7 +8,7 @@
 //	offer.accepted      a person accepted a credential offer      issuance.id
 //	offer.rejected      a person rejected a credential offer      issuance.id
 //	credential.issued   a credential was signed for the wallet    issuance.id, scheme.id, format
-//	credential.revoked  an issued credential was revoked         issuance.id, operator.id
+//	credential.revoked  an issued credential was revoked         issuance.id, operator.id or reason
 //	auth.rejected       a credential or token request was refused reason (the OAuth2 error code)
 //	token.issued        an access token was issued               client.id
 //	identity.verified   the operator completed a holder identification  —
@@ -64,6 +64,20 @@ func CredentialIssued(ctx context.Context, issuanceID, schemeID, format string) 
 
 func CredentialRevoked(ctx context.Context, issuanceID, operatorID string) {
 	Emit(ctx, "credential.revoked", attribute.String(attrIssuanceID, issuanceID), attribute.String("operator.id", operatorID))
+	Count(ctx, "credential.revoke", "success", "")
+}
+
+// CredentialRevokedWithWallet records a credential that was revoked because its
+// Wallet Provider revoked the wallet: no operator did it.
+func CredentialRevokedWithWallet(ctx context.Context, issuanceID string) {
+	Emit(ctx, "credential.revoked", attribute.String(attrIssuanceID, issuanceID), attribute.String("reason", "wallet_revoked"))
+	Count(ctx, "credential.revoke", "success", "")
+}
+
+// CredentialRevokedByPerson records a credential that its holder revoked from
+// the wallet.
+func CredentialRevokedByPerson(ctx context.Context, issuanceID string) {
+	Emit(ctx, "credential.revoked", attribute.String(attrIssuanceID, issuanceID), attribute.String("reason", "holder_request"))
 	Count(ctx, "credential.revoke", "success", "")
 }
 

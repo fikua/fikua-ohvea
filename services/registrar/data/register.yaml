@@ -139,6 +139,22 @@ relyingParties:
                   - path: [given_name]
                   - path: [family_name]
                   - path: [birthdate]
+          # The padró issuer reads the PID through this relying party (scope
+          # padro_issuance_pid).
+          - intendedUseIdentifier: padro-issuance-pid
+            purpose:
+              - { lang: en, content: Find you in the register of residents to issue your padró. }
+              - { lang: es, content: Encontrarte en el padrón para emitir tu certificado. }
+              - { lang: ca, content: Trobar-te al padró per emetre el teu certificat. }
+            privacyPolicy: *privacy
+            createdAt: *start
+            credentials:
+              - format: dc+sd-jwt
+                meta: { vct_values: ["urn:eudi:pid:1"] }
+                claims:
+                  - path: [given_name]
+                  - path: [family_name]
+                  - path: [birthdate]
         isIntermediary: false
         status: active
         createdAt: *start

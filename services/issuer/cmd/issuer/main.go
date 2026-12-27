@@ -36,12 +36,16 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/config"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/credentialconfig"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/disclosure"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/operatorsession"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/pidlogin"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/residents"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/walletunit"
 	"github.com/fikua/fikua-ohvea/services/issuer/web"
 )
 
@@ -108,15 +112,21 @@ func main() {
 	if n := walletProviders.TestProviders(); n > 0 {
 		slog.Warn("test wallet providers are accepted besides the trusted list", "count", n, "file", cfg.TestWalletProvidersFile)
 	}
-	checkProvider := func(ctx context.Context, chain []*x509.Certificate) error {
-		_, err := walletProviders.FindProvider(ctx, cfg.WalletProvidersListURL, chain)
-		return err
+	keyLevel := cfg.KeyLevel
+	if keyLevel == noKeyAttestation {
+		slog.Warn("keys without a key attestation are accepted")
+		keyLevel = walletunit.LevelsFrom("iso_18045_basic")[0] // of a KA that comes all the same
+	}
+	wallets, err := walletunit.NewChecker(walletProviders, cfg.WalletProvidersListURL, keyLevel, nil)
+	if err != nil {
+		telemetry.Fatal("FIKUA_KEY_LEVEL not valid", "startup.key_level", err)
 	}
 
 	// The issuer is its own authorization server: `iss` and `aud` of the
 	// access tokens are both its base URL.
 	minter := oauth2.NewMinter(asKey, cfg.BaseURL, cfg.BaseURL)
-	authServer := authserver.NewService(cfg.BaseURL, authserver.NewStore(), issuance.NewAuthServerRecords(issuances), minter, checkProvider)
+	records := issuance.NewAuthServerRecords(issuances)
+	authServer := authserver.NewService(cfg.BaseURL, authserver.NewStore(), records, minter, wallets.CheckInstance)
 
 	asKeys := jwk.NewSet()
 	if err := asKeys.AddKey(asKey.PublicJWK()); err != nil {
@@ -126,11 +136,24 @@ func main() {
 
 	sessions := session.NewStore()
 	catalogue := credentialconfig.NewCatalogue(cache, cfg.IssuableSchemes)
-	issuanceService := issuance.NewService(cfg.BaseURL, issuerKey, sessions, issuances, issuances.(issuance.StatusListStore), tokens,
-		issuance.Credentials{Catalogue: catalogue, Issuer: issuerIdentity(issuerKey), BySchemes: loadSchemeSigners(cfg)})
+	credentials := issuance.Credentials{Catalogue: catalogue, Issuer: issuerIdentity(issuerKey), BySchemes: loadSchemeSigners(cfg)}
+	if cfg.KeyLevel != noKeyAttestation {
+		credentials.Keys = wallets
+	}
+	issuanceService := issuance.NewService(cfg.BaseURL, issuerKey, sessions, issuances, issuances.(issuance.StatusListStore), tokens, credentials)
+	go issuanceService.WatchWallets(context.Background(), wallets.CheckStatus)
 
 	mux := http.NewServeMux()
 	api := httpapi.NewHandler(cfg.BaseURL, cache, cfg.IssuableSchemes, issuerKey, issuanceService, authServer, asKey, web.OpenAPISpec)
+	api.AllowOwnRevocation(records)
+	api.Identification(identifyByPID(cfg), cfg.SelfDeclared)
+	policies, err := disclosure.Load(cfg.DisclosurePoliciesFile, cfg.BaseURL)
+	if err != nil {
+		telemetry.Fatal("disclosure policies not loaded", "startup.disclosure_policies", err)
+	}
+	api.Inform(func(ctx context.Context) ([]string, error) {
+		return walletProviders.Names(ctx, cfg.WalletProvidersListURL)
+	}, policies)
 	identify(api, cfg)
 	portalOrigin := protectOperatorRoutes(api, mux, cfg)
 	api.Routes(mux)
@@ -140,6 +163,28 @@ func main() {
 		telemetry.Fatal("server stopped", "server.stopped", err)
 	}
 }
+
+// identifyByPID is how a person gets their padró: with the PID, from the
+// register of residents.
+func identifyByPID(cfg config.Config) map[string]httpapi.ByPID {
+	if cfg.SelfDeclared {
+		slog.Warn("a person can write the data of a credential, and nobody checks it")
+	}
+	if cfg.PIDLoginClientID == "" {
+		return nil
+	}
+	register, err := residents.Load(cfg.ResidentsFile)
+	if err != nil {
+		telemetry.Fatal("register of residents not loaded", "startup.residents", err)
+	}
+	return map[string]httpapi.ByPID{padroScheme: {Register: register, Login: pidlogin.New(pidlogin.Config{
+		Issuer: cfg.PIDLoginIssuer, ClientID: cfg.PIDLoginClientID, Scope: cfg.PIDLoginScope,
+		CallbackURL: cfg.BaseURL + httpapi.PIDCallbackPath, HTTPClient: telemetry.HTTPClient(10 * time.Second),
+	})}}
+}
+
+// padroScheme is the scheme whose data comes from the register of residents.
+const padroScheme = "urn:fikua:padro:barcelona:1"
 
 // identify gives the issuer its access certificate, when there is one, and the
 // registration certificates of its services.
@@ -211,6 +256,9 @@ func protectOperatorRoutes(api *httpapi.Handler, mux *http.ServeMux, cfg config.
 	slog.Info("operator sessions on", "portal", sessions.PortalOrigin())
 	return sessions.PortalOrigin()
 }
+
+// noKeyAttestation is the FIKUA_KEY_LEVEL that accepts any key.
+const noKeyAttestation = "none"
 
 // errOperatorSessions is the error.type of an operator session
 // configuration that stops the start.

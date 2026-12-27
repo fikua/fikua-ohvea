@@ -138,6 +138,7 @@ func (p countingPurger) PurgeSubjectData(_ context.Context, _, createdBefore tim
 	return 1, p.err
 }
 
+func (countingPurger) PurgeReissueData(context.Context, time.Time) error              { return nil }
 func (countingPurger) PurgeExpiredStatuses(context.Context, time.Time) (int64, error) { return 1, nil }
 
 // The first purge runs at the start, and an error does not stop the loop.

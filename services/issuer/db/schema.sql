@@ -69,3 +69,34 @@ CREATE TABLE IF NOT EXISTS status_list_seq (
     CHECK (id = 1)
 );
 INSERT INTO status_list_seq (id, next_idx) VALUES (1, 0) ON CONFLICT (id) DO NOTHING;
+
+-- wallet_attestations: where the Wallet Provider says whether the wallet of a
+-- record (its WIA) or its key store (its KA) is revoked (EC TS3 §2.4.3). The
+-- issuer asks every few hours, and revokes the PID with them. signer is the
+-- public certificate of the provider: nothing here names the person.
+CREATE TABLE IF NOT EXISTS wallet_attestations (
+    issuance_record_id  TEXT NOT NULL REFERENCES issuance_records(id) ON DELETE CASCADE,
+    uri                 TEXT NOT NULL,
+    idx                 BIGINT NOT NULL,
+    keep_until          TIMESTAMPTZ NOT NULL,
+    signer              BYTEA NOT NULL,
+    PRIMARY KEY (issuance_record_id, uri, idx)
+);
+
+-- reissue_grants: a refresh token of a wallet, by its hash. sealed is the
+-- subject's data, encrypted with a key that only that token gives: the issuer
+-- cannot read it alone. After data_until it is NULL, and the grant only serves
+-- to revoke the credentials.
+CREATE TABLE IF NOT EXISTS reissue_grants (
+    token_hash          BYTEA PRIMARY KEY,
+    issuance_record_id  TEXT NOT NULL REFERENCES issuance_records(id) ON DELETE CASCADE,
+    holder              TEXT NOT NULL,
+    sealed              BYTEA,
+    data_until          TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reissue_grants_record ON reissue_grants(issuance_record_id);
+
+-- activation_hash: the hash of the code that the person needs to accept the
+-- offer (ARF 3.0 ISSU_05, ISSU_27c); NULL for an offer of an earlier version.
+ALTER TABLE issuance_records ADD COLUMN IF NOT EXISTS activation_hash BYTEA;
+ALTER TABLE issuance_records ADD COLUMN IF NOT EXISTS activation_tries SMALLINT NOT NULL DEFAULT 0;

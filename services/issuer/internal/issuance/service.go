@@ -3,7 +3,9 @@ package issuance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"sync"
@@ -64,6 +66,9 @@ type Credentials struct {
 	Catalogue Catalogue
 	Issuer    claimset.Issuer
 	BySchemes map[string]Signer
+	// Keys reads the Key Attestations, that every credential then needs. Nil:
+	// a wallet key without any attestation is accepted.
+	Keys KeyChecker
 }
 
 // Service implements this issuer's OID4VCI credential issuance: the
@@ -87,6 +92,8 @@ type Service struct {
 	catalogue  Catalogue
 	issuer     claimset.Issuer
 	bySchemes  map[string]Signer
+	// keyChecker is nil when this issuer takes keys without a KA.
+	keyChecker KeyChecker
 
 	statusCacheMu    sync.Mutex
 	statusCacheToken string
@@ -119,6 +126,7 @@ func NewService(baseURL string, issuerKey *fikuacrypto.SigningKey, sessions *ses
 		catalogue:  credentials.Catalogue,
 		issuer:     credentials.Issuer,
 		bySchemes:  credentials.BySchemes,
+		keyChecker: credentials.Keys,
 	}
 }
 
@@ -138,6 +146,9 @@ type TriggerIssuanceRequest struct {
 type TriggerIssuanceResult struct {
 	IssuanceID         string `json:"issuance_id"`
 	CredentialOfferURI string `json:"credential_offer_uri"`
+	// ActivationCode is what the person needs to accept the offer. The operator
+	// gives it by another channel, once.
+	ActivationCode string `json:"activation_code"`
 }
 
 // TriggerIssuance creates an issuance record and an authorization_code
@@ -148,7 +159,7 @@ type TriggerIssuanceResult struct {
 // response — OID4VCI §4.1's two delivery styles are equivalent, but the
 // deep link a wallet actually scans/opens embeds this URI, not the
 // offer object itself.
-func (s *Service) TriggerIssuance(req TriggerIssuanceRequest) (TriggerIssuanceResult, error) {
+func (s *Service) TriggerIssuance(ctx context.Context, req TriggerIssuanceRequest) (TriggerIssuanceResult, error) {
 	credentialType := req.CredentialType
 	def, _, ok := s.catalogue.Resolve(credentialType)
 	if !ok {
@@ -168,6 +179,14 @@ func (s *Service) TriggerIssuance(req TriggerIssuanceRequest) (TriggerIssuanceRe
 	issuerState := session.RandomToken(16)
 	s.issuances.UpdateIssuerState(rec.ID, issuerState)
 
+	code, err := newActivationCode()
+	if err == nil {
+		err = s.issuances.SetActivation(ctx, rec.ID, activationHash(rec.ID, code))
+	}
+	if err != nil {
+		return TriggerIssuanceResult{}, oauth2.ServiceUnavailable(oauth2.ServerError, "Failed to protect the offer")
+	}
+
 	offer := oid4vci.AuthorizationCodeOffer(s.baseURL, credentialconfig.IDs(def, credentialType), issuerState)
 	offerJSON, err := json.Marshal(offer)
 	if err != nil {
@@ -177,7 +196,7 @@ func (s *Service) TriggerIssuance(req TriggerIssuanceRequest) (TriggerIssuanceRe
 	s.issuances.UpdateStatus(rec.ID, statusOfferCreated)
 
 	offerURI := s.baseURL + "/oid4vci/v1/credential-offer/" + offerID
-	return TriggerIssuanceResult{IssuanceID: rec.ID, CredentialOfferURI: offerURI}, nil
+	return TriggerIssuanceResult{IssuanceID: rec.ID, CredentialOfferURI: offerURI, ActivationCode: code}, nil
 }
 
 // GetCredentialOffer resolves a by-reference credential offer id
@@ -291,16 +310,8 @@ func (s *Service) issueCredential(ctx context.Context, claims accesstoken.Claims
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.UnknownCredentialConfiguration, "Unknown credential_configuration_id: "+req.CredentialConfigurationID)
 	}
 
-	proofJWT := req.ExtractProofJWT()
-	if proofJWT == "" {
-		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidProof, "proof_type must be jwt")
-	}
-	walletKey, err := oid4vci.ValidateProofJWT(proofJWT, s.baseURL)
+	keys, keyStatus, err := s.holderKeys(ctx, req, claims.CNonce)
 	if err != nil {
-		return oid4vci.CredentialResponse{}, err
-	}
-
-	if err := s.validateProofNonce(proofJWT, claims.CNonce); err != nil {
 		return oid4vci.CredentialResponse{}, err
 	}
 
@@ -316,24 +327,32 @@ func (s *Service) issueCredential(ctx context.Context, claims accesstoken.Claims
 	if credentialconfig.SchemeID(rec.CredentialType) != def.Scheme.ID {
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidCredentialRequest, "The authorization is for "+rec.CredentialType+", not "+req.CredentialConfigurationID)
 	}
+	if keyStatus != nil && def.Rulebook.Revocable() {
+		if err := s.issuances.KeepWallet(ctx, issuanceRecordID, *keyStatus); err != nil {
+			return oid4vci.CredentialResponse{}, oauth2.ServiceUnavailable(oauth2.ServerError, "The key attestation could not be kept")
+		}
+	}
+	if def, err = s.withinWalletStatus(ctx, def, issuanceRecordID); err != nil {
+		return oid4vci.CredentialResponse{}, err
+	}
 	signer := s.signerFor(def.Scheme.ID)
 	data, err := s.credentialData(def, rec, signer)
 	if err != nil {
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid issuance record: "+err.Error())
 	}
 
-	status, err := s.allocateStatus(def, issuanceRecordID)
-	if err != nil {
-		return oid4vci.CredentialResponse{}, err
+	statuses := make([]*statusRef, len(keys))
+	for i := range keys {
+		if statuses[i], err = s.allocateStatus(def, issuanceRecordID); err != nil {
+			return oid4vci.CredentialResponse{}, err
+		}
 	}
-
-	var credential string
-	validity := claimset.Validity(def)
-	if schema.Format == registryclient.FormatMDoc {
-		credential, err = s.buildMdocCredential(signer.Key, walletKey, schema, data, validity, status)
-	} else {
-		credential, err = s.buildSDJWTCredential(signer.Key, walletKey, schema, data, validity, status)
-	}
+	credentials, err := buildAll(keys, func(i int) (string, error) {
+		if schema.Format == registryclient.FormatMDoc {
+			return s.buildMdocCredential(signer.Key, keys[i], schema, data, claimset.Validity(def), statuses[i])
+		}
+		return s.buildSDJWTCredential(signer.Key, keys[i], schema, data, claimset.Validity(def), statuses[i])
+	})
 	if err != nil {
 		// The data was checked when the record was made: a failure here is
 		// the issuer's own (signing, encoding), not the wallet's request.
@@ -344,7 +363,45 @@ func (s *Service) issueCredential(ctx context.Context, claims accesstoken.Claims
 	s.sessions.InvalidateNonce(claims.CNonce)
 
 	audit.CredentialIssued(ctx, issuanceRecordID, req.CredentialConfigurationID, string(schema.Format))
-	return oid4vci.SuccessResponse(credential), nil
+	return oid4vci.SuccessResponse(credentials...), nil
+}
+
+// buildAll makes one credential per key, some at the same time: each one is a
+// call to the signing service.
+func buildAll(keys []jwk.Key, build func(i int) (string, error)) ([]string, error) {
+	out := make([]string, len(keys))
+	errs := make([]error, len(keys))
+	slots := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i := range keys {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			out[i], errs[i] = build(i)
+		})
+	}
+	wg.Wait()
+	return out, errors.Join(errs...)
+}
+
+// withinWalletStatus shortens the validity of a revocable credential, so that it
+// ends while the Wallet Provider still says whether the wallet is revoked
+// (TS3 §2.4.3).
+func (s *Service) withinWalletStatus(ctx context.Context, def registryclient.Definition, recordID string) (registryclient.Definition, error) {
+	if !def.Rulebook.Revocable() {
+		return def, nil
+	}
+	until, ok, err := s.issuances.WalletKeptUntil(ctx, recordID)
+	if err != nil {
+		return def, oauth2.ServiceUnavailable(oauth2.ServerError, "Issuance records unavailable")
+	}
+	if left := time.Until(until); ok && left < claimset.Validity(def) {
+		if left < time.Hour {
+			return def, oauth2.BadRequest(oauth2.CredentialRequestDenied, "The wallet provider does not keep the status of this wallet long enough")
+		}
+		def.Rulebook.MaxValiditySeconds = int64(left.Seconds())
+	}
+	return def, nil
 }
 
 // requireBoundThumbprint enforces that the presented DPoP proof's key is
@@ -363,20 +420,13 @@ func requireBoundThumbprint(boundJKT string, presentedKey jwk.Key, mismatchMessa
 	return nil
 }
 
-// validateProofNonce checks the proof JWT's nonce against either this
+// validateNonce checks the nonce of the key proofs against either this
 // issuer's own single-use nonce store (a nonce handed out by the Nonce
 // Endpoint) or the c_nonce the authorization server bound into the access
 // token — the two-source check that lets a wallet present its first proof
 // without a Nonce Endpoint round trip.
-func (s *Service) validateProofNonce(proofJWT, tokenCNonce string) error {
-	proofNonce, err := oid4vci.ProofNonce(proofJWT)
-	if err != nil || proofNonce == "" {
-		return oauth2.BadRequest(oauth2.InvalidNonce, "Proof nonce does not match c_nonce")
-	}
-	if s.sessions.ValidateNonce(proofNonce) {
-		return nil
-	}
-	if tokenCNonce != "" && proofNonce == tokenCNonce {
+func (s *Service) validateNonce(nonce, tokenCNonce string) error {
+	if nonce != "" && (s.sessions.ValidateNonce(nonce) || nonce == tokenCNonce) {
 		return nil
 	}
 	return oauth2.BadRequest(oauth2.InvalidNonce, "Proof nonce does not match c_nonce")
@@ -438,6 +488,10 @@ func (s *Service) RevokeCredential(issuanceRecordID string) error {
 	}
 
 	s.invalidateStatusListToken()
+	if err := s.issuances.EndReissue(context.Background(), issuanceRecordID); err != nil {
+		// Not fatal: a revoked record gives no credential (allocateStatus).
+		slog.Error("data for a reissue not deleted", "error.type", "revocation.reissue_data", "error.message", err.Error())
+	}
 	return nil
 }
 

@@ -5,6 +5,9 @@
 package credentialconfig
 
 import (
+	"time"
+
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/disclosure"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 )
 
@@ -24,16 +27,65 @@ type Config struct {
 }
 
 type ProofTypesSupported struct {
-	JWT ProofTypeJWT `json:"jwt"`
+	JWT         ProofType  `json:"jwt"`
+	Attestation *ProofType `json:"attestation,omitempty"`
 }
 
-type ProofTypeJWT struct {
-	ProofSigningAlgValuesSupported []string `json:"proof_signing_alg_values_supported"`
+type ProofType struct {
+	ProofSigningAlgValuesSupported []string                 `json:"proof_signing_alg_values_supported"`
+	KeyAttestationsRequired        *KeyAttestationsRequired `json:"key_attestations_required,omitempty"`
+}
+
+// KeyAttestationsRequired says how the wallet has to protect the keys (OID4VCI
+// 1.0 §12.2.4, ARF 3.0 ISSU_27d).
+type KeyAttestationsRequired struct {
+	KeyStorage         []string `json:"key_storage"`
+	UserAuthentication []string `json:"user_authentication"`
+	// StatusPeriod is how many seconds the wallet provider has to keep the
+	// status of the key store (TS3 §2.4).
+	StatusPeriod int64 `json:"preferred_key_storage_status_period,omitempty"`
+}
+
+// RequireKeyAttestation makes the wallet attest its keys at one of levels
+// (TS3 §2.2.2: both proof types).
+func (c *Config) RequireKeyAttestation(levels []string, statusPeriod time.Duration) {
+	c.ProofTypesSupported.JWT.KeyAttestationsRequired = &KeyAttestationsRequired{
+		KeyStorage: levels, UserAuthentication: levels, StatusPeriod: int64(statusPeriod.Seconds()),
+	}
+	proof := c.ProofTypesSupported.JWT
+	c.ProofTypesSupported.Attestation = &proof
+}
+
+// ReusePolicy limits how many times a wallet presents a credential (ETSI TS 119
+// 472-3 §4.2.4).
+type ReusePolicy struct {
+	ID      string         `json:"id"`
+	Options []ReuseOptions `json:"options"`
+}
+
+// ReuseOptions is one way to do it.
+type ReuseOptions struct {
+	Details   []string `json:"details"`
+	BatchSize int      `json:"batch_size"`
+	// Trigger is how many unused credentials are left when the wallet asks for
+	// more.
+	Trigger int `json:"reissue_trigger_unused"`
+}
+
+// UseOnce asks the wallet to present each credential of a batch only once
+// (method A of ARF 3.0 ISSU_37).
+func (c *Config) UseOnce(batchSize, trigger int) {
+	c.CredentialMetadata.ReusePolicy = &ReusePolicy{ID: "arf_annex_ii", Options: []ReuseOptions{
+		{Details: []string{"once_only"}, BatchSize: batchSize, Trigger: trigger},
+	}}
 }
 
 type CredentialMetadata struct {
-	Display []Display `json:"display"`
-	Claims  []Claim   `json:"claims"`
+	// DisclosurePolicy: see package disclosure.
+	DisclosurePolicy *disclosure.Policy `json:"embedded_disclosure_policy,omitempty"`
+	ReusePolicy      *ReusePolicy       `json:"credential_reuse_policy,omitempty"`
+	Display          []Display          `json:"display"`
+	Claims           []Claim            `json:"claims"`
 }
 
 type Display struct {
@@ -104,7 +156,7 @@ func buildConfig(def registryclient.Definition, format registryclient.Credential
 	cfg := Config{
 		Scope: def.Scheme.ID,
 		ProofTypesSupported: ProofTypesSupported{
-			JWT: ProofTypeJWT{ProofSigningAlgValuesSupported: []string{"ES256"}},
+			JWT: ProofType{ProofSigningAlgValuesSupported: []string{"ES256"}},
 		},
 		CredentialMetadata: CredentialMetadata{
 			Display: []Display{{Name: def.Rulebook.AttestationType, Locale: "en"}},

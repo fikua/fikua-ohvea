@@ -21,8 +21,10 @@ import (
 	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
 	"github.com/fikua/fikua-ohvea/internal/registration"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/authserver"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/credentialconfig"
 	fikuacrypto "github.com/fikua/fikua-ohvea/services/issuer/internal/crypto"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/disclosure"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/issuance"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oid4vci"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
@@ -48,6 +50,13 @@ type Handler struct {
 	// access signs the metadata; nil without an access certificate.
 	access     *accesscert.Key
 	registered []*registration.Source
+	grants     Grants
+	// byPID and selfDeclared: see Identification.
+	byPID        map[string]ByPID
+	selfDeclared bool
+	// wallets and policies: see Inform.
+	wallets  WalletNames
+	policies disclosure.Policies
 }
 
 // NewHandler builds an httpapi Handler. authServer is the in-process
@@ -83,6 +92,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /oid4vci/v1/notification", h.notification)
 	mux.HandleFunc("GET /oid4vci/v1/status-list/{listID}", h.statusList)
 	mux.HandleFunc("POST /oid4vci/v1/issuance/{id}/revoke", h.operator(h.revokeIssuance))
+	mux.HandleFunc("POST "+ownRevocationPath, h.revokeOwn)
 	mux.HandleFunc("GET /openapi.yaml", h.openAPISpecHandler)
 
 	// The OAuth 2.0 Authorization Server this issuer runs for itself.
@@ -101,6 +111,10 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /identify/complete", h.identifyComplete)
 	mux.HandleFunc("POST /identify/accept", h.offerAccept)
 	mux.HandleFunc("POST /identify/reject", h.identifyReject)
+	mux.HandleFunc("POST /identify/pid", h.identifyPID)
+	mux.HandleFunc("GET /wallets", h.acceptedWallets)
+	mux.HandleFunc("GET "+disclosure.PathPrefix+"{name}", h.disclosurePolicy)
+	mux.HandleFunc("GET "+pidCallbackPath, h.identifyPIDCallback)
 	mux.Handle("GET /static/", web.Static.Handler())
 }
 
@@ -113,21 +127,40 @@ func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
 	}})(w, r)
 }
 
+// statusMargin is what the status of a wallet has to outlive a credential.
+const statusMargin = 24 * time.Hour
+
 // credentialConfigurations builds credential_configurations_supported
-// from the attestation-registry cache, for the issuable schemes only.
-func (h *Handler) credentialConfigurations() map[string]any {
-	configs := make(map[string]any)
+// from the attestation-registry cache, for the issuable schemes only, with what
+// this issuer asks of the wallet: attested keys, and one presentation per
+// credential. statusPeriod is how long the wallet provider has to keep the
+// status of the wallet, for the revocable credential that lasts most.
+func (h *Handler) credentialConfigurations() (configs map[string]any, statusPeriod time.Duration) {
+	configs = make(map[string]any)
 	for id, cfg := range h.catalogue.Configurations() {
+		var period time.Duration
+		if def, _, ok := h.catalogue.Resolve(id); ok && def.Rulebook.Revocable() {
+			period = claimset.Validity(def) + statusMargin
+		}
+		statusPeriod = max(statusPeriod, period)
+		if levels := h.issuance.KeyLevels(); levels != nil {
+			cfg.RequireKeyAttestation(levels, period)
+		}
+		cfg.CredentialMetadata.DisclosurePolicy = h.policies[credentialconfig.SchemeID(id)]
+		cfg.UseOnce(issuance.BatchSize, issuance.ReissueTrigger)
 		configs[id] = cfg
 	}
-	return configs
+	return configs, statusPeriod
 }
 
 // credentialIssuerMetadata serves the metadata as JSON, or signed with the
 // access certificate when the wallet asks for application/jwt (OID4VCI 1.0
 // §12.2.2). Without an access certificate it is always JSON.
 func (h *Handler) credentialIssuerMetadata(w http.ResponseWriter, r *http.Request) {
-	metadata := oid4vci.BuildCredentialIssuerMetadata(h.baseURL, h.credentialConfigurations(), h.issuance.RequestKey())
+	configs, statusPeriod := h.credentialConfigurations()
+	metadata := oid4vci.BuildCredentialIssuerMetadata(h.baseURL, configs, h.issuance.RequestKey(), issuance.BatchSize)
+	metadata.PreferredClientStatusPeriod = int64(statusPeriod.Seconds())
+	metadata.RevocationEndpoint = h.baseURL + ownRevocationPath
 	metadata.IssuerInfo = oid4vci.InfoOf(h.registrations(r.Context()))
 	w.Header().Set("Vary", "Accept")
 	if h.access == nil || !wantsJWT(r) {

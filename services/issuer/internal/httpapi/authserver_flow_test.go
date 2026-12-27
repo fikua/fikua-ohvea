@@ -55,6 +55,7 @@ func (pidRegistry) ListSchemes(context.Context) ([]registryclient.Definition, er
 // offerRecords resolves the issuer_state of a credential offer. With a nil
 // closed map, an offer stays open after its answer.
 type offerRecords struct {
+	noRecords
 	byState map[string]string
 	closed  map[string]bool
 }
@@ -80,15 +81,17 @@ func (offerRecords) CreateRecord(context.Context, string, map[string]any, string
 
 // wallet is a client of the AS: a registered attestation and a DPoP key.
 type wallet struct {
-	t        *testing.T
-	wia, pop string
-	dpop     *ecdsa.PrivateKey
+	t      *testing.T
+	wia    string
+	client *oauth2test.WIA
+	dpop   *ecdsa.PrivateKey
 }
 
 func newWallet(t *testing.T, clientID string) *wallet {
 	t.Helper()
-	wia, pop := oauth2test.NewWIA(t, clientID).JWTs(t)
-	return &wallet{t: t, wia: wia, pop: pop, dpop: oauth2test.NewKey(t)}
+	client := oauth2test.NewWIA(t, clientID)
+	wia, _ := client.JWTs(t)
+	return &wallet{t: t, wia: wia, client: client, dpop: oauth2test.NewKey(t)}
 }
 
 func (w *wallet) proof(path string) string {
@@ -155,7 +158,7 @@ func (e *env) get(t *testing.T, path, cookie string) reply {
 func (w *wallet) attest() map[string][]string {
 	return map[string][]string{
 		oauth2.HeaderClientAttestation:    {w.wia},
-		oauth2.HeaderClientAttestationPoP: {w.pop},
+		oauth2.HeaderClientAttestationPoP: {w.client.NewPoP(w.t)},
 	}
 }
 
@@ -248,7 +251,7 @@ func TestPAR(t *testing.T) {
 			return map[string][]string{oauth2.HeaderClientAttestation: {w.wia}}
 		}, 401, "invalid_client"},
 		{"garbage attestation", nil, func() map[string][]string {
-			return map[string][]string{oauth2.HeaderClientAttestation: {"x"}, oauth2.HeaderClientAttestationPoP: {w.pop}}
+			return map[string][]string{oauth2.HeaderClientAttestation: {"x"}, oauth2.HeaderClientAttestationPoP: {w.client.NewPoP(w.t)}}
 		}, 401, "invalid_client"},
 		{"invalid DPoP proof", nil, func() map[string][]string {
 			h := w.attest()
@@ -379,7 +382,7 @@ func TestCredentialOfferPage(t *testing.T) {
 		}
 		html(t, e.postForm(t, "/identify/complete", identifyForm(session, map[string]string{"given_name": "Eve"}), nil), 400)
 
-		accepted := e.postForm(t, "/identify/accept", identifyForm(session, nil), nil)
+		accepted := e.postForm(t, "/identify/accept", identifyForm(session, map[string]string{"activation_code": "12345678"}), nil)
 		if accepted.status != http.StatusSeeOther {
 			t.Fatalf("accept = %d %s", accepted.status, accepted.body)
 		}
@@ -407,7 +410,7 @@ func TestCredentialOfferPage(t *testing.T) {
 
 	t.Run("accept needs an offer and a readable form", func(t *testing.T) {
 		_, session := e.identify(t, w)
-		html(t, e.postForm(t, "/identify/accept", identifyForm(session, nil), nil), 400)
+		html(t, e.postForm(t, "/identify/accept", identifyForm(session, map[string]string{"activation_code": "12345678"}), nil), 400)
 		req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/identify/accept", strings.NewReader("a=%zz"))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		html(t, do(t, req), 400)
@@ -557,7 +560,7 @@ func (e *env) openOffer(t *testing.T, w *wallet, issuerState string) (requestURI
 func (e *env) code(t *testing.T, w *wallet) string {
 	t.Helper()
 	uri, session := e.openOffer(t, w, "offer-1")
-	cookie := setCookie(t, e.postForm(t, "/identify/accept", identifyForm(session, nil), nil))
+	cookie := setCookie(t, e.postForm(t, "/identify/accept", identifyForm(session, map[string]string{"activation_code": "12345678"}), nil))
 	return codeFrom(t, e.get(t, authorizePath(uri), cookie.Name+"="+cookie.Value))
 }
 
@@ -603,7 +606,7 @@ func TestTokenEndpoint(t *testing.T) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.SetBasicAuth("wallet-1", "unused")
 		req.Header.Set(oauth2.HeaderClientAttestation, w.wia)
-		req.Header.Set(oauth2.HeaderClientAttestationPoP, w.pop)
+		req.Header.Set(oauth2.HeaderClientAttestationPoP, w.client.NewPoP(w.t))
 		req.Header.Set("DPoP", w.proof("/oid4vci/v1/token"))
 		if r := do(t, req); r.status != 200 {
 			t.Fatalf("= %d %s", r.status, r.body)
@@ -613,7 +616,7 @@ func TestTokenEndpoint(t *testing.T) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.SetBasicAuth("someone-else", "unused")
 		req.Header.Set(oauth2.HeaderClientAttestation, w.wia)
-		req.Header.Set(oauth2.HeaderClientAttestationPoP, w.pop)
+		req.Header.Set(oauth2.HeaderClientAttestationPoP, w.client.NewPoP(w.t))
 		req.Header.Set("DPoP", w.proof("/oid4vci/v1/token"))
 		assertOAuth(t, do(t, req), 401, "invalid_client")
 	})

@@ -34,7 +34,7 @@ type fixture struct {
 	store   *Store
 	records *fakeRecords
 	wia     string
-	pop     string
+	client  *oauth2test.WIA
 	dpopKey *ecdsa.PrivateKey
 }
 
@@ -43,13 +43,16 @@ func newFixture(t *testing.T) *fixture {
 	store := NewStore()
 	records := &fakeRecords{byState: map[string]string{}}
 	minter := oauth2.NewMinter(oauth2test.LoadASKey(t), baseURL, baseURL)
-	wia, pop := oauth2test.NewWIA(t, "wallet-1").JWTs(t)
+	client := oauth2test.NewWIA(t, "wallet-1")
+	wia, _ := client.JWTs(t)
 	return &fixture{
-		t: t, store: store, records: records, wia: wia, pop: pop,
+		t: t, store: store, records: records, wia: wia, client: client,
 		svc:     NewService(baseURL, store, records, minter, oauth2test.TrustAnyProvider),
 		dpopKey: oauth2test.NewKey(t),
 	}
 }
+
+func (f *fixture) pop() string { return f.client.NewPoP(f.t) }
 
 func (f *fixture) proof(path string) string {
 	return oauth2test.DPoPProof(f.t, f.dpopKey, "POST", baseURL+path)
@@ -76,7 +79,7 @@ func (f *fixture) code() string {
 	f.t.Helper()
 	f.records.byState["st"] = "rec-1"
 	f.records.closed = nil
-	uri, _, err := f.svc.HandlePar(context.Background(), parParams(map[string]string{"issuer_state": "st"}), f.wia, f.pop, f.proof("/oid4vci/v1/par"))
+	uri, _, err := f.svc.HandlePar(context.Background(), parParams(map[string]string{"issuer_state": "st"}), f.wia, f.pop(), f.proof("/oid4vci/v1/par"))
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -85,7 +88,7 @@ func (f *fixture) code() string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	_, cookie, _, err := f.svc.AcceptOffer(ctx, mustSession(f.t, page.IdentifyRedirect))
+	_, cookie, _, err := f.svc.AcceptOffer(ctx, mustSession(f.t, page.IdentifyRedirect), "12345678")
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -97,7 +100,7 @@ func (f *fixture) code() string {
 }
 
 func (f *fixture) token(req oauth2.TokenRequest) (oauth2.TokenResponse, error) {
-	return f.svc.HandleAuthCodeToken(context.Background(), req, f.proof("/oid4vci/v1/token"), f.wia, f.pop)
+	return f.svc.HandleAuthCodeToken(context.Background(), req, f.proof("/oid4vci/v1/token"), f.wia, f.pop())
 }
 
 func wantErr(t *testing.T, err error, status int, code, mention string) {
@@ -115,7 +118,7 @@ func TestHandlePar(t *testing.T) {
 	f := newFixture(t)
 
 	t.Run("stores the request and returns its request_uri and lifetime", func(t *testing.T) {
-		uri, expires, err := f.svc.HandlePar(context.Background(), parParams(nil), f.wia, f.pop, "")
+		uri, expires, err := f.svc.HandlePar(context.Background(), parParams(nil), f.wia, f.pop(), "")
 		if err != nil || expires != 60 || !strings.HasPrefix(uri, requestURIPrefix) {
 			t.Fatalf("= %q, %d, %v", uri, expires, err)
 		}
@@ -126,7 +129,7 @@ func TestHandlePar(t *testing.T) {
 	})
 
 	t.Run("a DPoP proof on the PAR binds its key as dpop_jkt", func(t *testing.T) {
-		uri, _, err := f.svc.HandlePar(context.Background(), parParams(nil), f.wia, f.pop, f.proof("/oid4vci/v1/par"))
+		uri, _, err := f.svc.HandlePar(context.Background(), parParams(nil), f.wia, f.pop(), f.proof("/oid4vci/v1/par"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -138,7 +141,7 @@ func TestHandlePar(t *testing.T) {
 
 	t.Run("a declared dpop_jkt that matches the proof is accepted", func(t *testing.T) {
 		want, _ := oauth2.DPoPThumbprint(oauth2test.PublicJWK(t, f.dpopKey))
-		if _, _, err := f.svc.HandlePar(context.Background(), parParams(map[string]string{"dpop_jkt": want}), f.wia, f.pop, f.proof("/oid4vci/v1/par")); err != nil {
+		if _, _, err := f.svc.HandlePar(context.Background(), parParams(map[string]string{"dpop_jkt": want}), f.wia, f.pop(), f.proof("/oid4vci/v1/par")); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -153,16 +156,16 @@ func TestHandlePar(t *testing.T) {
 		code   string
 		want   string
 	}{
-		{"request_uri pushed in", map[string]string{"request_uri": "urn:x"}, f.wia, f.pop, "", 400, oauth2.InvalidRequest, "request_uri must not"},
+		{"request_uri pushed in", map[string]string{"request_uri": "urn:x"}, f.wia, f.pop(), "", 400, oauth2.InvalidRequest, "request_uri must not"},
 		{"no client attestation", nil, "", "", "", 400, oauth2.InvalidRequest, "Client attestation is required"},
-		{"broken client attestation", nil, "garbage", f.pop, "", 401, oauth2.InvalidClient, "Invalid client attestation"},
-		{"hybrid response type", map[string]string{"response_type": "code id_token"}, f.wia, f.pop, "", 400, oauth2.UnsupportedResponseType, "response_type=code"},
-		{"no PKCE challenge", map[string]string{"code_challenge": ""}, f.wia, f.pop, "", 400, oauth2.InvalidRequest, "code_challenge is required"},
-		{"plain PKCE", map[string]string{"code_challenge_method": "plain"}, f.wia, f.pop, "", 400, oauth2.InvalidRequest, "S256"},
-		{"no PKCE method", map[string]string{"code_challenge_method": ""}, f.wia, f.pop, "", 400, oauth2.InvalidRequest, "S256"},
-		{"invalid DPoP", nil, f.wia, f.pop, "garbage", 400, oauth2.InvalidRequest, "Invalid DPoP proof"},
-		{"DPoP for another endpoint", nil, f.wia, f.pop, f.proof("/oid4vci/v1/token"), 400, oauth2.InvalidRequest, "htu mismatch"},
-		{"dpop_jkt of another key", map[string]string{"dpop_jkt": "other"}, f.wia, f.pop, f.proof("/oid4vci/v1/par"), 400, oauth2.InvalidRequest, "dpop_jkt does not match"},
+		{"broken client attestation", nil, "garbage", f.pop(), "", 401, oauth2.InvalidClient, "Invalid client attestation"},
+		{"hybrid response type", map[string]string{"response_type": "code id_token"}, f.wia, f.pop(), "", 400, oauth2.UnsupportedResponseType, "response_type=code"},
+		{"no PKCE challenge", map[string]string{"code_challenge": ""}, f.wia, f.pop(), "", 400, oauth2.InvalidRequest, "code_challenge is required"},
+		{"plain PKCE", map[string]string{"code_challenge_method": "plain"}, f.wia, f.pop(), "", 400, oauth2.InvalidRequest, "S256"},
+		{"no PKCE method", map[string]string{"code_challenge_method": ""}, f.wia, f.pop(), "", 400, oauth2.InvalidRequest, "S256"},
+		{"invalid DPoP", nil, f.wia, f.pop(), "garbage", 400, oauth2.InvalidRequest, "Invalid DPoP proof"},
+		{"DPoP for another endpoint", nil, f.wia, f.pop(), f.proof("/oid4vci/v1/token"), 400, oauth2.InvalidRequest, "htu mismatch"},
+		{"dpop_jkt of another key", map[string]string{"dpop_jkt": "other"}, f.wia, f.pop(), f.proof("/oid4vci/v1/par"), 400, oauth2.InvalidRequest, "dpop_jkt does not match"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := f.svc.HandlePar(context.Background(), parParams(tc.extra), tc.wia, tc.pop, tc.dpop)
@@ -204,23 +207,23 @@ func TestHandleAuthorizeErrors(t *testing.T) {
 	}
 }
 
-type failingRecords struct{}
+type failingRecords struct{ fakeRecords }
 
-func (failingRecords) FindOffer(context.Context, string) (Offer, bool, error) {
+func (*failingRecords) FindOffer(context.Context, string) (Offer, bool, error) {
 	return Offer{}, false, errors.New("db down")
 }
 
-func (failingRecords) CloseOffer(context.Context, string, bool) (bool, error) {
+func (*failingRecords) CloseOffer(context.Context, string, bool) (bool, error) {
 	return false, errors.New("db down")
 }
 
-func (failingRecords) CreateRecord(context.Context, string, map[string]any, string, string) (string, error) {
+func (*failingRecords) CreateRecord(context.Context, string, map[string]any, string, string) (string, error) {
 	return "", errors.New("db down")
 }
 
 func TestIssuanceRecordsUnavailableIsA503(t *testing.T) {
 	store := NewStore()
-	svc := &Service{baseURL: baseURL, sessions: store, records: failingRecords{}}
+	svc := &Service{baseURL: baseURL, sessions: store, records: &failingRecords{}}
 
 	uri := requestURIPrefix + "x"
 	store.StoreParRequest(uri, parParams(map[string]string{"issuer_state": "st"}))
@@ -351,7 +354,7 @@ func TestHandleAuthCodeTokenRejects(t *testing.T) {
 		want   string
 	}{
 		{"broken attestation", func() error {
-			_, err := f.svc.HandleAuthCodeToken(context.Background(), oauth2.TokenRequest{Code: f.code(), CodeVerifier: verifier}, f.proof("/oid4vci/v1/token"), "garbage", f.pop)
+			_, err := f.svc.HandleAuthCodeToken(context.Background(), oauth2.TokenRequest{Code: f.code(), CodeVerifier: verifier}, f.proof("/oid4vci/v1/token"), "garbage", f.pop())
 			return err
 		}, 401, oauth2.InvalidClient, "Invalid client attestation"},
 		{"no attestation", func() error {
@@ -363,7 +366,7 @@ func TestHandleAuthCodeTokenRejects(t *testing.T) {
 			return err
 		}, 401, oauth2.InvalidClient, "does not match the attested client"},
 		{"no DPoP proof", func() error {
-			_, err := f.svc.HandleAuthCodeToken(context.Background(), oauth2.TokenRequest{Code: f.code(), CodeVerifier: verifier}, "", f.wia, f.pop)
+			_, err := f.svc.HandleAuthCodeToken(context.Background(), oauth2.TokenRequest{Code: f.code(), CodeVerifier: verifier}, "", f.wia, f.pop())
 			return err
 		}, 400, oauth2.InvalidRequest, "Missing DPoP proof"},
 		{"no code", func() error {
@@ -380,7 +383,7 @@ func TestHandleAuthCodeTokenRejects(t *testing.T) {
 		}, 400, oauth2.InvalidGrant, "not issued to this client"},
 		{"DPoP key other than the one bound at PAR", func() error {
 			_, err := f.svc.HandleAuthCodeToken(context.Background(), oauth2.TokenRequest{Code: f.code(), CodeVerifier: verifier},
-				oauth2test.DPoPProof(t, other, "POST", baseURL+"/oid4vci/v1/token"), f.wia, f.pop)
+				oauth2test.DPoPProof(t, other, "POST", baseURL+"/oid4vci/v1/token"), f.wia, f.pop())
 			return err
 		}, 400, oauth2.InvalidGrant, "DPoP proof key does not match"},
 		{"no code_verifier", func() error {
@@ -428,4 +431,33 @@ func TestReusingACodeRevokesTheTokenItMinted(t *testing.T) {
 	if !f.svc.IsRevoked(jti) {
 		t.Error("the token minted from a reused code must be revoked")
 	}
+}
+
+func TestRefreshToken(t *testing.T) {
+	f := newFixture(t)
+	f.client.Claims["client_status"] = oauth2test.StatusClaim(3, 40*24*time.Hour)
+	f.wia, _ = f.client.JWTs(t)
+	first, err := f.token(oauth2.TokenRequest{Code: f.code(), CodeVerifier: verifier})
+	if err != nil || first.RefreshToken == "" {
+		t.Fatalf("%+v, %v", first, err)
+	}
+	refresh := func(token string, dpop *ecdsa.PrivateKey, client *oauth2test.WIA) (oauth2.TokenResponse, error) {
+		wia, _ := client.JWTs(t)
+		return f.svc.HandleRefreshToken(context.Background(), oauth2.TokenRequest{RefreshToken: token},
+			oauth2test.DPoPProof(t, dpop, "POST", baseURL+"/oid4vci/v1/token"), wia, client.NewPoP(t))
+	}
+	again, err := refresh(first.RefreshToken, f.dpopKey, f.client)
+	if err != nil || again.AccessToken == "" || again.RefreshToken != "" {
+		t.Fatalf("%+v, %v", again, err)
+	}
+	if got := f.records.wallets; len(got) != 2 || got[0].Index != 3 {
+		t.Errorf("wallets kept: %+v", got)
+	}
+	// Another wallet unit has not the keys of this one (ISSU_65).
+	_, err = refresh(first.RefreshToken, oauth2test.NewKey(t), f.client)
+	wantErr(t, err, 400, oauth2.InvalidGrant, "refresh token")
+	_, err = refresh(first.RefreshToken, f.dpopKey, oauth2test.NewWIA(t, "wallet-1"))
+	wantErr(t, err, 400, oauth2.InvalidGrant, "refresh token")
+	_, err = refresh("", f.dpopKey, f.client)
+	wantErr(t, err, 400, oauth2.InvalidGrant, "refresh token")
 }

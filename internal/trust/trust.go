@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -227,18 +228,41 @@ func (l *Lists) FindProvider(ctx context.Context, listURL string, chain []*x509.
 	if provider, ok := findProvider(l.testProviders, chain, now); ok {
 		return provider, nil
 	}
+	current, err := l.currentList(ctx, listURL, now)
+	if err != nil {
+		return Provider{}, err
+	}
+	if provider, ok := findProvider(current.providers, chain, now); ok {
+		return provider, nil
+	}
+	return Provider{}, ErrNotTrusted
+}
+
+// Names returns the names of the providers of the list at listURL, without the
+// ones accepted only for tests.
+func (l *Lists) Names(ctx context.Context, listURL string) ([]string, error) {
+	current, err := l.currentList(ctx, listURL, l.now())
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, provider := range current.providers {
+		names = append(names, provider.Name)
+	}
+	slices.Sort(names)
+	return slices.Compact(names), nil
+}
+
+func (l *Lists) currentList(ctx context.Context, listURL string, now time.Time) (list, error) {
 	doc := documentAt(&l.mu, l.lists, listURL)
 	current, err := doc.get(now, func() (list, error) { return l.fetchList(ctx, listURL, doc.value) })
 	if err == nil && !now.Before(current.nextUpdate) {
 		err = fmt.Errorf("it expired on %s", current.nextUpdate.Format(time.RFC3339))
 	}
 	if err != nil {
-		return Provider{}, fmt.Errorf("the trusted list %s is not available: %w", listURL, err)
+		return list{}, fmt.Errorf("the trusted list %s is not available: %w", listURL, err)
 	}
-	if provider, ok := findProvider(current.providers, chain, now); ok {
-		return provider, nil
-	}
-	return Provider{}, ErrNotTrusted
+	return current, nil
 }
 
 // documentAt returns the document of url in docs, a new one the first time.

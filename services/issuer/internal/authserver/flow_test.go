@@ -3,10 +3,12 @@ package authserver
 import (
 	"context"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/walletunit"
 )
 
 // fakeRecords is an in-memory IssuanceRecords: byState maps issuer_state to
@@ -15,6 +17,8 @@ type fakeRecords struct {
 	byState map[string]string
 	closed  map[string]bool
 	created []string
+	wallets []walletunit.Status
+	holder  string // of the refresh token
 }
 
 func (f *fakeRecords) FindOffer(_ context.Context, issuerState string) (Offer, bool, error) {
@@ -39,6 +43,25 @@ func (f *fakeRecords) CloseOffer(_ context.Context, recordID string, _ bool) (bo
 func (f *fakeRecords) CreateRecord(_ context.Context, credentialType string, _ map[string]any, _, _ string) (string, error) {
 	f.created = append(f.created, credentialType)
 	return "rec-created", nil
+}
+
+func (f *fakeRecords) CheckActivation(_ context.Context, _, code string) (bool, int, error) {
+	return code == "12345678", 4, nil
+}
+
+func (f *fakeRecords) KeepWallet(_ context.Context, _ string, w walletunit.Status) error {
+	f.wallets = append(f.wallets, w)
+	return nil
+}
+
+func (f *fakeRecords) AllowReissue(_ context.Context, recordID, holder string) (string, error) {
+	f.holder = holder
+	return "refresh-" + recordID, nil
+}
+
+func (f *fakeRecords) Reissue(_ context.Context, token, holder string) (string, bool, error) {
+	id, ok := strings.CutPrefix(token, "refresh-")
+	return id, ok && holder == f.holder, nil
 }
 
 func newTestService(records IssuanceRecords) (*Service, *Store) {
@@ -84,16 +107,16 @@ func TestOffer_AcceptedOnceMintsACodeForItsRecord(t *testing.T) {
 	_, _, err := svc.CompleteIdentification(ctx, session, map[string]any{"given_name": "Eve"}, "manual", "")
 	wantErr(t, err, 400, oauth2.InvalidRequest, "accept or reject")
 
-	redirect, cookie, recordID, err := svc.AcceptOffer(ctx, session)
+	redirect, cookie, recordID, err := svc.AcceptOffer(ctx, session, "12345678")
 	if err != nil || cookie == "" || recordID != "rec-1" {
 		t.Fatalf("accept = %q, %q, %q, %v", redirect, cookie, recordID, err)
 	}
-	if replay, cookie, _, err := svc.AcceptOffer(ctx, session); err != nil || replay != redirect || cookie != "" {
+	if replay, cookie, _, err := svc.AcceptOffer(ctx, session, "12345678"); err != nil || replay != redirect || cookie != "" {
 		t.Fatalf("a second click must replay without a new cookie: %q, %q, %v", replay, cookie, err)
 	}
 
 	// A page that was already open for the same offer cannot use it.
-	_, _, _, err = svc.AcceptOffer(ctx, rival)
+	_, _, _, err = svc.AcceptOffer(ctx, rival, "12345678")
 	wantErr(t, err, 400, oauth2.InvalidRequest, "already used")
 	// Nor can a new authorization.
 	late := requestURIPrefix + "c"
@@ -123,7 +146,7 @@ func TestOffer_RejectedIsClosed(t *testing.T) {
 	if u, _ := url.Parse(redirect); u.Query().Get("error") != "access_denied" {
 		t.Errorf("redirect = %q", redirect)
 	}
-	_, _, _, err = svc.AcceptOffer(ctx, rival)
+	_, _, _, err = svc.AcceptOffer(ctx, rival, "12345678")
 	wantErr(t, err, 400, oauth2.InvalidRequest, "already used")
 	_, rejectedTwice, err := svc.RejectIdentification(ctx, rival)
 	if err == nil || rejectedTwice != "" {
@@ -134,7 +157,7 @@ func TestOffer_RejectedIsClosed(t *testing.T) {
 func TestAcceptOffer_NeedsAnOffer(t *testing.T) {
 	ctx := context.Background()
 	svc, store := newTestService(&fakeRecords{})
-	_, _, _, err := svc.AcceptOffer(ctx, "nope")
+	_, _, _, err := svc.AcceptOffer(ctx, "nope", "12345678")
 	wantErr(t, err, 400, oauth2.InvalidRequest, "expired identification session")
 
 	// A client cannot push the server's own keys to skip identification.
@@ -144,7 +167,7 @@ func TestAcceptOffer_NeedsAnOffer(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := mustSession(t, res.IdentifyRedirect)
-	_, _, _, err = svc.AcceptOffer(ctx, session)
+	_, _, _, err = svc.AcceptOffer(ctx, session, "12345678")
 	wantErr(t, err, 400, oauth2.InvalidRequest, "no credential offer")
 	// The refusal leaves the session usable.
 	if _, _, err := svc.CompleteIdentification(ctx, session, map[string]any{"given_name": "Ada"}, "manual", ""); err != nil {
@@ -157,7 +180,7 @@ func TestAuthorize_SecondVisitOutlivesTheRequestURI(t *testing.T) {
 	ctx := context.Background()
 	svc, store := newTestService(&fakeRecords{byState: map[string]string{"st": "rec-1"}})
 	uri, session := openOffer(t, svc, store, "a")
-	_, cookie, _, err := svc.AcceptOffer(ctx, session)
+	_, cookie, _, err := svc.AcceptOffer(ctx, session, "12345678")
 	if err != nil {
 		t.Fatal(err)
 	}
