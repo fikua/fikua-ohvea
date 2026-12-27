@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -151,6 +152,9 @@ type CredentialRequest struct {
 // naming all of them (see buildDCQLQuery).
 type CreateSessionRequest struct {
 	Credentials []CredentialRequest
+	// SamePerson names the claims that every credential has to have with the
+	// same value. Empty: being presented together is enough.
+	SamePerson []string
 	// Internal: the outcome is read in process only (the OpenID Connect
 	// bridge). See session.VerificationSession.Internal.
 	Internal bool
@@ -187,6 +191,10 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 		if err := checkAuthoritiesQuery(credential.TrustedAuthorities); err != nil {
 			return CreateSessionResult{}, err
 		}
+	}
+
+	if err := checkSamePersonQuery(req); err != nil {
+		return CreateSessionResult{}, err
 	}
 
 	sessionID := session.RandomToken(16)
@@ -249,6 +257,7 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 		RequestJWT:    requestJWT,
 		EncryptionKey: encryptionKey,
 		Internal:      req.Internal,
+		SamePerson:    req.SamePerson,
 		ResultToken:   resultToken,
 		Status:        "pending",
 	})
@@ -300,10 +309,17 @@ type ResponseRequest struct {
 // verifier's VerificationResult record produced — the frontend polling
 // /result/{id} reads these exact field names.
 type Result struct {
-	Status           string         `json:"status"`
-	Claims           map[string]any `json:"claims,omitempty"`
-	Error            string         `json:"error,omitempty"`
-	ErrorDescription string         `json:"error_description,omitempty"`
+	Status string `json:"status"`
+	// Claims has those of every credential together. When two credentials have
+	// the same claim, it is the one of the first credential of the request.
+	Claims map[string]any `json:"claims,omitempty"`
+	// Credentials has the claims of each credential by its id, only when more
+	// than one was asked for.
+	Credentials map[string]map[string]any `json:"credentials,omitempty"`
+	// SamePersonBy is how the credentials are known to be of one person.
+	SamePersonBy     string `json:"same_person_by,omitempty"`
+	Error            string `json:"error,omitempty"`
+	ErrorDescription string `json:"error_description,omitempty"`
 }
 
 // Result status values.
@@ -312,8 +328,18 @@ const (
 	StatusError   = "error"
 )
 
-func successResult(claims map[string]any) Result {
-	return Result{Status: StatusSuccess, Claims: claims}
+// successResult says what was verified. With more than one credential, it says
+// also what each one says and how they are known to be of the same person.
+func successResult(v session.VerificationSession, claims map[string]map[string]any) Result {
+	result := Result{Status: StatusSuccess, Claims: map[string]any{}}
+	for _, cred := range slices.Backward(v.DCQLQuery.Credentials) {
+		maps.Copy(result.Claims, claims[cred.ID])
+	}
+	if len(v.DCQLQuery.Credentials) > 1 {
+		result.Credentials = claims
+		result.SamePersonBy = samePersonBy(v)
+	}
+	return result
 }
 
 func errorResult(code, description string) Result {
@@ -385,71 +411,47 @@ func (s *Service) HandleResponse(ctx context.Context, req ResponseRequest) (Resu
 	}
 
 	vpTokens := allVPTokens(parseVPToken(rawVPToken), v.DCQLQuery)
-	claims, holderKeys, err := s.verifyPresentations(ctx, v, vpTokens)
+	claims, holderKey, err := s.verifyPresentations(ctx, v, vpTokens)
 	if err != nil {
 		s.sessions.UpdateVerificationResult(v.SessionID, "failed", nil, "", err.Error())
 		return errorResult("invalid_presentation", err.Error()), v, nil
 	}
 
-	subjectID, err := subjectIDFromHolderKeys(holderKeys)
+	subject, err := subjectID(holderKey)
 	if err != nil {
 		s.sessions.UpdateVerificationResult(v.SessionID, "failed", nil, "", err.Error())
 		return errorResult("invalid_presentation", err.Error()), v, nil
 	}
 
-	s.sessions.UpdateVerificationResult(v.SessionID, "verified", claims, subjectID, "")
-	return successResult(mergeClaims(claims)), v, nil
+	s.sessions.UpdateVerificationResult(v.SessionID, "verified", claims, subject, "")
+	return successResult(v, claims), v, nil
 }
 
-// subjectIDFromHolderKeys derives this presentation's stable subject
-// pseudonym: SHA-256 of the presented credential's holder-binding key
-// thumbprint, hex-encoded. Callers needing a "same person, next time"
-// identifier without any disclosed claim (see internal/oidcserver) use
-// this rather than anything derived from the credential's content — a
-// SubjectID never changes for the same physical credential and never
-// collides across different ones, independent of which (if any) claims
-// were requested. verifyPresentations already required every credential
-// in a multi-credential presentation to share one holder key
-// (verifyCrossCredentialBinding), so any single entry is representative.
-func subjectIDFromHolderKeys(holderKeys map[string]jwk.Key) (string, error) {
-	for _, key := range holderKeys {
-		thumb, err := jwkThumbprint(key)
-		if err != nil {
-			return "", fmt.Errorf("computing subject id: %w", err)
-		}
-		sum := sha256.Sum256([]byte(thumb))
-		return hex.EncodeToString(sum[:]), nil
+// subjectID derives this presentation's stable subject pseudonym: SHA-256 of
+// the holder-binding key thumbprint, hex-encoded. Callers needing a "same
+// person, next time" identifier without any disclosed claim (see
+// internal/oidcserver) use this rather than anything derived from the
+// credential's content: it never changes for the same physical credential and
+// never collides across different ones. With more than one credential, key is
+// the one of the first credential of the request: a wallet has a key for each.
+func subjectID(key jwk.Key) (string, error) {
+	thumb, err := jwkThumbprint(key)
+	if err != nil {
+		return "", fmt.Errorf("computing subject id: %w", err)
 	}
-	return "", fmt.Errorf("no holder-bound credential in this presentation to derive a subject id from")
-}
-
-// mergeClaims flattens per-credential claims into the single map GetResult
-// and this response have always returned. A single-credential session's
-// result is unchanged from before this package supported more than one;
-// callers that care about *which* credential a claim came from should read
-// VerificationSession.VerifiedClaims/GetResultDetailed instead once that
-// distinction matters to them — nothing does yet.
-func mergeClaims(perCredential map[string]map[string]any) map[string]any {
-	merged := map[string]any{}
-	for _, claims := range perCredential {
-		for k, v := range claims {
-			merged[k] = v
-		}
-	}
-	return merged
+	sum := sha256.Sum256([]byte(thumb))
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // verifyPresentations verifies every credential in the session's DCQL
 // query against its matching entry in vpTokens (keyed by
-// DCQLCredentialQuery.ID — see allVPTokens), then, when more than one
-// credential was requested, checks they were all presented by the same
-// holder (verifyCrossCredentialBinding). A single failure — a missing
-// token, a bad signature, or a holder-key mismatch — fails the whole
-// presentation: this Verifier has no notion of a partially-successful
-// multi-credential response.
-func (s *Service) verifyPresentations(ctx context.Context, v session.VerificationSession, vpTokens map[string]string) (map[string]map[string]any, map[string]jwk.Key, error) {
+// DCQLCredentialQuery.ID — see allVPTokens), then that they are of the same
+// person (checkSamePerson). A single failure fails the whole presentation:
+// this Verifier has no notion of a partially-successful multi-credential
+// response. The key is the holder's of the first credential.
+func (s *Service) verifyPresentations(ctx context.Context, v session.VerificationSession, vpTokens map[string]string) (map[string]map[string]any, jwk.Key, error) {
 	claims := make(map[string]map[string]any, len(v.DCQLQuery.Credentials))
-	holderKeys := make(map[string]jwk.Key, len(v.DCQLQuery.Credentials))
+	var firstKey jwk.Key
 
 	for _, cred := range v.DCQLQuery.Credentials {
 		vpToken, ok := vpTokens[cred.ID]
@@ -461,15 +463,15 @@ func (s *Service) verifyPresentations(ctx context.Context, v session.Verificatio
 			return nil, nil, fmt.Errorf("credential %q: %w", cred.ID, err)
 		}
 		claims[cred.ID] = credClaims
-		holderKeys[cred.ID] = holderKey
-	}
-
-	if len(v.DCQLQuery.Credentials) > 1 {
-		if err := verifyCrossCredentialBinding(holderKeys); err != nil {
-			return nil, nil, err
+		if firstKey == nil {
+			firstKey = holderKey
 		}
 	}
-	return claims, holderKeys, nil
+
+	if err := checkSamePerson(v, claims); err != nil {
+		return nil, nil, err
+	}
+	return claims, firstKey, nil
 }
 
 // verifyPresentation dispatches to the format-specific verifier for one
@@ -618,36 +620,6 @@ func checkVCT(cred session.DCQLCredentialQuery, vct string) error {
 	return fmt.Errorf("credential vct %q is not one of the requested %v", vct, cred.Meta.VCTValues)
 }
 
-// verifyCrossCredentialBinding requires every credential in a
-// multi-credential presentation to have been presented by the same holder
-// — the check that gives meaning to a Rulebook's
-// `cryptographically_bound_to` claim (e.g. the Barcelona padró attestation
-// declaring it presupposes a verified PID): without it, a wallet could mix
-// a genuine padró attestation with a different person's PID and this
-// Verifier would accept both as individually valid. Compared by JWK
-// thumbprint (RFC 7638) rather than raw key material, so any two
-// equivalent encodings of the same key still match.
-//
-// It covers both formats, and a set that mixes them: the key of an mdoc is its
-// device key.
-func verifyCrossCredentialBinding(holderKeys map[string]jwk.Key) error {
-	var firstID, firstThumb string
-	for id, key := range holderKeys {
-		thumb, err := jwkThumbprint(key)
-		if err != nil {
-			return fmt.Errorf("credential %q: computing holder key thumbprint: %w", id, err)
-		}
-		if firstThumb == "" {
-			firstID, firstThumb = id, thumb
-			continue
-		}
-		if thumb != firstThumb {
-			return fmt.Errorf("credential %q is not bound to the same holder key as credential %q", id, firstID)
-		}
-	}
-	return nil
-}
-
 // jwkThumbprint returns a JWK's RFC 7638 thumbprint as a base64url string,
 // suitable for comparing two keys for equality regardless of their exact
 // JSON encoding.
@@ -769,7 +741,7 @@ func (s *Service) GetResult(sessionID, resultToken string) (Result, error) {
 		if !resultTokenMatches(v.ResultToken, resultToken) {
 			return Result{Status: StatusSuccess}, nil
 		}
-		return successResult(mergeClaims(v.VerifiedClaims)), nil
+		return successResult(v, v.VerifiedClaims), nil
 	case "failed":
 		return errorResult("verification_failed", v.Error), nil
 	default:

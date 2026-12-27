@@ -61,6 +61,20 @@ paths:
             schema:
               type: object
               properties:
+                credentials:
+                  type: array
+                  description: >-
+                    To ask for more than one credential, instead of the fields
+                    below. Each one has those fields and its own id.
+                  items: { type: object, required: [id, credential_type] }
+                same_person:
+                  type: array
+                  items: { type: string }
+                  description: >-
+                    With credentials: claims that every credential must have
+                    with the same value, for example birthdate. Each credential
+                    must ask for them. Without it, being presented together is
+                    enough.
                 credential_type:
                   type: string
                   default: urn:eudi:pid:1
@@ -238,6 +252,24 @@ components:
       type: object
       properties:
         status: { type: string, enum: [pending, success, error] }
-        claims: { type: object }
+        claims:
+          type: object
+          description: >-
+            The claims of every credential together. When two have the same
+            claim, it is the one of the first credential of the request.
+        credentials:
+          type: object
+          description: >-
+            Only with more than one credential: the claims of each one, by its
+            id in the request.
+          additionalProperties: { type: object }
+        same_person_by:
+          type: string
+          enum: [presentation, attributes]
+          description: >-
+            Only with more than one credential: how they are known to be of the
+            same person (ARF 3.0 §6.6.3.10). presentation: one wallet
+            presented them together. attributes: the claims of same_person are
+            equal.
         error: { type: string }
         error_description: { type: string }
