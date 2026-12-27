@@ -98,6 +98,11 @@ function checkQuery(query: DcqlQuery | undefined): asserts query is DcqlQuery {
 
     if (!query || !list(query.credentials) || !unique(query.credentials.map(q => q?.id))) throw invalid();
     for (const q of query.credentials) {
+        // Without its type, any credential would be an answer (§6.1, B.2.3, B.3.5).
+        const { meta } = q;
+        if (typeof meta !== 'object' || meta === null) throw invalid();
+        if (q.format === 'mso_mdoc' ? typeof meta.doctype_value !== 'string'
+            : !(list(meta.vct_values) && meta.vct_values.every(v => typeof v === 'string'))) throw invalid();
         if (q.claims !== undefined && !(list(q.claims) && q.claims.every(c => list(c?.path)
             && (c.values === undefined || list(c.values))))) throw invalid();
         if (q.claim_sets === undefined) continue;
@@ -113,8 +118,8 @@ function checkQuery(query: DcqlQuery | undefined): asserts query is DcqlQuery {
 
 function isOfType(c: StoredCredential, q: DcqlCredentialQuery): boolean {
     if (c.format !== q.format) return false;
-    if (q.format === 'mso_mdoc') return !q.meta?.doctype_value || q.meta.doctype_value === c.vct;
-    return !q.meta?.vct_values || q.meta.vct_values.includes(c.vct);
+    if (q.format === 'mso_mdoc') return q.meta?.doctype_value === c.vct;
+    return q.meta?.vct_values?.includes(c.vct) ?? false;
 }
 
 /**
