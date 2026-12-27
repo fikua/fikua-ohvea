@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"slices"
 	"strings"
@@ -517,7 +518,25 @@ func (s *Service) DeleteKeys(ctx context.Context, token string, ids []string) er
 	if err != nil {
 		return err
 	}
-	return s.store.DeleteKeys(ctx, u.ID, ids)
+	keys, err := s.store.Keys(ctx, u.ID, ids)
+	if err != nil {
+		return err
+	}
+	if err := s.store.DeleteKeys(ctx, u.ID, ids); err != nil {
+		return err
+	}
+	for _, key := range keys {
+		s.destroy(ctx, u.ID, key.Sealed)
+	}
+	return nil
+}
+
+// destroy ends the keys that the store has already forgotten. If the device
+// fails they stay in it, where nobody can use them: it is not the person's error.
+func (s *Service) destroy(ctx context.Context, unitID string, sealed []byte) {
+	if err := s.device.Destroy(unitID, sealed); err != nil {
+		slog.ErrorContext(ctx, "key not destroyed in the device", "error.type", "wscd.destroy", "error.message", err.Error())
+	}
 }
 
 // SignItem is something to sign (base64url) with a key of the unit.
@@ -635,6 +654,7 @@ func (s *Service) Revoke(ctx context.Context, unitID, reason string) error {
 	if err != nil {
 		return err
 	}
+	s.destroy(ctx, unitID, nil)
 	s.mu.Lock()
 	clear(s.lists) // the next reader gets the new state
 	s.mu.Unlock()
