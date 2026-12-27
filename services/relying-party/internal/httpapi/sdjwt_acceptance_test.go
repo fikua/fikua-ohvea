@@ -875,7 +875,8 @@ credential_scopes:
 		"client_id": {"test-client"}, "response_type": {"code"}, "scope": {"openid pid"}, "redirect_uri": {redirect},
 		"state": {"xyz"}, "code_challenge": {sdjwtAccHash(codeVerifier)}, "code_challenge_method": {"S256"},
 	}.Encode(), http.StatusFound).Header().Get("Location")
-	link := regexp.MustCompile(`href="(openid4vp://[^"]+)"`).FindStringSubmatch(follow(login, http.StatusOK).Body.String())
+	page := follow(login, http.StatusOK)
+	link := regexp.MustCompile(`href="(openid4vp://[^"]+)"`).FindStringSubmatch(page.Body.String())
 	if link == nil {
 		t.Fatal("the login page has no link for the wallet")
 	}
@@ -890,12 +891,24 @@ credential_scopes:
 	card := sdjwtAccNewCard(t, sdjwtAccDisclose("given_name", sdjwtAccGiven), sdjwtAccDisclose("family_name", sdjwtAccFamily))
 	card.claims["address"] = sdjwtAccObject{"country": "XX", "_sd": sdjwtAccDigests(locality, street)}
 	card.sent = append(card.sent, locality, street)
-	if rec := api.postForm("/oid4vp/v1/response", url.Values{"state": {request.State}, "vp_token": {card.presentation(t, request)}}); rec.Code != http.StatusOK {
+	var answer struct {
+		RedirectURI string `json:"redirect_uri"`
+	}
+	if rec := api.postForm("/oid4vp/v1/response", url.Values{"state": {request.State}, "vp_token": {card.presentation(t, request)}}); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &answer) != nil {
 		t.Fatalf("the wallet got %d %s, want 200", rec.Code, rec.Body)
 	}
 
-	// The browser finishes the login and the client redeems the code.
-	callback := follow(login, http.StatusSeeOther).Header().Get("Location")
+	// The wallet sends the person back to the same browser (#115), which
+	// finishes the login, and the client redeems the code.
+	returned := httptest.NewRequest(http.MethodGet, answer.RedirectURI, nil)
+	for _, cookie := range page.Result().Cookies() {
+		returned.AddCookie(cookie)
+	}
+	done := api.do(returned)
+	if done.Code != http.StatusSeeOther {
+		t.Fatalf("the return of the person = %d %s, want 303", done.Code, done.Body)
+	}
+	callback := done.Header().Get("Location")
 	back, err := url.Parse(follow(callback, http.StatusFound).Header().Get("Location"))
 	if err != nil {
 		t.Fatal(err)
