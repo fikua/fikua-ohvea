@@ -31,15 +31,20 @@ export async function currentStatus(c: StoredCredential, now = new Date()): Prom
     if (known !== 'unknown') return known;
     try {
         const { uri, idx } = statusListOf(c);
-        const { bits, bytes } = await readList(uri, now);
-        const byte = bytes[Math.floor(idx * bits / 8)];
-        if (byte === undefined) return 'unknown';
-        const value = (byte >> (idx * bits % 8)) & ((1 << bits) - 1);
-        return value === 0 ? 'valid' : value === 1 ? 'revoked' : value === 2 ? 'suspended' : 'unknown';
+        return await statusInList(uri, idx, now);
     } catch (e) {
         console.warn('Status list not available:', e);
         return 'unknown';
     }
+}
+
+/** The status of one entry of a list. Throws when the list cannot be read. */
+export async function statusInList(uri: string, idx: number, now = new Date()): Promise<Status> {
+    const { bits, bytes } = await readList(uri, now);
+    const byte = bytes[Math.floor(idx * bits / 8)];
+    if (byte === undefined) return 'unknown';
+    const value = (byte >> (idx * bits % 8)) & ((1 << bits) - 1);
+    return value === 0 ? 'valid' : value === 1 ? 'revoked' : value === 2 ? 'suspended' : 'unknown';
 }
 
 // Several credentials can point to one list: it is asked for once, so the

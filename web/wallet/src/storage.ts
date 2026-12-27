@@ -1,5 +1,6 @@
-import { DB_NAME, DB_VERSION, STORE_CREDENTIALS, STORE_ACTIVITY } from './constants';
-import type { StoredCredential, ActivityEntry } from './types';
+import { DB_NAME, DB_VERSION, STORE_CREDENTIALS, STORE_ACTIVITY, STORE_GRANTS } from './constants';
+import { deletion, type Transaction } from './history';
+import type { StoredCredential, ActivityEntry, Grant } from './types';
 
 let db: IDBDatabase | null = null;
 
@@ -22,6 +23,7 @@ export function openDb(): Promise<IDBDatabase> {
                 const as = idb.createObjectStore(STORE_ACTIVITY, { keyPath: 'id', autoIncrement: true });
                 as.createIndex('timestamp', 'timestamp');
             }
+            if (!idb.objectStoreNames.contains(STORE_GRANTS)) idb.createObjectStore(STORE_GRANTS, { keyPath: 'id' });
         };
         request.onsuccess = (e) => {
             db = (e.target as IDBOpenDBRequest).result;
@@ -85,6 +87,38 @@ export async function getAllCredentials(): Promise<StoredCredential[]> {
     return dbGetAll<StoredCredential>(STORE_CREDENTIALS);
 }
 
+export async function saveGrant(grant: Grant): Promise<void> {
+    return dbPut(STORE_GRANTS, grant);
+}
+
+export async function getGrant(id: string | undefined): Promise<Grant | undefined> {
+    return id ? dbGet<Grant>(STORE_GRANTS, id) : undefined;
+}
+
+export async function deleteGrant(id: string): Promise<void> {
+    return dbDelete(STORE_GRANTS, id);
+}
+
+/** Forgets the keys of the issuances that did not end. keep is the one in course. */
+export async function cleanGrants(keep?: string): Promise<void> {
+    const used = new Set([keep, ...(await getAllCredentials()).map(c => c.grantId)]);
+    for (const { id } of await dbGetAll<Grant>(STORE_GRANTS)) {
+        if (!used.has(id)) await deleteGrant(id);
+    }
+}
+
+/** Deletes every credential, key and operation of this wallet (ARF 3.0, WIAM_13). */
+export async function eraseAll(): Promise<void> {
+    const d = await openDb();
+    const stores = [STORE_CREDENTIALS, STORE_ACTIVITY, STORE_GRANTS];
+    return new Promise((resolve, reject) => {
+        const tx = d.transaction(stores, 'readwrite');
+        for (const store of stores) tx.objectStore(store).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+}
+
 export async function deleteCredentialById(id: string): Promise<void> {
     return dbDelete(STORE_CREDENTIALS, id);
 }
@@ -95,7 +129,7 @@ export async function deleteCredentialById(id: string): Promise<void> {
  */
 export async function removeCredential(cred: StoredCredential, name: string): Promise<void> {
     await deleteCredentialById(cred.id);
-    await logActivity('Credential deleted', name, cred.issuerName || cred.issuer, 'deleted');
+    await logActivity('Credential deleted', name, cred.issuerName || cred.issuer, 'deleted', undefined, deletion(cred));
 }
 
 /**
@@ -113,10 +147,21 @@ export async function forgetIssuanceTokens(): Promise<void> {
 
 /** Keeps that a credential is revoked. False when it was known, or it is no longer here. */
 export async function markRevoked(id: string): Promise<boolean> {
-    const cred = await getCredential(id);
-    if (!cred || cred.revoked) return false;
-    await saveCredential({ ...cred, revoked: true });
-    return true;
+    // One transaction: two screens can read the same status at the same time.
+    const d = await openDb();
+    return new Promise((resolve, reject) => {
+        const tx = d.transaction(STORE_CREDENTIALS, 'readwrite');
+        const store = tx.objectStore(STORE_CREDENTIALS);
+        const read = store.get(id) as IDBRequest<StoredCredential | undefined>;
+        let isNew = false;
+        read.onsuccess = () => {
+            if (!read.result || read.result.revoked) return;
+            isNew = true;
+            store.put({ ...read.result, revoked: true });
+        };
+        tx.oncomplete = () => resolve(isNew);
+        tx.onerror = tx.onabort = () => reject(tx.error);
+    });
 }
 
 export async function logActivity(
@@ -125,6 +170,7 @@ export async function logActivity(
     issuerOrVerifier: string,
     type: ActivityEntry['type'],
     details?: string,
+    transaction?: Transaction,
 ): Promise<void> {
     const entry: Omit<ActivityEntry, 'id'> = {
         action,
@@ -133,10 +179,20 @@ export async function logActivity(
         type,
         timestamp: Date.now(),
         details: details ?? null,
+        ...(transaction ? { transaction } : {}),
     };
     return dbPut(STORE_ACTIVITY, entry);
 }
 
 export async function getAllActivity(): Promise<ActivityEntry[]> {
     return dbGetAll<ActivityEntry>(STORE_ACTIVITY);
+}
+
+/** Puts an operation of another wallet in this one. */
+export async function restoreActivity(entry: Omit<ActivityEntry, 'id'>): Promise<void> {
+    return dbPut(STORE_ACTIVITY, entry);
+}
+
+export async function deleteActivity(id: number): Promise<void> {
+    return dbDelete(STORE_ACTIVITY, id);
 }

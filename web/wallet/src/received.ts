@@ -1,7 +1,7 @@
 // The checks on a credential before the wallet stores it: the issuer signed it,
 // nothing in it is changed, and it is bound to the key of this wallet (ARF 3.0,
-// ISSU_06, ISSU_07 and ISSU_11b). Whether the issuer is in a trusted list is
-// not checked here (#60), nor that the signer of its status list is that issuer.
+// ISSU_06, ISSU_07 and ISSU_11b). trust.ts says whether the issuer is in a
+// trusted list. That the signer of its status list is that issuer is not checked.
 import 'reflect-metadata'; // @peculiar/x509 needs it before its own import
 import { X509Certificate } from '@peculiar/x509';
 import { compactVerify } from 'jose';
@@ -16,23 +16,31 @@ const ES256 = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
 /** How late the clock of this device can be. */
 const CLOCK_MS = 5 * 60 * 1000;
 
-/** Throws, with a text for the person, when the credential must not be stored. */
-export async function checkReceived(raw: string, format: string, holder: JsonWebKey, now = new Date()): Promise<void> {
+/** Which of the keys of the wallet a credential is for, and the certificates that signed it, leaf first. */
+export interface Accepted { key: number; chain: (string | Uint8Array<ArrayBuffer>)[] }
+
+/**
+ * Throws, with a text for the person, when the credential must not be stored.
+ */
+export async function checkReceived(raw: string, format: string, holders: JsonWebKey[], now = new Date()): Promise<Accepted> {
     const problem = (msg: Msg) => new Error(msg);
     let key: { x?: unknown; y?: unknown } | undefined;
     let until: number | undefined;
     let from: number | undefined;
+    let chain: Accepted['chain'];
     try {
-        ({ key, until, from } = format === 'mso_mdoc' ? await verifyMdoc(raw, now) : await verifySdJwt(raw, now));
+        ({ key, until, from, chain } = format === 'mso_mdoc' ? await verifyMdoc(raw, now) : await verifySdJwt(raw, now));
     } catch (e) {
         console.warn('Credential refused:', e);
         throw problem('The signature of the credential is not correct. It was not stored.');
     }
-    if (!key?.x || key.x !== holder.x || key.y !== holder.y) {
+    const mine = key?.x ? holders.findIndex(h => h.x === key.x && h.y === key.y) : -1;
+    if (mine < 0) {
         throw problem('The credential is not for this wallet. It was not stored.');
     }
     if (from !== undefined && from > now.getTime() + CLOCK_MS) throw problem('The credential is not valid yet. It was not stored.');
     if (until !== undefined && until <= now.getTime()) throw problem('The credential has already expired. It was not stored.');
+    return { key: mine, chain };
 }
 
 /** The key of a certificate that is valid now. */
@@ -57,6 +65,7 @@ async function verifySdJwt(raw: string, now: Date) {
     if ((payload._sd_alg ?? 'sha-256') !== 'sha-256') throw new Error('unknown _sd_alg');
     await checkDisclosures(payload, rest.filter(d => d.length > 0));
     return {
+        chain: (base64urlDecodeJson(jws.split('.')[0]) as { x5c: string[] }).x5c,
         key: (payload.cnf as { jwk?: JsonWebKey } | undefined)?.jwk,
         until: seconds(payload.exp),
         from: seconds(payload.nbf),
@@ -126,7 +135,8 @@ async function verifyMdoc(raw: string, now: Date) {
     const alg = (cborDecode(protectedHeader) as CborMap).get(1);
     if (alg !== -7 && alg !== -9) throw new Error('unknown COSE algorithm: ' + alg);
     const x5chain = unprotected.get(33);
-    const key = await certificateKey(new Uint8Array((Array.isArray(x5chain) ? x5chain[0] : x5chain) as Uint8Array), now);
+    const chain = (Array.isArray(x5chain) ? x5chain : [x5chain]).map(c => bytes(c as Uint8Array));
+    const key = await certificateKey(chain[0], now);
     const signed = cborEncode(['Signature1', bytes(protectedHeader), new Uint8Array(0), bytes(payload)]);
     if (!await crypto.subtle.verify(ES256, key, bytes(signature), bytes(signed))) throw new Error('wrong signature');
 
@@ -151,7 +161,7 @@ async function verifyMdoc(raw: string, now: Date) {
     const coordinate = (label: number) => base64urlEncode(device.get(label) as Uint8Array);
     const validity = mso.get('validityInfo') as CborMap;
     return {
-        key: { x: coordinate(-2), y: coordinate(-3) },
+        chain, key: { x: coordinate(-2), y: coordinate(-3) },
         until: instant(validity.get('validUntil')),
         from: instant(validity.get('validFrom')),
     };

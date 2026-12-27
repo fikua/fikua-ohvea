@@ -38,6 +38,7 @@ describe('openDb', () => {
         const db = await openDb();
         expect(db.objectStoreNames.contains('credentials')).toBe(true);
         expect(db.objectStoreNames.contains('activity')).toBe(true);
+        expect(db.objectStoreNames.contains('grants')).toBe(true);
     });
 });
 

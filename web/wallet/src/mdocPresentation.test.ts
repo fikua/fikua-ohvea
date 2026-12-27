@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { Encoder, Tag } from 'cbor-x';
-import { buildMdocDeviceResponse } from './mdocPresentation';
+import { generateKeyPair } from './crypto';
+import { prepareMdocDeviceResponse, type MdocPresentationInputs } from './mdocPresentation';
+import { signAll } from './provider';
 import { base64urlEncode, base64urlDecode } from './utils';
 
 const codec = new Encoder({ useRecords: false, mapsAsObjects: false, variableMapSize: true });
@@ -29,17 +31,17 @@ function makeIssuerSigned(): string {
     return base64urlEncode(cborEncode(issuerSigned));
 }
 
-async function holderKeyPair(): Promise<CryptoKeyPair> {
-    return crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+async function present(inputs: MdocPresentationInputs): Promise<string> {
+    const { data, finish } = await prepareMdocDeviceResponse(inputs);
+    return finish((await signAll([{ key: await generateKeyPair(), data }]))[0]);
 }
 
-describe('buildMdocDeviceResponse', () => {
+describe('the presentation of an mdoc', () => {
     it('produces a decodable DeviceResponse with filtered namespaces and deviceSignature', async () => {
-        const b64 = await buildMdocDeviceResponse({
+        const b64 = await present({
             rawMdoc: makeIssuerSigned(),
             docType: DOCTYPE,
             requestedElements: [[DOCTYPE, 'given_name']], // only one of the two
-            holderKey: await holderKeyPair(),
             clientId: 'x509_hash:abc',
             nonce: 'nonce-1',
             responseUri: 'https://verifier.test/response',
@@ -73,11 +75,10 @@ describe('buildMdocDeviceResponse', () => {
 
     it('omits the thumbprint (null) when there is no encryption key', async () => {
         // Just exercises the unencrypted transcript path without throwing.
-        const b64 = await buildMdocDeviceResponse({
+        const b64 = await present({
             rawMdoc: makeIssuerSigned(),
             docType: DOCTYPE,
             requestedElements: [[DOCTYPE, 'given_name'], [DOCTYPE, 'family_name']],
-            holderKey: await holderKeyPair(),
             clientId: 'x509_hash:abc',
             nonce: 'n',
             responseUri: 'https://verifier.test/r',

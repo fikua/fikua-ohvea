@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { currentStatus, forgetStatusLists, knownStatus } from './status';
 import { issuer, sdJwt, signedMdoc, statusListToken, type Issuer } from './test/credentials';
-import { generateHolderKeyPair } from './crypto';
+import { generateKeyPair } from './crypto';
 import { base64urlEncode } from './utils';
 
 const URI = 'https://issuer.test/list';
@@ -32,7 +32,7 @@ describe('the status of a credential', () => {
 
     it('reads the status of an mdoc from its MSO', async () => {
         const status = new Map([['status_list', new Map<string, unknown>([['idx', 1], ['uri', URI]])]]);
-        const raw = await signedMdoc(by, await generateHolderKeyPair(), { name: 'Ada' }, { status });
+        const raw = await signedMdoc(by, await generateKeyPair(), { name: 'Ada' }, { status });
         await expect(currentStatus({ ...at(0), format: 'mso_mdoc', rawSdJwt: raw })).resolves.toBe('revoked');
     });
 

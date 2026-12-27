@@ -1,5 +1,4 @@
 import { base64urlEncode, base64urlEncodeJson, generateRandomString } from './utils';
-import type { ExportedKeyPair } from './types';
 
 function padOrTrim(arr: Uint8Array<ArrayBuffer>, len: number): Uint8Array<ArrayBuffer> {
     if (arr.length === len) return arr;
@@ -24,20 +23,11 @@ function derToRaw(der: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
     return raw;
 }
 
-/** Generate EC P-256 key pair with non-extractable private key (for holder binding). */
-export async function generateHolderKeyPair(): Promise<CryptoKeyPair> {
+/** Generate EC P-256 key pair with non-extractable private key (for DPoP and for the attestation of the wallet). */
+export async function generateKeyPair(): Promise<CryptoKeyPair> {
     return crypto.subtle.generateKey(
         { name: 'ECDSA', namedCurve: 'P-256' },
         false,
-        ['sign', 'verify'],
-    );
-}
-
-/** Generate EC P-256 key pair with extractable keys (for DPoP/WIA — needs sessionStorage serialization). */
-export async function generateExtractableKeyPair(): Promise<CryptoKeyPair> {
-    return crypto.subtle.generateKey(
-        { name: 'ECDSA', namedCurve: 'P-256' },
-        true,
         ['sign', 'verify'],
     );
 }
@@ -46,29 +36,6 @@ export async function generateExtractableKeyPair(): Promise<CryptoKeyPair> {
 export async function exportPublicJwk(keyPair: CryptoKeyPair): Promise<JsonWebKey> {
     const jwk = await crypto.subtle.exportKey('jwk', keyPair.publicKey);
     return { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
-}
-
-/** Export full key pair as JWK (for sessionStorage persistence during redirect). */
-export async function exportKeyPair(keyPair: CryptoKeyPair): Promise<ExportedKeyPair> {
-    return {
-        privateKey: await crypto.subtle.exportKey('jwk', keyPair.privateKey),
-        publicKey: await crypto.subtle.exportKey('jwk', keyPair.publicKey),
-    };
-}
-
-/** Import key pair from exported JWK. */
-export async function importKeyPair(exported: ExportedKeyPair): Promise<CryptoKeyPair> {
-    const privateKey = await crypto.subtle.importKey(
-        'jwk', exported.privateKey,
-        { name: 'ECDSA', namedCurve: 'P-256' },
-        true, ['sign'],
-    );
-    const publicKey = await crypto.subtle.importKey(
-        'jwk', exported.publicKey,
-        { name: 'ECDSA', namedCurve: 'P-256' },
-        true, ['verify'],
-    );
-    return { privateKey, publicKey } as CryptoKeyPair;
 }
 
 export async function sha256(data: string | Uint8Array): Promise<Uint8Array> {

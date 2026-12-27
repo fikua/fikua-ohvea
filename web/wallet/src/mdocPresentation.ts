@@ -17,6 +17,7 @@
  */
 
 import { Encoder, Tag } from 'cbor-x';
+import type { Unsigned } from './protocol';
 import { base64urlDecode, base64urlEncode } from './utils';
 
 // Deterministic / canonical CBOR (ISO 18013-5 requires it for the transcript).
@@ -67,7 +68,6 @@ interface MdocPresentationInputs {
     docType: string;
     /** What to send, as [namespace, element]. */
     requestedElements: [string, string][];
-    holderKey: CryptoKeyPair;
     clientId: string;
     nonce: string;
     responseUri: string;
@@ -76,11 +76,12 @@ interface MdocPresentationInputs {
 }
 
 /**
- * Produce a base64url-encoded DeviceResponse presenting the requested elements
- * of the stored mdoc, bound to the verifier via the OID4VP session transcript.
+ * A base64url-encoded DeviceResponse with the requested elements of the stored
+ * mdoc, bound to the verifier via the OID4VP session transcript. It waits for the
+ * deviceSignature of the key of the credential.
  */
-export async function buildMdocDeviceResponse(inputs: MdocPresentationInputs): Promise<string> {
-    const { rawMdoc, docType, requestedElements, holderKey, clientId, nonce, responseUri, encryptionJwk } = inputs;
+export async function prepareMdocDeviceResponse(inputs: MdocPresentationInputs): Promise<Unsigned> {
+    const { rawMdoc, docType, requestedElements, clientId, nonce, responseUri, encryptionJwk } = inputs;
 
     // Re-decode the stored IssuerSigned with cbor-x so we keep the exact
     // structures (Tag 24 item wrappers, the issuerAuth COSE_Sign1) for re-encoding.
@@ -112,9 +113,12 @@ export async function buildMdocDeviceResponse(inputs: MdocPresentationInputs): P
     const deviceAuthentication = ['DeviceAuthentication', sessionTranscript, docType, deviceNameSpacesBytes];
     const deviceAuthBytes = cborEncode(new Tag(cborEncode(deviceAuthentication), 24));
 
-    const deviceSignature = await coseSign1(holderKey.privateKey, deviceAuthBytes);
+    // COSE_Sign1 with a detached payload:
+    //   [ protected_bstr({1: -7}), {}, null, signature ]
+    //   Sig_structure = [ "Signature1", protected, external_aad(empty), payload ]
+    const protectedHeader = cborEncode(new Map<number, number>([[1, -7]])); // alg: ES256
 
-    const deviceResponse = new Map<string, unknown>([
+    const deviceResponse = (deviceSignature: unknown[]) => new Map<string, unknown>([
         ['version', '1.0'],
         ['documents', [new Map<string, unknown>([
             ['docType', docType],
@@ -130,21 +134,8 @@ export async function buildMdocDeviceResponse(inputs: MdocPresentationInputs): P
         ['status', 0],
     ]);
 
-    return base64urlEncode(cborEncode(deviceResponse));
-}
-
-/**
- * COSE_Sign1 with a detached payload (ISO mdoc deviceSignature):
- *   [ protected_bstr({1: -7}), {}, null, signature ]
- * Sig_structure = [ "Signature1", protected, external_aad(empty), payload ].
- */
-async function coseSign1(privateKey: CryptoKey, payload: Uint8Array): Promise<unknown[]> {
-    const protectedHeader = cborEncode(new Map<number, number>([[1, -7]])); // alg: ES256
-    const sigStructure = cborEncode(['Signature1', protectedHeader, new Uint8Array(0), payload]);
-
-    const sig = new Uint8Array(await crypto.subtle.sign(
-        { name: 'ECDSA', hash: 'SHA-256' }, privateKey, sigStructure as Uint8Array<ArrayBuffer>,
-    ));
-    // Web Crypto already returns the raw r||s (IEEE P1363) form COSE expects.
-    return [protectedHeader, new Map(), null, sig];
+    return {
+        data: cborEncode(['Signature1', protectedHeader, new Uint8Array(0), deviceAuthBytes]),
+        finish: signature => base64urlEncode(cborEncode(deviceResponse([protectedHeader, new Map(), null, signature]))),
+    };
 }

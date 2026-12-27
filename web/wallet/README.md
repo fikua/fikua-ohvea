@@ -48,14 +48,44 @@ query instead:
 If the holder has not signed in yet, the wallet keeps the request and opens
 it after the sign-in.
 
-## Who can ask for data
+## The account and the keys
 
-The wallet answers only a signed request (HAIP, `x509_hash`) whose access
-certificate comes from a CA of the trusted list of access certificate
-providers (`src/trust.ts`). It shows the name in that certificate. If a check
-fails, or the list is not available, it says that the request is not
-trustworthy and sends nothing. It does not check yet whether the certificate
-is revoked.
+The person activates the wallet with a passkey, which opens an account at the
+wallet provider (`src/provider.ts`). The provider keeps the keys of the
+credentials. The person confirms each signature with the passkey, and the
+provider gets only digests. The provider can revoke the wallet; the person can
+do it from another device with the code that they get once. The wallet locks
+after five minutes without use.
+
+## Who can ask for data, and who can issue
+
+| Check | If it fails |
+|---|---|
+| Access certificate of the verifier: signature, trusted list, not revoked | the wallet sends nothing |
+| Same certificate: revocation unknown, or no proof of a transparency log | warning |
+| Registration certificate (`src/registration.ts`): correct, of this service, covers the data asked for | warning |
+| Policy of the issuer about who may see its credential (`src/disclosure.ts`) | warning |
+| Access and registration certificates of the issuer, and whether it may issue this credential | warning before the wallet asks for it |
+| Signature, type, key and dates of the credential received (`src/received.ts`) | it is not stored |
+| Signer of the credential in the trusted list of its type, from the attestation catalogue | it is not stored |
+
+After a warning the person has to tick that they understand the risk.
+Qualified lists (ETSI TS 119 612) cannot be read in a browser: the wallet warns.
+
+## Copies
+
+The wallet asks for several copies of each credential, up to ten, each with its
+own key (`src/issuing.ts`). A copy that somebody saw is deleted, and the last
+one stays. When few are left, the wallet asks for more without the person. It
+tells the person when the data changed.
+
+## Activity and change of wallet
+
+`src/history.ts` writes each operation with the data model of EC TS10, without
+values. From there the person asks a service to delete their data (TS7) or
+reports it (TS8). The activity and the list of credentials go out in a file
+encrypted with a password (`src/backup.ts`); another wallet asks for each
+credential again.
 
 ## Configuration (build time)
 
@@ -64,8 +94,14 @@ The hosts are fixed when the wallet is built (Vite `import.meta.env`):
 | Variable | Default | Meaning |
 |---|---|---|
 | `VITE_ISSUER_BASE` | `https://ohvea-issuer.fikua.com` | Credential Issuer the wallet talks to when no offer names one |
-| `VITE_WALLET_PROVIDER_BASE` | `https://ohvea-wallet-provider.fikua.com` | Wallet Provider that issues the WIA (`/wallet-provider/issue-wia`) |
+| `VITE_WALLET_PROVIDER_BASE` | `https://ohvea-wallet-provider.fikua.com` | Wallet Provider: account, keys and attestations |
 | `VITE_ACCESS_CA_LIST_URL` | `https://ohvea-trust.fikua.com/lote/access-certificate-providers` | Trusted list (LoTE) of the CAs of access certificates. Its signer must be `src/list-signer.ts` |
+| `VITE_TRUST_BASE` | `https://ohvea-trust.fikua.com` | Trusted lists |
+| `VITE_REGISTRATION_CA_LIST_URL` | `…/lote/registration-certificate-providers` | Trusted list of the signers of registration certificates |
+| `VITE_REGISTRY_BASE` | `https://ohvea-attestation-registry.fikua.com` | Attestation catalogue: the trusted list of each type |
+| `VITE_CT_LOG_KEYS` | *(empty)* | Keys of the transparency logs (SPKI, base64, separated by commas). Empty: the wallet does not look for the proof |
+| `VITE_REFUSE_UNREGISTERED_ISSUERS` | *(empty)* | `1` refuses an issuer with a warning, instead of asking the person |
+| `VITE_ACCEPT_UNLISTED_ISSUERS` | *(empty)* | `1` only for conformance tests: keeps credentials of issuers in no list |
 
 ## Local development
 

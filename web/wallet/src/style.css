@@ -105,7 +105,7 @@ h1, h2, h3 { color: var(--heading); line-height: 1.3; }
 }
 
 /* --- Screens --- */
-.screen.hidden { display: none; }
+.screen.hidden { display: none !important; }
 
 /* --- Login --- */
 .login-main {
@@ -327,7 +327,7 @@ h1, h2, h3 { color: var(--heading); line-height: 1.3; }
     border-bottom-color: var(--accent);
 }
 
-.tab-content.hidden { display: none; }
+.tab-content.hidden { display: none !important; }
 
 /* --- Protocol Logs --- */
 .logs-list {
@@ -489,7 +489,14 @@ h1, h2, h3 { color: var(--heading); line-height: 1.3; }
     display: flex;
     align-items: center;
     gap: 0.75rem;
+    width: 100%;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
 }
+
+.activity-item:hover { background: var(--surface-hover); }
 
 .activity-dot {
     width: 8px;
@@ -500,7 +507,8 @@ h1, h2, h3 { color: var(--heading); line-height: 1.3; }
 
 .activity-dot--issued { background: var(--success); }
 .activity-dot--presented { background: var(--primary); }
-.activity-dot--rejected { background: var(--danger); }
+.activity-dot--refused { background: var(--warning); }
+.activity-dot--request { background: var(--accent); }
 .activity-dot--deleted { background: var(--warning); }
 .activity-dot--failed { background: var(--danger); }
 
@@ -772,7 +780,10 @@ h1, h2, h3 { color: var(--heading); line-height: 1.3; }
 
 .detail-actions {
     margin-top: 2rem;
-    text-align: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    justify-content: center;
 }
 
 /* --- Privacy Mode --- */
@@ -811,7 +822,8 @@ h1, h2, h3 { color: var(--heading); line-height: 1.3; }
     max-width: 440px;
     width: 90%;
     margin: auto;
-    overflow: hidden;
+    overflow: hidden auto;
+    max-height: 90dvh;
 }
 
 .modal::backdrop,
@@ -1020,7 +1032,80 @@ h1, h2, h3 { color: var(--heading); line-height: 1.3; }
 
 .install-banner-content svg { color: var(--accent); flex-shrink: 0; }
 
-.hidden { display: none; }
+.hidden { display: none !important; }
+
+/* --- Messages --- */
+.login-message,
+.wallet-message {
+    color: var(--heading);
+    font-size: 0.875rem;
+    margin: 0.75rem 0;
+}
+
+.wallet-notice,
+.consent-warnings {
+    border: 1px solid var(--warning);
+    border-left-width: 4px;
+    border-radius: var(--radius);
+    padding: 0.75rem 1rem;
+    margin-bottom: 1rem;
+    color: var(--heading);
+    font-size: 0.85rem;
+    text-align: left;
+}
+
+.consent-warnings ul { margin: 0 0 0.75rem 1.1rem; }
+
+.choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    font-size: 0.85rem;
+    margin: 0.35rem 0;
+}
+
+.consent-issuer-info p,
+.consent-issuer-info a {
+    display: block;
+    margin-top: 0.5rem;
+    font-size: 0.85rem;
+}
+
+/* --- Wallet tab, activity and files --- */
+.section-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0.75rem 0;
+}
+
+.settings h3 { margin: 1.5rem 0 0.5rem; }
+.settings h3:first-child { margin-top: 0; }
+.settings p { font-size: 0.875rem; margin: 0.5rem 0; }
+
+.restore-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.6rem 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.restore-item span { flex: 1 1 12rem; font-size: 0.85rem; overflow-wrap: anywhere; }
+
+.activity-detail h4 { margin: 1.25rem 0 0.25rem; }
+.activity-detail > .btn { margin-top: 0.75rem; margin-right: 0.5rem; }
+.activity-detail .claim-value { overflow-wrap: anywhere; }
+
+.revocation-code {
+    font-family: var(--mono);
+    font-size: 1.1rem;
+    text-align: center;
+    padding: 1rem;
+    overflow-wrap: anywhere;
+    user-select: all;
+}
 
 /* --- Phases --- */
 .phase { padding: 1rem 0; }
