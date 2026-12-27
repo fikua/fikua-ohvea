@@ -12,13 +12,15 @@ pkg/                      reusable libraries (public API)
 internal/platform/        shared by the services: telemetry (OTLP, traced HTTP clients, business counter),
                           health (GET /health, image healthcheck), jwks (an identity provider's keys),
                           staticfiles (styles and font of a service's pages, with a version in the address),
-                          oidcsession (backend of a frontend: OpenID Connect sign-in, session cookie)
+                          oidcsession (backend of a frontend: OpenID Connect sign-in, session cookie),
+                          settings (shared environment variables, Fikua Sign), httpserver (run and stop)
 services/
   issuer/                 Credential Issuer (OID4VCI 1.0, SD-JWT VC, mdoc)
   relying-party/          Wallet-Relying Party: OID4VP verifier + OpenID Provider
   wallet-provider/        Wallet Provider: Wallet Instance Attestations
   attestation-registry/   Catalogue of Attestations (rulebooks, schemes, type metadata)
   trust-lists/            Scheme operator: builds, signs and publishes the Lists of Trusted Entities
+  registrar/              Registrar: publishes the register of wallet-relying parties (TS5). Not deployed yet
   demo/                   backend of the demo portal: the EUDI Wallet use cases
 web/
   wallet/                 Wallet Instance (web, Vite + PWA, on Cloudflare Workers)
@@ -91,6 +93,7 @@ Every service follows the Fikua observability convention (fikua-docs `conv-obser
 | relying-party | `presentation.request`, `presentation.verify` |
 | wallet-provider | `wallet_attestation.issue` |
 | trust-lists | `list.check` (timed) |
+| registrar | `register.read` |
 | attestation-registry | none: it only serves its catalogue (exception to OBS-09) |
 | demo | `pid_access.sign_in` |
 
