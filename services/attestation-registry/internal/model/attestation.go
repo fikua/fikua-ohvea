@@ -45,6 +45,12 @@ type ClaimDefinition struct {
 	// OptOut marks a mandatory claim that the subject may decline; the
 	// issuer then sets it empty (CIR 2024/2977 Annex, portrait).
 	OptOut bool `json:"optOut,omitempty"`
+	// MaxLength is the longest value of a text, in characters (ARB_06). For a
+	// place it applies to each part.
+	MaxLength int `json:"maxLength,omitempty"`
+	// ElementsDisclosability says whether each element of a list, or each
+	// member of a place, can be disclosed on its own (ARB_30).
+	ElementsDisclosability Disclosability `json:"elementsDisclosability,omitempty"`
 }
 
 // FormatSchema is this registry's own internal, richer representation of one

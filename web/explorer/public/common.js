@@ -3,6 +3,7 @@
 // headers. It never sends credentials.
 const OHVEA = {
     registry: 'https://ohvea-attestation-registry.fikua.com',
+    registrar: 'https://ohvea-registrar.fikua.com',
     trustLists: 'https://ohvea-trust.fikua.com',
 };
 
@@ -34,6 +35,14 @@ async function getJSON(url) {
     const res = await fetch(url, { credentials: 'omit' });
     if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
     return res.json();
+}
+
+// getSigned reads the payload of a compact JWS. It does not check the signature.
+async function getSigned(url) {
+    const res = await fetch(url, { credentials: 'omit' });
+    if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+    const payload = (await res.text()).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(payload), c => c.charCodeAt(0))));
 }
 
 function dash(v) { return v ? v : '—'; }

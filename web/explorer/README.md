@@ -8,6 +8,7 @@ assets only, no Worker code).
 | --- | --- | --- |
 | `/catalogue.html` | the attestation rulebooks; `?id=<scheme id>` shows one in full | `ohvea-attestation-registry.fikua.com/api/v1/schemes` |
 | `/trust-lists.html` | the Lists of Trusted Entities and their latest version | `ohvea-trust.fikua.com/lote` |
+| `/relying-parties.html` | the register of relying parties, with a search | `ohvea-registrar.fikua.com/wrp` |
 | `/api.html?service=<name>` | the OpenAPI spec of the issuer, the relying party or the attestation registry (Swagger UI) | `<service>/openapi.yaml` |
 
 The services have no pages of their own for this: they serve JSON and
@@ -20,9 +21,9 @@ comes from cdnjs, pinned to one version with Subresource Integrity.
 ```text
 .
 ├── public/          the site, published as is (no build step)
-│   ├── index.html, catalogue.html, trust-lists.html, api.html
+│   ├── index.html, catalogue.html, trust-lists.html, relying-parties.html, api.html
 │   ├── common.js    service URLs and DOM helpers
-│   ├── catalogue.js, trust-lists.js, api.js
+│   ├── catalogue.js, trust-lists.js, relying-parties.js, api.js
 │   ├── style.css
 │   └── favicon.svg
 └── wrangler.toml    Cloudflare Workers configuration (custom domain ohvea-explorer.fikua.com)

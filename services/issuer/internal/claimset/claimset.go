@@ -246,6 +246,9 @@ type Issuer struct {
 	Authority string
 	// Country is issuing_country: the country of that certificate.
 	Country string
+	// RegistrationID is iss_reg_id (ETSI TS 119 472-1 §5.2.4.1): the
+	// organizationIdentifier of that certificate. Empty when it has none.
+	RegistrationID string
 }
 
 // DefaultValidity is the validity of an attestation whose rulebook sets no
@@ -304,6 +307,8 @@ func issuerValue(c registryclient.ClaimDefinition, def registryclient.Definition
 		return iss.Authority, iss.Authority != ""
 	case "issuing_country":
 		return iss.Country, iss.Country != ""
+	case "issuing_authority_registration_id":
+		return iss.RegistrationID, iss.RegistrationID != ""
 	case "issuance_date":
 		return now.UTC().Format(time.DateOnly), true
 	case "expiry_date":

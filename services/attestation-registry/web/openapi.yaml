@@ -73,12 +73,8 @@ paths:
         format at an exact version, per the SD-JWT VC specification's
         "Registry" retrieval method (this registry IS that registry — see
         https://www.ietf.org/archive/id/draft-ietf-oauth-sd-jwt-vc-latest.html#name-sd-jwt-vc-type-metadata).
-        Immutable and version-addressed (FR-18/19/20): there is no
-        unversioned alias. version must match the scheme's current
-        `version` field (GET /api/v1/schemes/{id}); this registry does not
-        yet keep prior versions' content addressable. Only defined for
-        schemes that support dc+sd-jwt; 404 otherwise (e.g. the PID mdoc
-        scheme).
+        Immutable: an older version keeps its address. Only for schemes that
+        support dc+sd-jwt; 404 otherwise.
       operationId: getTypeMetadata
       parameters:
         - name: id
@@ -110,6 +106,90 @@ paths:
                 properties:
                   error:
                     type: string
+  /api/v1/schemes/{id}/{version}:
+    get:
+      summary: Get one version of a definition, the current one or an older one
+      operationId: getSchemeVersion
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: version, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The definition
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttestationDefinition"
+        "404":
+          description: No such scheme or version
+  /api/v1/schemes/{id}/{version}/doctype:
+    get:
+      summary: Get the mdoc document type of one version (doctype, namespaces and data elements)
+      operationId: getDocType
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: version, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The document type
+          content:
+            application/json:
+              schema: {type: object}
+        "404":
+          description: No such scheme or version, or it has no mso_mdoc format
+  /api/v1/schemas:
+    get:
+      summary: Catalogue of attestations (TS11 §5.3, Annex A.3), signed
+      operationId: listSchemas
+      parameters:
+        - {name: id, in: query, schema: {type: string, format: uuid}}
+        - {name: supportedFormats, in: query, style: form, explode: false, schema: {type: array, items: {type: string}}}
+        - {name: attestationLoS, in: query, schema: {type: string}}
+        - {name: bindingType, in: query, schema: {type: string}}
+        - {name: trustedAuthoritiesFrameworkType, in: query, schema: {type: string}}
+        - {name: trustedAuthoritiesValue, in: query, schema: {type: string}}
+        - {name: schemaUri, in: query, schema: {type: string}}
+        - {name: rulebookUri, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, default: 20, minimum: 1, maximum: 100}}
+        - {name: offset, in: query, schema: {type: integer, default: 0, minimum: 0}}
+      responses:
+        "200":
+          description: Compact JWS (ES256, x5c) of {iss, iat, data}. data has total, limit, offset and the SchemaMeta objects.
+          headers:
+            x-jku-url:
+              description: Address of the JWK Set with the key
+              schema: {type: string}
+          content:
+            application/jwt:
+              schema: {type: string}
+        "400":
+          description: Unknown parameter or value that is not valid
+        "429":
+          description: Too many different queries in one minute
+  /api/v1/schemas/{schemaId}:
+    get:
+      summary: One SchemaMeta by its UUID, signed
+      operationId: getSchema
+      parameters:
+        - {name: schemaId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: Compact JWS of {iss, iat, data}
+          content:
+            application/jwt:
+              schema: {type: string}
+        "404":
+          description: No schema with this id
+  /jwks:
+    get:
+      summary: The key that signs the catalogue API
+      operationId: getJWKS
+      responses:
+        "200":
+          description: JWK Set
+          content:
+            application/json:
+              schema: {type: object}
 components:
   schemas:
     AttestationDefinition:

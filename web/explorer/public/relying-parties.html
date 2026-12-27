@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Relying parties — Fikua Ohvea explorer</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/brand/brand.css">
+</head>
+<body>
+    <nav class="nav">
+        <div class="nav-inner">
+            <a href="/" class="nav-brand">
+                <img class="nav-logo" src="/favicon.svg" alt="" width="28" height="28">
+                <span class="nav-name">Fikua Ohvea</span>
+                <span class="nav-label">Explorer</span>
+            </a>
+            <div class="nav-links"><a href="/catalogue.html">Attestations</a><a href="/trust-lists.html">Trust lists</a><a href="/relying-parties.html" aria-current="page">Relying parties</a><a href="/api.html">APIs</a></div>
+        </div>
+    </nav>
+    <main>
+        <h1>Relying parties</h1>
+        <p class="notice"><strong>Test environment.</strong> Fikua Ohvea is a lab of the European digital identity ecosystem. Its entities, lists and credentials are simulated and have no legal value.</p>
+        <p>The register of the organisations that can ask a wallet for data: who they are, what each service asks for, and why. You can search by name or by registration number.</p>
+        <form id="search" role="search">
+            <label for="q">Name or registration number</label>
+            <input id="q" type="search" autocomplete="off">
+            <button type="submit">Search</button>
+        </form>
+        <p id="state" class="muted" role="status">Loading the register…</p>
+        <div id="parties"></div>
+        <p class="muted">Source: the signed API of the registrar (TS5). This page does not check the signature.</p>
+    </main>
+    <footer class="foot">
+        <div class="foot-inner">
+            <p>Sandbox: every credential is a test and has no legal value.</p>
+            <span>Fikua Ohvea · a project by <a href="https://fikua.com/en/projects/">Fikua</a></span>
+            <nav aria-label="Legal texts">
+                <a href="https://fikua.com/en/legal-notice/">Legal notice</a>
+                <a href="https://fikua.com/en/legal/ohvea/privacy/">Privacy</a>
+                <a href="https://fikua.com/en/legal/ohvea/terms/">Terms of use</a>
+                <a href="https://fikua.com/en/legal/ohvea/cookies/">Cookies</a>
+                <a href="https://ohvea.fikua.com/en/legal/licenses/">Licences</a>
+                <a href="mailto:hola@fikua.com">hola@fikua.com</a>
+            </nav>
+        </div>
+    </footer>
+    <script src="/common.js"></script>
+    <script src="/relying-parties.js"></script>
+</body>
+</html>

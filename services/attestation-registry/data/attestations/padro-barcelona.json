@@ -2,7 +2,7 @@
   "rulebook": {
     "attestationType": "Certificat d'Empadronament (Ajuntament de Barcelona)",
     "status": "draft",
-    "version": "0.1",
+    "version": "0.2.0",
     "contact": "https://fikua.com",
     "legalBasis": [
       "Ley 7/1985, de 2 de abril, Reguladora de las Bases del Régimen Local, art. 15-17",
@@ -19,7 +19,7 @@
   "scheme": {
     "id": "urn:fikua:padro:barcelona:1",
     "catalogueId": "f91b64f9-67ce-4c25-85e2-c8acb71c4f0a",
-    "version": "0.1",
+    "version": "0.2.0",
     "rulebookUri": "https://ohvea-explorer.fikua.com/catalogue.html?id=urn:fikua:padro:barcelona:1",
     "trustedAuthorities": [
       {
@@ -63,7 +63,8 @@
             "dataType": "string",
             "valueType": "string",
             "presence": "mandatory",
-            "disclosability": "MUST"
+            "disclosability": "MUST",
+            "maxLength": 150
           },
           {
             "dataIdentifier": "family_name",
@@ -73,7 +74,8 @@
             "dataType": "string",
             "valueType": "string",
             "presence": "mandatory",
-            "disclosability": "MUST"
+            "disclosability": "MUST",
+            "maxLength": 150
           },
           {
             "dataIdentifier": "birth_date",
@@ -93,7 +95,8 @@
             "dataType": "array of string (ISO 3166-1 alpha-2)",
             "valueType": "countries",
             "presence": "mandatory",
-            "disclosability": "MUST"
+            "disclosability": "MUST",
+            "elementsDisclosability": "MUST"
           },
           {
             "dataIdentifier": "document_type",
@@ -118,7 +121,8 @@
             "dataType": "string",
             "valueType": "string",
             "presence": "mandatory",
-            "disclosability": "MUST"
+            "disclosability": "MUST",
+            "maxLength": 150
           },
           {
             "dataIdentifier": "resident_street",
@@ -129,7 +133,8 @@
             "dataType": "string",
             "valueType": "string",
             "presence": "mandatory",
-            "disclosability": "MUST"
+            "disclosability": "MUST",
+            "maxLength": 150
           },
           {
             "dataIdentifier": "resident_municipality",
@@ -140,7 +145,8 @@
             "dataType": "string",
             "valueType": "string",
             "presence": "mandatory",
-            "disclosability": "MUST"
+            "disclosability": "MUST",
+            "maxLength": 150
           },
           {
             "dataIdentifier": "resident_district",
@@ -151,7 +157,8 @@
             "dataType": "string",
             "valueType": "string",
             "presence": "mandatory",
-            "disclosability": "MUST"
+            "disclosability": "MUST",
+            "maxLength": 150
           },
           {
             "dataIdentifier": "resident_postal_code",
@@ -162,7 +169,8 @@
             "dataType": "string",
             "valueType": "string",
             "presence": "mandatory",
-            "disclosability": "MUST"
+            "disclosability": "MUST",
+            "maxLength": 150
           },
           {
             "dataIdentifier": "resident_country",
@@ -206,7 +214,20 @@
             "valueType": "string",
             "source": "issuer",
             "presence": "mandatory",
-            "disclosability": "MUST NOT"
+            "disclosability": "MUST NOT",
+            "maxLength": 150
+          },
+          {
+            "dataIdentifier": "issuing_authority_registration_id",
+            "path": [
+              "iss_reg_id"
+            ],
+            "dataType": "string (ETSI EN 319 412-1 §5.1.4, for example VATES-P0801900B)",
+            "valueType": "string",
+            "source": "issuer",
+            "presence": "optional",
+            "disclosability": "MUST NOT",
+            "maxLength": 150
           },
           {
             "dataIdentifier": "issuing_country",

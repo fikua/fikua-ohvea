@@ -34,15 +34,17 @@ the normative sources this registry claims to implement:
 | Trust anchor description per Rulebook template §5 (SHOULD for non-qualified EAA) | ✅ Fixed |
 | `SchemaMeta.id` as an opaque catalogue UUID (TS11 §4.3.1) | ⚠️ Deviation, documented — see [Known deviation: catalogue id](#known-deviation-catalogue-id-vs-lookup-id) |
 | Real SD-JWT VC Type Metadata Document, not just our internal claim shape | ✅ (`internal/sdjwtvc`, `/api/v1/schemes/{id}/{version}/type-metadata`) |
-| Real ISO 23220-2 mdoc DocType document | ❌ Not implemented — see [Open gap: mdoc DocType](#open-gap-mdoc-doctype-document) |
-| `tstr` length/type constraints (CDDL) enforced, not just documented | ❌ Not implemented — see [Open gap: CDDL-level constraints](#open-gap-cddl-level-constraints) |
+| mdoc DocType document | ✅ `/api/v1/schemes/{id}/{version}/doctype`. The member names are our own: ISO/IEC TS 23220-2 has no public JSON format |
+| Length limit of every free text (ARB_06) | ✅ `maxLength`, checked by the conformance gate; the issuer enforces 150 |
+| Disclosure of what is inside a list or an object (ARB_30) | ✅ `elementsDisclosability`, and the parent paths in the Type Metadata |
+| Registration identifier of the public body (PuB-EAA-5.2.4.3) | ✅ `iss_reg_id`, from the organizationIdentifier of the seal |
 | JWT protocol claims (`iss`, `cnf`, `exp`, `nbf`) represented | ❌ Not modeled — see [Open gap: JWT protocol claims](#open-gap-jwt-protocol-claims) |
 | Barcelona padró: EAA-specific requirements (category, disclosability, trust anchor, revocation) | ✅ |
 | ETSI TS 119 472-2 mdoc namespace for `category` (`org.etsi.01947201.010101`) | 📝 Documented as a constant (`model.ETSICategoryMdocNamespace`), unused — no bundled EAA supports mdoc yet |
 | `SchemaMeta.schemaURIs` as `{formatIdentifier, uri}` pointers, not inline claims (TS11 §4.3.2) | ✅ Fixed — see [Modeling fix: schemaURIs as pointers, not containers](#modeling-fix-schemauris-as-pointers-not-containers) |
 | Barcelona padró: `rulebookUri` present (TS11 §4.3.1, `[1..1]` required) | ✅ Fixed — was entirely absent from `padro-barcelona.json` |
 | Catalogue of Attributes (TS11 §2/§3, OOTS/SDG-hosted EC infrastructure) | ⚠️ Deviation, documented — see [Deliberately out of scope](#deliberately-out-of-scope) |
-| `GET /schemas` query-parameter filtering, pagination, JWS-signed response (TS11 §5) | ❌ Not implemented — see [Open gap: API §5 read-surface features](#open-gap-api-5-read-surface-features) |
+| `GET /schemas` with filters, pages and a signed answer (TS11 §5) | ✅ `/api/v1/schemas`. No PUT or DELETE: a definition changes with a reviewed change of the repository |
 | `supportedFormats`/`formatIdentifier` only cover 2 of 5 TS11 values (`jwt_vc_json`, `jwt_vc_json-ld`, `ldp_vc` absent) | ⚠️ Deviation, documented — see [Deliberately out of scope](#deliberately-out-of-scope) |
 | Pre-publish conformance gate: `attestationLoS`/`bindingType`/`category` enum membership, W3C VC restricted to non-qualified EAA (ARB_01a/ARB_04), id uniqueness within the loaded catalogue (ARB_05) | ✅ Fixed — see [Modeling fix: pre-publish conformance gate](#modeling-fix-pre-publish-conformance-gate) |
 | `schemaURIs[].uri` carries a `#integrity` (SRI) suffix (SD-JWT VC §7, TS11 §4.3.1/§4.3.2) | ✅ Fixed — see [Modeling fix: integrity suffix on schemaURIs](#modeling-fix-integrity-suffix-on-schemauris) |
@@ -107,7 +109,7 @@ host/basePath (the `model` package does no I/O, so it can't know its own
 deployed address) — `dc+sd-jwt` points at the existing
 `/api/v1/schemes/{id}/{version}/type-metadata` endpoint; `mso_mdoc` gets an
 empty `uri` until an ISO 23220-2 DocType generator exists (see
-[Open gap: mdoc DocType document](#open-gap-mdoc-doctype-document)), rather
+the DocType document), rather
 than a link to a document that doesn't exist. See
 `TestGetSchemeIncludesSchemaURIs`.
 
@@ -167,7 +169,7 @@ Metadata Document. `internal/httpapi.formatDocumentURI` appends it to the
 `dc+sd-jwt` `schemaURIs` entry as a `#integrity=sha256-...` suffix.
 `mso_mdoc` has no integrity value — it has no generated document yet at
 all (see
-[Open gap: mdoc DocType document](#open-gap-mdoc-doctype-document));
+the DocType document);
 mdoc/CBOR also has no standard `#integrity`-equivalent mechanism, which is
 why NFR-S-02 in Altia's own SRS scopes the integrity guarantee to
 SD-JWT VC/W3C only, not mdoc.
@@ -229,52 +231,6 @@ carrying a real, fixed UUID per definition, so the TS11-shaped field
 exists and is populated (`TestEveryDefinitionHasACatalogueUUID`) — callers
 that need strict TS11 compliance can read `catalogueId`; this registry's
 own API and UI continue to use the human-readable `id`.
-
-## Open gap: API §5 read-surface features
-
-TS11 §5 specifies more for the read API than this registry currently
-provides:
-
-- **Query-parameter filtering** on `GET /schemas` — TS11 lists filterable
-  fields (`id`, `supportedformat`, `attestationlos`, `bindingtype`,
-  `trustedAuthoritiesFrameworkType`, `trustedAuthoritiesValue`,
-  `schemauri`, `rulebookuri`) as query parameters. `listSchemes`
-  (`internal/httpapi/handlers.go`) returns every definition unconditionally
-  — no filtering.
-- **Pagination** — TS11's `GET /schemas` response is documented as
-  paginated; ours returns the full list in one response.
-- **JWS-signed responses** — TS11 §5.3.1 specifies the method response body
-  is JWS-signed. Ours is plain JSON.
-
-**Why not fixed now:** none of `fikua-lab-issuer`/`fikua-lab-verifier`
-(this registry's only consumers) need filtering, pagination, or signed
-responses at the current catalogue size (2 definitions). Revisit if this
-registry ever needs to serve as a drop-in for the literal TS11 Annex A.3
-OpenAPI contract, or if the catalogue grows large enough that an
-unconditional full dump becomes a real cost.
-
-## Open gap: mdoc DocType document
-
-TS11 §4.3.4 requires each format's schema document to be format-native:
-Type Metadata for `dc+sd-jwt` (now implemented, see below), an
-**ISO/IEC 23220-2 DocType document** for `mso_mdoc`. No bundled definition
-currently needs this (the only mdoc format we define, PID, is a
-well-known EU-wide doctype), but if a domestic or lab-specific mdoc type
-is ever added, a `/api/v1/schemes/{id}/doctype` endpoint analogous to
-`internal/sdjwtvc.FromScheme` would be needed. Not built yet — no
-consumer needs it today.
-
-## Open gap: CDDL-level constraints
-
-The PID Rulebook mandates concrete encoding constraints for mdoc
-attributes (Rulebook §3.1.2): `tstr` values SHALL have a maximum length of
-150 characters, `full-date`/`tdate` follow specific RFC 3339 profiles,
-canonical CBOR rules apply, etc. `ClaimDefinition.DataType` is a free-text
-description (e.g. `"tstr"`, `"full-date"`) for documentation purposes —
-this registry does not (and currently has no consumer that would) validate
-issued credential values against these constraints. `SchemeValidator`
-(`internal/catalogue/validator.go`) only checks claim *presence*
-(mandatory/unknown), not value-level type or length constraints.
 
 ## Open gap: JWT protocol claims
 

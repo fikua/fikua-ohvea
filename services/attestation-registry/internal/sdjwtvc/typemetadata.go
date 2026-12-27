@@ -41,7 +41,8 @@ type Display struct {
 
 // ClaimMeta is one claim's metadata, per the "Claim Metadata" section.
 type ClaimMeta struct {
-	Path      []string            `json:"path"`
+	// Path has a null for "each element of the list".
+	Path      []any               `json:"path"`
 	Display   []ClaimDisplay      `json:"display,omitempty"`
 	Mandatory bool                `json:"mandatory,omitempty"`
 	SD        SelectiveDisclosure `json:"sd,omitempty"`
@@ -77,12 +78,18 @@ func FromScheme(def model.Definition) (*TypeMetadata, error) {
 	}
 
 	claims := make([]ClaimMeta, 0, len(schema.Claims))
+	objects := map[string]bool{}
 	for _, c := range schema.Claims {
+		if len(c.Path) > 1 && !objects[c.Path[0]] {
+			objects[c.Path[0]] = true
+			claims = append(claims, objectClaim(schema.Claims, c.Path[0]))
+		}
 		claims = append(claims, ClaimMeta{
-			Path:      c.Path,
+			Path:      path(c.Path...),
 			Mandatory: c.Presence == model.PresenceMandatory,
 			SD:        toSelectiveDisclosure(c.Disclosability),
 		})
+		claims = append(claims, elements(c)...)
 	}
 
 	return &TypeMetadata{
@@ -94,6 +101,47 @@ func FromScheme(def model.Definition) (*TypeMetadata, error) {
 		},
 		Claims: claims,
 	}, nil
+}
+
+func path(names ...string) []any {
+	out := make([]any, len(names))
+	for i, n := range names {
+		out[i] = n
+	}
+	return out
+}
+
+// objectClaim describes the object that holds several claims (address). It is
+// a disclosure only when every member is: the issuer cannot hide an object
+// with a member that is always visible.
+func objectClaim(claims []model.ClaimDefinition, name string) ClaimMeta {
+	out := ClaimMeta{Path: path(name), SD: SDAlways}
+	for _, c := range claims {
+		if len(c.Path) < 2 || c.Path[0] != name {
+			continue
+		}
+		out.Mandatory = out.Mandatory || c.Presence == model.PresenceMandatory
+		if c.Disclosability == model.DisclosabilityMustNot {
+			out.SD = SDNever
+		}
+	}
+	return out
+}
+
+// elements describes what is inside a list or a place (ARB_30).
+func elements(c model.ClaimDefinition) []ClaimMeta {
+	if c.ElementsDisclosability == "" {
+		return nil
+	}
+	sd := toSelectiveDisclosure(c.ElementsDisclosability)
+	if c.ValueType == model.ValueCountries {
+		return []ClaimMeta{{Path: append(path(c.Path...), nil), SD: sd}}
+	}
+	var out []ClaimMeta
+	for _, part := range []string{"country", "region", "locality"} {
+		out = append(out, ClaimMeta{Path: append(path(c.Path...), part), SD: sd})
+	}
+	return out
 }
 
 // toSelectiveDisclosure maps this registry's Rulebook-template-style
@@ -122,7 +170,7 @@ func toSelectiveDisclosure(d model.Disclosability) SelectiveDisclosure {
 // `vct#integrity` token claim, a sibling JSON claim inside the credential
 // itself, not a URL fragment — that one is the issuer's responsibility, not
 // this registry's. Recompute whenever the served encoding changes.
-func Integrity(metadata *TypeMetadata) (string, error) {
+func Integrity(metadata any) (string, error) {
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(metadata); err != nil {
 		return "", fmt.Errorf("sdjwtvc: encoding type metadata for integrity: %w", err)

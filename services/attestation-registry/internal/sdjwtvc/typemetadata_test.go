@@ -1,6 +1,7 @@
 package sdjwtvc_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -68,7 +69,7 @@ func TestFromSchemeMapsDisclosabilityToSpecVocabulary(t *testing.T) {
 		}
 		out := map[string]sdjwtvc.SelectiveDisclosure{}
 		for _, c := range tm.Claims {
-			out[strings.Join(c.Path, ".")] = c.SD
+			out[strings.Trim(fmt.Sprint(c.Path), "[]")] = c.SD
 		}
 		return out
 	}

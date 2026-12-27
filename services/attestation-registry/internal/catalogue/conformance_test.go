@@ -65,6 +65,7 @@ func conformantDefinition() model.Definition {
 		},
 		Scheme: model.AttestationScheme{
 			ID:               "urn:fikua:test:1",
+			CatalogueID:      "00000000-0000-4000-8000-000000000001",
 			AttestationLoS:   model.AssuranceModerate,
 			BindingType:      model.BindingKey,
 			SupportedFormats: []model.CredentialFormat{model.FormatSDJWTVC},
@@ -182,5 +183,26 @@ func TestValidateConformanceRejectsAClaimThatDiffersBetweenFormats(t *testing.T)
 		Claims: []model.ClaimDefinition{{DataIdentifier: "a", ValueType: model.ValueString}}})
 	if v := catalogue.ValidateConformance(def, map[string]int{def.Scheme.ID: 1}); !containsSubstring(v, "differs") {
 		t.Errorf("expected a violation, got: %v", v)
+	}
+}
+
+func TestValidateConformanceAsksForLengthsAndNestedDisclosure(t *testing.T) {
+	def := conformantDefinition()
+	def.Scheme.Schemas = []model.FormatSchema{{Format: model.FormatSDJWTVC, Claims: []model.ClaimDefinition{
+		{DataIdentifier: "name", Path: []string{"name"}, ValueType: model.ValueString},
+		{DataIdentifier: "nationality", Path: []string{"nationalities"}, ValueType: model.ValueCountries},
+	}}}
+	got := strings.Join(catalogue.ValidateConformance(def, nil), "\n")
+	if !strings.Contains(got, "maxLength") || !strings.Contains(got, "elementsDisclosability") {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestValidateConformanceAsksForThePublicBody(t *testing.T) {
+	def := conformantDefinition()
+	def.Rulebook.Category = model.CategoryPubEAA
+	def.Scheme.Schemas = []model.FormatSchema{{Format: model.FormatSDJWTVC}}
+	if got := strings.Join(catalogue.ValidateConformance(def, nil), "\n"); !strings.Contains(got, "issuing_authority_registration_id") {
+		t.Errorf("got %s", got)
 	}
 }
