@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PENDING_OFFER_KEY, PENDING_PRESENTATION_KEY, PRE_AUTH_GRANT, SESSION_KEY } from './constants';
 import { exportPublicJwk } from './crypto';
 import { _resetDbForTest, getAllActivity, getAllCredentials, saveCredential } from './storage';
-import { hide, issuer, sdJwt, signedSdJwt, statusListToken } from './test/credentials';
+import { hide, hideElement, issuer, sdJwt, signedSdJwt, statusListToken } from './test/credentials';
 import type { DcqlQuery, StoredCredential } from './types';
 import { base64urlDecodeJson } from './utils';
 
@@ -204,6 +204,26 @@ describe('receiving a credential', () => {
         $('btn-consent-accept').click();
         await vi.waitFor(() => expect(posted).toHaveBeenCalledWith('credential_accepted'));
         expect(await getAllCredentials()).toHaveLength(1);
+    });
+
+    it('shows and keeps each country in its place', async () => {
+        const by = await issuer();
+        await receive(async jwk => signedSdJwt(by, await holder(), {
+            cnf: { jwk },
+            address: { country: 'ES', _sd: [await hide('locality', 'Barcelona')] },
+            _sd: [await hide('place_of_birth', { _sd: [await hide('country', 'FR'), await hide('locality', 'Lyon')] }),
+                await hide('nationalities', [await hideElement('FR'), await hideElement('ES')])],
+        }));
+        const shown = Object.fromEntries([...document.querySelectorAll('.consent-claim')]
+            .map(row => [...row.children].map(c => c.textContent)));
+        expect(shown).toEqual({
+            Address: 'Country: ES, Locality: Barcelona', 'Place Of Birth': 'Country: FR, Locality: Lyon', Nationalities: 'FR, ES',
+        });
+        $('btn-consent-accept').click();
+        await vi.waitFor(() => expect(posted).toHaveBeenCalledWith('credential_accepted'));
+        expect((await getAllCredentials())[0].claims).toMatchObject({
+            address: { country: 'ES', locality: 'Barcelona' }, place_of_birth: { country: 'FR', locality: 'Lyon' }, nationalities: ['FR', 'ES'],
+        });
     });
 
     it.each<[string, object, string]>([

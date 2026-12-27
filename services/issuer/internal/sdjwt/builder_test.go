@@ -130,3 +130,33 @@ func TestACredentialWithNothingToHide(t *testing.T) {
 		t.Errorf("payload = %v", o.payload)
 	}
 }
+
+// Without a random salt for each disclosure, or with the digests in the order of
+// the claims, a verifier can guess what is not disclosed.
+func TestTheDigestsSayNothing(t *testing.T) {
+	names := strings.Split("h g f e d c b a", " ")
+	members := make([]Member, len(names))
+	for i, name := range names {
+		members[i] = Member{name, "the same", true}
+	}
+	o := open(t, newBuilder(t).SelectiveClaim("object", members).SelectiveClaim("list", []string{"ES", "ES", "ES"}))
+	salts := map[string]bool{}
+	for _, content := range o.byHash {
+		salt, _ := content[0].(string)
+		if raw, err := base64.RawURLEncoding.DecodeString(salt); err != nil || len(raw) != 16 {
+			t.Errorf("salt %q: %v", salt, err)
+		}
+		salts[salt] = true
+	}
+	if len(o.byHash) != 13 || len(salts) != 13 {
+		t.Errorf("%d disclosures have %d salts", len(o.byHash), len(salts))
+	}
+	object, _ := o.hidden(t, o.payload)["object"].(map[string]any)
+	var digests []string
+	for _, digest := range object["_sd"].([]any) {
+		digests = append(digests, digest.(string))
+	}
+	if len(digests) != 8 || !slices.IsSorted(digests) {
+		t.Errorf("digests of the object = %v", digests)
+	}
+}
