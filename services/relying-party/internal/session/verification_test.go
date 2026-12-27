@@ -77,7 +77,8 @@ func TestResponseCode(t *testing.T) {
 	if store.ConfirmReturn("s", "") {
 		t.Error("a return before the presentation")
 	}
-	if code := store.UpdateVerificationResult("s", "failed", nil, "", "bad signature"); code != "" {
+	store.StoreVerification(VerificationSession{SessionID: "refused", RedirectURI: "https://client.example/"})
+	if code := store.UpdateVerificationResult("refused", "failed", nil, "", "bad signature"); code != "" {
 		t.Errorf("a refused presentation has the code %q", code)
 	}
 	first := store.UpdateVerificationResult("s", "verified", nil, "x", "")
