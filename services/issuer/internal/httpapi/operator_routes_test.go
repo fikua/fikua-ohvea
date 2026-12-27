@@ -65,3 +65,22 @@ func TestOperatorRoutesGoThroughTheGuard(t *testing.T) {
 		t.Fatalf("jwks = %d, guarded = %v", rec.Code, guarded)
 	}
 }
+
+func TestTheCredentialEndpointReadsAnEncryptedRequest(t *testing.T) {
+	mux := operatorMux(t, nil)
+	for mediaType, want := range map[string]string{
+		"application/jwt":                 "invalid_encryption_parameters",
+		"application/jwt; charset=utf-8":  "invalid_encryption_parameters",
+		"application/json; charset=utf-8": "invalid_credential_request",
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/oid4vci/v1/credential", strings.NewReader("not a request"))
+		req.Header.Set("Content-Type", mediaType)
+		req.Header.Set("Authorization", "DPoP token")
+		req.Header.Set("DPoP", "proof")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %s, want %s", mediaType, rec.Code, rec.Body, want)
+		}
+	}
+}

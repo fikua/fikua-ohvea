@@ -12,6 +12,7 @@ import type {
     GrantInfo,
     OfferData,
     TokenRequestOptions,
+    CredentialEncryption,
     CredentialRequestOptions,
     PreAuthGrant,
     Oid4vpAuthorizationRequest,
@@ -21,7 +22,7 @@ import type { Msg } from './i18n';
 import type { Candidate } from './dcql';
 import { buildMdocDeviceResponse } from './mdocPresentation';
 import { checkVerifier, UntrustedVerifierError, type Verifier } from './trust';
-import { CompactEncrypt, importJWK, importX509, compactVerify, type JWK } from 'jose';
+import { CompactEncrypt, compactDecrypt, exportJWK, generateKeyPair, importJWK, importX509, compactVerify, type JWK } from 'jose';
 
 // =========================================================================
 // Credential Offer
@@ -234,6 +235,30 @@ export async function buildProofJwt(
 // Credential Request
 // =========================================================================
 
+/**
+ * The encryption for this issuer (OpenID4VCI 1.0 §10): always when both can.
+ * The answer is only encrypted when the request is, because otherwise somebody
+ * could change the key (§8.2). Null when the issuer does not offer it.
+ */
+export function credentialEncryption(issuerMeta: CredentialIssuerMetadata): CredentialEncryption | null {
+    const { credential_request_encryption: request, credential_response_encryption: response } = issuerMeta;
+    const best = (admitted?: string[]) => ENCRYPTIONS.find(e => Array.isArray(admitted) && admitted.includes(e));
+    const key = encryptionKey(request?.jwks?.keys);
+    const enc = best(request?.enc_values_supported);
+    const responseEnc = response?.alg_values_supported?.includes('ECDH-ES') ? best(response.enc_values_supported) : undefined;
+    const usable = key?.kid && enc ? { key, enc, ...(responseEnc ? { responseEnc } : {}) } : null;
+    if ((request?.encryption_required && !usable) || (response?.encryption_required && !usable?.responseEnc)) {
+        throw new Error('The issuer asks for an encryption that the wallet does not have' satisfies Msg);
+    }
+    return usable;
+}
+
+async function encryptJson(content: unknown, key: JWK, enc: string): Promise<string> {
+    return new CompactEncrypt(Uint8Array.from(new TextEncoder().encode(JSON.stringify(content))))
+        .setProtectedHeader({ alg: 'ECDH-ES', enc, ...(key.kid ? { kid: key.kid } : {}) })
+        .encrypt(await importJWK(key, 'ECDH-ES'));
+}
+
 export async function requestCredential(
     credentialEndpoint: string,
     accessToken: string,
@@ -242,25 +267,38 @@ export async function requestCredential(
     proofJwt: string,
     options?: CredentialRequestOptions,
 ): Promise<CredentialResponse> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const encryption = options?.encryption;
+    const headers: Record<string, string> = { 'Content-Type': encryption ? 'application/jwt' : 'application/json' };
     const scheme = tokenType === 'DPoP' ? 'DPoP' : 'Bearer';
     headers['Authorization'] = scheme + ' ' + accessToken;
     if (options?.dpopProof) headers['DPoP'] = options.dpopProof;
 
-    const body = {
+    const body: Record<string, unknown> = {
         credential_configuration_id: credentialConfigId,
         proofs: { jwt: [proofJwt] },
     };
+    // A new key for each answer.
+    const answerKeys = encryption?.responseEnc ? await generateKeyPair('ECDH-ES', { crv: 'P-256' }) : null;
+    if (answerKeys) {
+        const jwk = { ...await exportJWK(answerKeys.publicKey), alg: 'ECDH-ES', use: 'enc' };
+        body.credential_response_encryption = { jwk, enc: encryption!.responseEnc };
+    }
     const res = await fetch(credentialEndpoint, {
         method: 'POST',
         headers,
-        body: JSON.stringify(body),
+        body: encryption ? await encryptJson(body, encryption.key, encryption.enc) : JSON.stringify(body),
     });
     if (!res.ok) {
         const err = await res.json().catch(() => ({} as Record<string, string>));
         throw new Error('Credential request failed: ' + (err.error_description || err.error || res.status));
     }
-    return res.json();
+    if (!answerKeys) return res.json();
+    // An answer in the clear when the wallet asked for encryption does not
+    // decrypt, so it is refused (§10).
+    const { plaintext } = await compactDecrypt(await res.text(), answerKeys.privateKey, {
+        keyManagementAlgorithms: ['ECDH-ES'], contentEncryptionAlgorithms: [encryption!.responseEnc!],
+    }).catch(() => { throw new Error('The answer of the issuer is not well encrypted' satisfies Msg); });
+    return JSON.parse(new TextDecoder().decode(plaintext)) as CredentialResponse;
 }
 
 // =========================================================================
@@ -556,8 +594,12 @@ export async function buildAnswer(
     return vpToken;
 }
 
-/** Encryption that the wallet can use, the best one first (HAIP 1.0 §5: a verifier admits both). */
-const RESPONSE_ENC = ['A256GCM', 'A128GCM'];
+/** Encryption that the wallet can use, the best one first (HAIP 1.0 §5; ETSI TS 119 472-3, CRYPTO-5-01). */
+const ENCRYPTIONS = ['A256GCM', 'A128GCM'];
+
+/** The first key that the wallet can encrypt to: P-256, and not only for signatures. */
+const encryptionKey = (keys?: JWK[]): JWK | undefined => (Array.isArray(keys) ? keys : [])
+    .find(k => k.kty === 'EC' && k.crv === 'P-256' && k.use !== 'sig' && (k.alg ?? 'ECDH-ES') === 'ECDH-ES');
 
 /**
  * How to encrypt the answer: the first P-256 key of client_metadata.jwks that
@@ -567,10 +609,9 @@ const RESPONSE_ENC = ['A256GCM', 'A128GCM'];
  */
 export function responseEncryption(authReq: Oid4vpAuthorizationRequest): { key: JWK; enc: string } | null {
     const metadata = authReq.client_metadata ?? {};
-    const keys = (metadata.jwks as { keys?: JWK[] } | undefined)?.keys ?? [];
-    const key = keys.find(k => k.kty === 'EC' && k.crv === 'P-256' && k.use !== 'sig' && (k.alg ?? 'ECDH-ES') === 'ECDH-ES');
+    const key = encryptionKey((metadata.jwks as { keys?: JWK[] } | undefined)?.keys);
     const admitted = metadata.encrypted_response_enc_values_supported ?? ['A128GCM'];
-    const enc = Array.isArray(admitted) ? RESPONSE_ENC.find(e => admitted.includes(e)) : undefined;
+    const enc = Array.isArray(admitted) ? ENCRYPTIONS.find(e => admitted.includes(e)) : undefined;
     return key && enc ? { key, enc } : null;
 }
 
@@ -587,9 +628,7 @@ export async function submitPresentation(
     // optional: only included when the request has it.
     const answer: Record<string, unknown> = { vp_token: vpToken };
     if (authReq.state) answer.state = authReq.state;
-    const jwe = await new CompactEncrypt(Uint8Array.from(new TextEncoder().encode(JSON.stringify(answer))))
-        .setProtectedHeader({ alg: 'ECDH-ES', enc, ...(key.kid ? { kid: key.kid } : {}) })
-        .encrypt(await importJWK(key, 'ECDH-ES'));
+    const jwe = await encryptJson(answer, key, enc);
 
     return fetch(authReq.response_uri, {
         method: 'POST',

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 
@@ -151,13 +152,15 @@ func (h *Handler) credential(w http.ResponseWriter, r *http.Request) {
 		reject(oauth2.BadRequest(oauth2.InvalidCredentialRequest, "Failed to read request body: "+err.Error()))
 		return
 	}
-	resp, issueErr := h.issuance.IssueCredential(r.Context(), accessToken, dpopHeader, body)
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	resp, respType, issueErr := h.issuance.Credential(r.Context(), accessToken, dpopHeader, mediaType, body)
 	if issueErr != nil {
 		reject(issueErr)
 		return
 	}
 	count(r.Context(), opCredentialIssue, nil)
-	writeJSON(w, http.StatusOK, resp)
+	w.Header().Set("Content-Type", respType)
+	_, _ = w.Write(resp)
 }
 
 // extractAccessToken strips a case-insensitive "Bearer " or "DPoP " prefix

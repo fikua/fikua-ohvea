@@ -72,6 +72,7 @@ type Credentials struct {
 // and holding no authorization state beyond the nonces its own Nonce
 // Endpoint hands out.
 type Service struct {
+	requestKey *oid4vci.RequestKey
 	baseURL    string
 	issuerKey  *fikuacrypto.SigningKey
 	sessions   *session.Store
@@ -98,7 +99,12 @@ type Service struct {
 // StatusListStore — see cmd/issuer/main.go's wiring. credentials says
 // what this issuer issues.
 func NewService(baseURL string, issuerKey *fikuacrypto.SigningKey, sessions *session.Store, issuances RecordStore, statusList StatusListStore, tokens *accesstoken.Verifier, credentials Credentials) *Service {
+	requestKey, err := oid4vci.NewRequestKey()
+	if err != nil {
+		panic(err) // no random numbers: the service must not start
+	}
 	return &Service{
+		requestKey: requestKey,
 		baseURL:    baseURL,
 		issuerKey:  issuerKey,
 		sessions:   sessions,
@@ -205,6 +211,46 @@ func (s *Service) GenerateNonce(ctx context.Context, accessToken, dpopHeader str
 		}
 	}
 	return nonce, nil
+}
+
+// RequestKey decrypts the Credential Requests; its public half goes in the
+// metadata.
+func (s *Service) RequestKey() *oid4vci.RequestKey { return s.requestKey }
+
+// Credential is IssueCredential with the encryption of OID4VCI 1.0 §10: it reads
+// an encrypted request, and answers as the wallet asks. An error is never
+// encrypted (§8.3.1.2). It returns the body of the response and its media type.
+func (s *Service) Credential(ctx context.Context, accessToken, dpopHeader, mediaType string, body []byte) ([]byte, string, error) {
+	encrypted := mediaType == oid4vci.EncryptedMediaType
+	if encrypted {
+		var err error
+		if body, err = s.requestKey.Decrypt(body); err != nil {
+			return nil, "", err
+		}
+	}
+	// Checked before the credential exists: it takes a status list entry.
+	var req oid4vci.CredentialRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, "", oauth2.BadRequest(oauth2.InvalidCredentialRequest, "Invalid request body: "+err.Error())
+	}
+	encryption, err := req.ResponseEncryption(encrypted)
+	if err != nil {
+		return nil, "", err
+	}
+
+	response, err := s.IssueCredential(ctx, accessToken, dpopHeader, body)
+	if err != nil {
+		return nil, "", err
+	}
+	payload, err := json.Marshal(response)
+	if err != nil {
+		return nil, "", fmt.Errorf("issuance: encoding the credential response: %w", err)
+	}
+	if encryption == nil {
+		return payload, "application/json", nil
+	}
+	payload, err = encryption.Encrypt(payload)
+	return payload, oid4vci.EncryptedMediaType, err
 }
 
 // IssueCredential implements the credential endpoint. Everything it needs

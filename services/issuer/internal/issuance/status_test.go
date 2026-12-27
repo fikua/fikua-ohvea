@@ -156,9 +156,14 @@ func (c revocationCatalogue) Resolve(id string) (registryclient.Definition, *reg
 	return def, schema, ok
 }
 
-// issue runs the whole credential request for one record of the
-// catalogue's scheme and returns the issued SD-JWT VC.
-func issue(t *testing.T, method registryclient.RevocationMethod) (string, *Service) {
+// credentialRequest is the call of a wallet for one record of the catalogue's
+// scheme.
+type credentialRequest struct {
+	token, dpop string
+	body        map[string]any
+}
+
+func newCredentialRequest(t *testing.T, method registryclient.RevocationMethod) (credentialRequest, *Service) {
 	t.Helper()
 	const base = oauth2test.BaseURL
 	asKey := oauth2test.LoadASKey(t)
@@ -188,25 +193,36 @@ func issue(t *testing.T, method registryclient.RevocationMethod) (string, *Servi
 	holder := oauth2test.NewKey(t)
 	proofJWT := oauth2test.SignJWT(t, oauth2test.Opts{Typ: "openid4vci-proof+jwt", JWK: oauth2test.PublicJWK(t, holder), Signer: holder},
 		map[string]any{"aud": base, "iat": time.Now().Unix(), "nonce": nonce})
-	body, _ := json.Marshal(map[string]any{
+	return credentialRequest{token: tok, dpop: proof(t, dpop, "/oid4vci/v1/credential", tok), body: map[string]any{
 		"credential_configuration_id": "urn:eudi:pid:1",
 		"proofs":                      map[string]any{"jwt": []string{proofJWT}},
-	})
+	}}, s
+}
 
-	resp, err := s.IssueCredential(context.Background(), tok, proof(t, dpop, "/oid4vci/v1/credential", tok), body)
-	if err != nil {
-		t.Fatal(err)
+// issue runs the whole credential request for one record of the
+// catalogue's scheme and returns the issued SD-JWT VC.
+func issue(t *testing.T, method registryclient.RevocationMethod) (string, *Service) {
+	t.Helper()
+	req, s := newCredentialRequest(t, method)
+	body, _ := json.Marshal(req.body)
+	raw, mediaType, err := s.Credential(context.Background(), req.token, req.dpop, "application/json", body)
+	if err != nil || mediaType != "application/json" {
+		t.Fatalf("%s, %v", mediaType, err)
 	}
-	raw, _ := json.Marshal(resp)
+	return credentialIn(t, raw), s
+}
+
+func credentialIn(t *testing.T, response []byte) string {
+	t.Helper()
 	var out struct {
 		Credentials []struct {
 			Credential string `json:"credential"`
 		} `json:"credentials"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil || len(out.Credentials) != 1 {
-		t.Fatalf("response = %s", raw)
+	if err := json.Unmarshal(response, &out); err != nil || len(out.Credentials) != 1 {
+		t.Fatalf("response = %s", response)
 	}
-	return out.Credentials[0].Credential, s
+	return out.Credentials[0].Credential
 }
 
 func TestOnlyARevocableIssuedCredentialCarriesAStatus(t *testing.T) {
