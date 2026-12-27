@@ -291,6 +291,39 @@ func TestOnlyUsableServicesAreAnchors(t *testing.T) {
 	}
 }
 
+// CIR (EU) 2024/2979, EAA-6.2.10.1-06: who signs the list of an mdoc.
+func TestTheSignerOfTheListOfAnMdoc(t *testing.T) {
+	ca, stranger := newIdentity(t, "ca", true, nil), newIdentity(t, "stranger", true, nil)
+	listCA := newIdentity(t, "list ca", true, nil)
+	mso, listed := newIdentity(t, "mso", false, &ca), newIdentity(t, "listed", false, nil)
+	sameCA, ofListCA := newIdentity(t, "same", false, &ca), newIdentity(t, "of list ca", false, &listCA)
+	ofStranger := newIdentity(t, "of stranger", false, &stranger)
+
+	withCA := Provider{Name: "A", issuance: []*x509.Certificate{ca.cert}, revocation: []*x509.Certificate{listed.cert}}
+	withLeaf := Provider{Name: "B", issuance: []*x509.Certificate{mso.cert}}
+	for name, c := range map[string]struct {
+		provider    Provider
+		mso         []*x509.Certificate
+		certificate *x509.Certificate
+		signer      identity
+		ok          bool
+	}{
+		"the revocation service of the list": {withCA, []*x509.Certificate{mso.cert}, nil, listed, true},
+		"under the CA of the MSO signer":     {withCA, []*x509.Certificate{mso.cert}, nil, sameCA, true},
+		"the MSO signer":                     {withCA, []*x509.Certificate{mso.cert}, nil, mso, true},
+		"the MSO signer, a leaf in the list": {withLeaf, []*x509.Certificate{mso.cert}, nil, mso, true},
+		"under another CA":                   {withCA, []*x509.Certificate{mso.cert}, nil, ofStranger, false},
+		// Anyone can add a certificate to the x5chain: it is not signed.
+		"under a CA that the wallet added":     {withCA, []*x509.Certificate{mso.cert, stranger.cert}, nil, ofStranger, false},
+		"under the certificate of the MSO":     {withCA, []*x509.Certificate{mso.cert}, listCA.cert, ofListCA, true},
+		"not under the certificate of the MSO": {withCA, []*x509.Certificate{mso.cert}, listCA.cert, sameCA, false},
+	} {
+		if err := c.provider.MdocStatusSigner(c.mso, c.certificate)([]*x509.Certificate{c.signer.cert}); (err == nil) != c.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestAListIsRefused(t *testing.T) {
 	pid := newIdentity(t, "pid", false, nil)
 	entities := map[string][]service{"P": {{"PID/Issuance", "", pid.cert}}}

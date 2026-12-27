@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -9,6 +10,8 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +26,8 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	"github.com/fikua/fikua-ohvea/internal/accesscert"
+	"github.com/fikua/fikua-ohvea/internal/statuslist"
+	"github.com/fikua/fikua-ohvea/internal/statuslistcheck"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
@@ -336,6 +341,50 @@ func TestMdocOfARevokedIssuerIsRefused(t *testing.T) {
 			return card
 		}()); code != test.code || strings.Contains(wallet, "revoked") != (test.code != http.StatusOK) {
 			t.Errorf("%s: %d %s, want %d", name, code, wallet, test.code)
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type listKey struct{ sdjwtAccIssuer }
+
+func (k listKey) KID() string           { return "list" }
+func (k listKey) Signer() crypto.Signer { return k.key }
+func (k listKey) X5CChain() [][]byte    { return [][]byte{k.chain[0].Raw} }
+
+// The status of an mdoc is read in the list that its MSO names, signed by the
+// certificate that the MSO has for it.
+func TestTheStatusOfAnMdocIsRead(t *testing.T) {
+	const uri = "https://issuer.example/list"
+	pki := newSDJWTAccPKI(t)
+	signer := pki.issuer(t, false)
+	list, err := statuslist.BuildCWT(map[int64]uint8{7: 1}, 100, uri, listKey{signer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuslistcheck.UseTestClient(t, &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != uri {
+			return nil, errors.New("another address")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(list)), Header: http.Header{}}, nil
+	})})
+	for name, c := range map[string]struct {
+		idx         int
+		certificate []byte
+		reason      string // empty: accepted
+	}{
+		"valid":                         {3, pki.ca.chain[0].Raw, ""},
+		"revoked":                       {7, pki.ca.chain[0].Raw, "INVALID"},
+		"a list of another certificate": {3, newSDJWTAccPKI(t).ca.chain[0].Raw, "cannot be checked"},
+	} {
+		card := newMdocCard(t)
+		card.mso = map[string]any{"status": map[string]any{"status_list": map[string]any{"idx": c.idx, "uri": uri, "certificate": c.certificate}}}
+		code, wallet, _ := presentMdoc(t, sdjwtAccObject{"claims": []string{"given_name"}, "credential_type": pidDocType}, card)
+		if (code == http.StatusOK) != (c.reason == "") || !strings.Contains(wallet, c.reason) {
+			t.Errorf("%s: %d %s", name, code, wallet)
 		}
 	}
 }

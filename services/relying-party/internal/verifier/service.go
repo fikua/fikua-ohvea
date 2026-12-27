@@ -522,7 +522,9 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 			docType = cred.Meta.DoctypeValue
 		}
 		var issuer trust.Provider
+		var signer []*x509.Certificate
 		checkIssuer := func(chain []*x509.Certificate) (err error) {
+			signer = chain
 			issuer, err = s.checkIssuer(ctx, cred, docType, chain)
 			return err
 		}
@@ -530,7 +532,7 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 		if err != nil {
 			return nil, err
 		}
-		if err := checkStatus(ctx, result.Status, result.ShortLived, issuer, checkMdocStatus); err != nil {
+		if err := checkStatus(ctx, result.Status, result.ShortLived, issuer, mdocStatusCheck(signer)); err != nil {
 			return nil, err
 		}
 		return result.Select(claimPaths(cred))
@@ -623,8 +625,13 @@ func checkStatus(ctx context.Context, status map[string]any, shortLived bool, is
 
 type statusCheck func(ctx context.Context, status map[string]any, issuer trust.Provider) error
 
-func checkMdocStatus(ctx context.Context, status map[string]any, issuer trust.Provider) error {
-	return statuslistcheck.CheckMdoc(ctx, status, issuer.ForTests(), issuer.CheckStatusSigner)
+// mdocStatusCheck is the check for an MSO that signer signed.
+func mdocStatusCheck(signer []*x509.Certificate) statusCheck {
+	return func(ctx context.Context, status map[string]any, issuer trust.Provider) error {
+		return statuslistcheck.CheckMdoc(ctx, status, issuer.ForTests(), func(certificate *x509.Certificate) statuslistcheck.SignerCheck {
+			return issuer.MdocStatusSigner(signer, certificate)
+		})
+	}
 }
 
 func checkSDJWTStatus(ctx context.Context, status map[string]any, issuer trust.Provider) error {
