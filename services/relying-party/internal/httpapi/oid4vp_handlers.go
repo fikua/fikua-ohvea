@@ -17,6 +17,8 @@ type credentialRequest struct {
 	CredentialType string   `json:"credential_type"`
 	Claims         []string `json:"claims"`
 	Format         string   `json:"format"`
+	// TrustedAuthorities limits the issuers (OID4VP §6.1.1, type aki).
+	TrustedAuthorities []session.DCQLTrustedAuthority `json:"trusted_authorities"`
 }
 
 // createSessionRequest is POST /oid4vp/v1/session's body — what the
@@ -31,14 +33,25 @@ type createSessionRequest struct {
 	CredentialType string              `json:"credential_type"`
 	Claims         []string            `json:"claims"`
 	Format         string              `json:"format"`
+
+	TrustedAuthorities []session.DCQLTrustedAuthority `json:"trusted_authorities"`
 }
 
-// Defaults for a session request that names nothing. Kept as constants so
-// the "what does this Verifier ask for by default" answer lives in one
-// place, matching the Java controller's own defaults.
-const defaultCredentialType = "eu.europa.ec.eudi.pid.1"
-
-var defaultClaims = []string{"given_name", "family_name", "birth_date"}
+// The PID is the default of a session request that names nothing. Its type and
+// the name of the date of birth depend on the format (PID Rulebook: SD-JWT VC
+// and mdoc have their own names).
+func (c *credentialRequest) defaultToPID() {
+	credentialType, birthDate := "urn:eudi:pid:1", "birthdate"
+	if verifier.IsMdocFormat(c.Format) {
+		credentialType, birthDate = "eu.europa.ec.eudi.pid.1", "birth_date"
+	}
+	if c.CredentialType == "" {
+		c.CredentialType = credentialType
+	}
+	if len(c.Claims) == 0 {
+		c.Claims = []string{"given_name", "family_name", birthDate}
+	}
+}
 
 // defaultCredentialID is the DCQL credential-query ID used for a
 // single-credential session — matches the fixed ID this Verifier always
@@ -67,13 +80,10 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 			CredentialType: req.CredentialType,
 			Claims:         req.Claims,
 			Format:         req.Format,
+
+			TrustedAuthorities: req.TrustedAuthorities,
 		}
-		if flat.CredentialType == "" {
-			flat.CredentialType = defaultCredentialType
-		}
-		if len(flat.Claims) == 0 {
-			flat.Claims = defaultClaims
-		}
+		flat.defaultToPID()
 		credentials = []credentialRequest{flat}
 	}
 
@@ -84,14 +94,16 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 			CredentialType: c.CredentialType,
 			Claims:         c.Claims,
 			Format:         c.Format,
+
+			TrustedAuthorities: c.TrustedAuthorities,
 		})
 	}
 
 	result, err := h.verifier.CreateSession(verifier.CreateSessionRequest{
 		Credentials: verifierCredentials,
 	})
-	// The request was checked above: a failure here is the verifier's own
-	// (building or signing the request object), so it answers 500.
+	// A wrong request is a 400. The rest is the verifier's own failure
+	// (building or signing the request object): 500.
 	countErr(r.Context(), opSessionCreate, err)
 	if err != nil {
 		writeOAuthError(w, fmt.Errorf("failed to create verification session: %w", err))
@@ -114,10 +126,8 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 //
 // POST is registered alongside GET for OID4VP's request_uri_method=post,
 // where a wallet may send wallet_metadata/wallet_nonce form parameters.
-// Those are accepted and ignored: this Verifier is HAIP-fixed, so there is
-// nothing about the request it would negotiate, and a wallet_nonce would
-// only matter if the Request Object were built per-fetch rather than at
-// session creation.
+// wallet_nonce comes back in the signed request. wallet_metadata is ignored:
+// this Verifier is HAIP-fixed, so there is nothing it would negotiate.
 //
 // The response media type is application/oauth-authz-req+jwt, per RFC 9101
 // §10.8 and OID4VP §5.10. It had been application/json in the Java
@@ -125,7 +135,17 @@ func (h *Handler) oid4vpCreateSession(w http.ResponseWriter, r *http.Request) {
 // content-negotiates rejects outright — the request object is a JWS
 // compact string, not a JSON document, whatever it happens to contain.
 func (h *Handler) oid4vpRequestObject(w http.ResponseWriter, r *http.Request) {
-	requestObject, err := h.verifier.GetRequestObject(r.PathValue("id"))
+	walletNonce := ""
+	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		form, err := parseForm(r)
+		if err != nil {
+			writeOAuthError(w, oauth2.BadRequest(oauth2.InvalidRequest, "Invalid form body"))
+			return
+		}
+		walletNonce = form["wallet_nonce"]
+	}
+	requestObject, err := h.verifier.GetRequestObject(r.PathValue("id"), walletNonce)
 	if err != nil {
 		writeOAuthError(w, err)
 		return

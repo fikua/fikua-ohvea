@@ -72,6 +72,9 @@ const (
 // outliving its session would only fail later and less clearly.
 const requestObjectTTL = 5 * time.Minute
 
+// maxWalletNonce is far above any real nonce: this Verifier signs what it gets.
+const maxWalletNonce = 512
+
 // Service implements the Verifier's four operations. Mirrors
 // internal/authz.Service's shape: a struct of injected dependencies and one
 // method per endpoint, with no HTTP types crossing the boundary.
@@ -132,6 +135,8 @@ type CredentialRequest struct {
 	CredentialType string
 	Claims         []string
 	Format         string
+	// TrustedAuthorities limits the issuers, on top of the trusted lists.
+	TrustedAuthorities []session.DCQLTrustedAuthority
 }
 
 // CreateSessionRequest is what the frontend asks for: one or more
@@ -172,9 +177,12 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 
 	for _, credential := range req.Credentials {
 		for _, name := range credential.Claims {
-			if !isMdocFormat(credential.Format) && slices.Contains(strings.Split(name, "."), "") {
+			if !IsMdocFormat(credential.Format) && slices.Contains(strings.Split(name, "."), "") {
 				return CreateSessionResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "A requested claim has an empty name")
 			}
+		}
+		if err := checkAuthoritiesQuery(credential.TrustedAuthorities); err != nil {
+			return CreateSessionResult{}, err
 		}
 	}
 
@@ -255,14 +263,25 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 // marking the session as request_sent. The caller must serve it as
 // application/oauth-authz-req+jwt (JARType) — RFC 9101 §10.8 and OID4VP
 // §5.10 both require it, and a wallet that content-negotiates will reject
-// application/json.
-func (s *Service) GetRequestObject(sessionID string) (string, error) {
+// application/json. walletNonce is the nonce of the wallet, or "" when it sent
+// none.
+func (s *Service) GetRequestObject(sessionID, walletNonce string) (string, error) {
+	if len(walletNonce) > maxWalletNonce {
+		return "", oauth2.BadRequest(oauth2.InvalidRequest, "wallet_nonce is too long")
+	}
 	v, ok := s.sessions.FindVerification(sessionID)
 	if !ok {
 		return "", oauth2.NotFound(oauth2.InvalidRequest, "Session not found or expired")
 	}
+	requestJWT := v.RequestJWT
+	if walletNonce != "" {
+		var err error
+		if requestJWT, err = s.withWalletNonce(requestJWT, walletNonce); err != nil {
+			return "", err
+		}
+	}
 	s.sessions.UpdateVerificationStatus(sessionID, "request_sent")
-	return v.RequestJWT, nil
+	return requestJWT, nil
 }
 
 // ResponseRequest is a wallet's POST to /oid4vp/v1/response. Exactly one of
@@ -488,6 +507,9 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 		// The status list of an mdoc is not checked yet
 		// (docs/issuer-trust-validation.md).
 		checkIssuer := func(chain []*x509.Certificate) error {
+			if err := checkAuthorities(cred, chain); err != nil {
+				return err
+			}
 			_, err := s.issuers.FindIssuer(ctx, docType, chain)
 			return err
 		}
@@ -501,6 +523,9 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 	// type is not an answer (OID4VP 1.0 §6.4.1).
 	if verifyErr == nil {
 		verifyErr = checkVCT(cred, result.VCT)
+	}
+	if verifyErr == nil {
+		verifyErr = checkAuthorities(cred, result.IssuerChain)
 	}
 	var issuer trust.Provider
 	if verifyErr == nil {
@@ -836,9 +861,9 @@ func buildDCQLQuery(requests []CredentialRequest) session.DCQLQuery {
 	ids := make([]string, 0, len(requests))
 
 	for _, req := range requests {
-		mdoc := isMdocFormat(req.Format)
+		mdoc := IsMdocFormat(req.Format)
 		claims := make([]session.DCQLClaimQuery, 0, len(req.Claims))
-		query := session.DCQLCredentialQuery{ID: req.ID}
+		query := session.DCQLCredentialQuery{ID: req.ID, TrustedAuthorities: req.TrustedAuthorities}
 
 		if mdoc {
 			for _, name := range req.Claims {
@@ -866,12 +891,12 @@ func buildDCQLQuery(requests []CredentialRequest) session.DCQLQuery {
 	return dcql
 }
 
-// isMdocFormat maps the frontend's requested format onto this Verifier's
+// IsMdocFormat maps the frontend's requested format onto this Verifier's
 // two. Aliases accepted for the same reason the Java version accepted them:
 // existing callers say "mdoc" or "iso_mdl" as often as the spec's
 // "mso_mdoc". Anything unrecognised (including empty) means SD-JWT VC,
 // which is this ecosystem's primary format.
-func isMdocFormat(format string) bool {
+func IsMdocFormat(format string) bool {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case FormatMsoMdoc, "mdoc", "iso_mdl":
 		return true

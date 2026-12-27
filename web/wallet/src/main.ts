@@ -18,7 +18,7 @@ import { parseMdoc } from './mdoc';
 import { buildMdocDeviceResponse } from './mdocPresentation';
 import { startScanning } from './qr-scanner';
 import {
-    parseCredentialOfferFromUrl, presentationRequestFromUrl, fetchCredentialOffer,
+    parseCredentialOfferFromUrl, presentationRequestFromUrl, isPresentationRequest, fetchCredentialOffer,
     fetchIssuerMetadata, fetchAuthServerMetadata, resolveAuthServerUrl,
     analyzeGrant, requestToken, requestNonce,
     buildProofJwt, requestCredential, sendNotification,
@@ -1212,7 +1212,7 @@ function handleOfferUri(uri: string): void {
     plog('info', 'QR/URI received: ' + uri.substring(0, 120) + (uri.length > 120 ? '...' : ''));
 
     // OID4VP presentation request
-    if (uri.startsWith('openid4vp://')) {
+    if (isPresentationRequest(uri)) {
         handlePresentationRequest(uri);
         return;
     }

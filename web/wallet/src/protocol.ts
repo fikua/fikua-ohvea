@@ -24,6 +24,12 @@ import { CompactEncrypt, importJWK, importX509, compactVerify, type JWK } from '
 // Credential Offer
 // =========================================================================
 
+// The schemes that open a wallet to present: OpenID4VP's own, and the one every
+// EUDI Wallet supports (ETSI TS 119 472-2 v1.3.1, OIDFVP-HAIP-REDIRECTS-03).
+export function isPresentationRequest(uri: string): boolean {
+    return /^(openid4vp|eu-eaap):\/\//i.test(uri);
+}
+
 // presentationRequestFromUrl turns the wallet's own URL query into the
 // openid4vp:// request it carries, or null when it carries none.
 export function presentationRequestFromUrl(params: URLSearchParams): string | null {
