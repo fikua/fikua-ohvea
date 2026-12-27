@@ -17,6 +17,7 @@ import (
 
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oidcclients"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
 )
 
 // Acceptance tests of issue #171 for a login through the OpenID Connect
@@ -42,6 +43,12 @@ type retentionBridge struct {
 // person's name (release_claims).
 func newRetentionBridge(t *testing.T) *retentionBridge {
 	t.Helper()
+	sessions := session.NewStore()
+	return newBridge(t, sessions, newTestVerifierService(t, sessions))
+}
+
+func newBridge(t *testing.T, sessions *session.Store, service *verifier.Service) *retentionBridge {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "clients.yaml")
 	if err := os.WriteFile(path, []byte(`
 clients:
@@ -54,6 +61,7 @@ credential_scopes:
   - name: pid
     credential_type: "eu.europa.ec.eudi.pid.1"
     claims: ["given_name"]
+    intended_use: sign-in
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +69,6 @@ credential_scopes:
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions := session.NewStore()
 	storage := NewStorage(registry, testSigningKey(t), retentionOrigin+LoginPath)
 	provider, err := op.NewProvider(
 		&op.Config{CodeMethodS256: true, GrantTypeRefreshToken: true, SupportedScopes: []string{"openid", "offline_access"}},
@@ -69,7 +76,7 @@ credential_scopes:
 	if err != nil {
 		t.Fatal(err)
 	}
-	login := NewLoginHandler(storage, registry, newTestVerifierService(t, sessions), op.AuthCallbackURL(provider), retentionOrigin+BasePath)
+	login := NewLoginHandler(storage, registry, service, op.AuthCallbackURL(provider), retentionOrigin+BasePath)
 	mux := http.NewServeMux()
 	mux.Handle("GET "+LoginPath, login)
 	mux.Handle(BasePath+"/", http.StripPrefix(BasePath, BindBrowser(provider)))

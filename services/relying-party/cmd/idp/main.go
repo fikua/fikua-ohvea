@@ -57,11 +57,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	api := httpapi.NewHandler(verifierService)
-	if verifierService != nil && cfg.Registration != "" {
-		register(cfg, verifierService, api)
-	}
-	api.Routes(mux)
+	verifierRoutes(cfg, verifierService, mux)
 	if oidcBridge != nil {
 		slog.Info("OpenID Connect bridge ready", "path", oidcserver.BasePath, "wallet", cfg.WalletURL)
 		mux.HandleFunc("GET "+oidcserver.LoginPath, oidcBridge.Login.WithWebWallet(cfg.WalletURL).ServeHTTP)
@@ -73,6 +69,16 @@ func main() {
 	if err := http.ListenAndServe(cfg.Addr, telemetry.HTTPHandler(httpapi.WithCORS(mux))); err != nil {
 		telemetry.Fatal("server stopped", "server.stopped", err)
 	}
+}
+
+// verifierRoutes opens the API of the verifier, tied to its registration when
+// the configuration has one.
+func verifierRoutes(cfg config.Config, service *verifier.Service, mux *http.ServeMux) {
+	api := httpapi.NewHandler(service)
+	if service != nil && cfg.Registration != "" {
+		register(cfg, service, api)
+	}
+	api.Routes(mux)
 }
 
 // register ties the verifier to its service in the register: only registered

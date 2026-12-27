@@ -88,7 +88,7 @@ func (s *Service) registeredUse(ctx context.Context, id string) (*registration.C
 }
 
 // registeredCredentials asks for everything that an intended use has.
-func registeredCredentials(cert registration.Certificate) []session.DCQLCredentialQuery {
+func registeredCredentials(cert registration.Certificate) ([]session.DCQLCredentialQuery, error) {
 	var out []session.DCQLCredentialQuery
 	for i, c := range cert.Credentials {
 		query := session.DCQLCredentialQuery{ID: fmt.Sprintf("credential_%d", i+1), Format: c.Format}
@@ -98,13 +98,15 @@ func registeredCredentials(cert registration.Certificate) []session.DCQLCredenti
 			query.Meta = &session.DCQLMeta{VCTValues: c.Meta.VCTValues}
 		}
 		for _, claim := range c.Claim {
-			if path, ok := textPath(claim.Path); ok {
-				query.Claims = append(query.Claims, session.DCQLClaimQuery{Path: path})
+			path, ok := textPath(claim.Path)
+			if !ok {
+				return nil, oauth2.BadRequest(oauth2.InvalidRequest, fmt.Sprintf("The intended use %s has the claim %v, which this verifier cannot ask for", cert.IntendedUse, claim.Path))
 			}
+			query.Claims = append(query.Claims, session.DCQLClaimQuery{Path: path})
 		}
 		out = append(out, query)
 	}
-	return out
+	return out, nil
 }
 
 // checkRegistered refuses a query for something that the intended use does not
@@ -152,14 +154,17 @@ func containsAll(list, wanted []string) bool {
 	return true
 }
 
-// textPath is a path without its array steps at the end (null or an index): the
-// whole list is asked for.
-func textPath(path []any) ([]string, bool) {
-	var out []string
-	for i, step := range path {
-		text, ok := step.(string)
-		if !ok {
-			return out, i > 0
+// textPath is a path without the null steps at its end: every element of a list
+// is the whole list. ok is false for a path with another step that is not a
+// text: without it, the path would be of more data than the registered one.
+func textPath(path []any) (out []string, ok bool) {
+	for len(path) > 0 && path[len(path)-1] == nil {
+		path = path[:len(path)-1]
+	}
+	for _, step := range path {
+		text, isText := step.(string)
+		if !isText {
+			return nil, false
 		}
 		out = append(out, text)
 	}
@@ -175,8 +180,8 @@ func verifierInfoOf(cert *registration.Certificate) []verifierInfo {
 	}
 	return []verifierInfo{
 		{Format: "registrar_dataset", Data: map[string]any{
-			"identifier": cert.Subject, "srvDescription": cert.Description(), "registryURI": cert.RegistryURI,
-			"intendedUseIdentifier": cert.IntendedUse, "purpose": cert.Purpose, "policyURI": cert.Privacy,
+			"identifier": cert.Subject, "srvDescription": registration.Dataset(cert.Description()), "registryURI": cert.RegistryURI,
+			"intendedUseIdentifier": cert.IntendedUse, "purpose": registration.Dataset(cert.Purpose), "policyURI": cert.Privacy,
 		}},
 		{Format: "registration_cert", Data: cert.Encoded()},
 	}

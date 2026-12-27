@@ -77,11 +77,11 @@ type IssuerInfo struct {
 
 // registrarDataset is the data of the register about this issuer.
 type registrarDataset struct {
-	Identifier     string                    `json:"identifier"`
-	Description    []registration.Text       `json:"srvDescription"`
-	RegistryURI    string                    `json:"registryURI"`
-	PrivacyPolicy  string                    `json:"policyURI,omitempty"`
-	ProvidesAttest []registration.Credential `json:"providesAttestations"`
+	Identifier     string                     `json:"identifier"`
+	Description    []registration.DatasetText `json:"srvDescription"`
+	RegistryURI    string                     `json:"registryURI"`
+	PrivacyPolicy  string                     `json:"policyURI,omitempty"`
+	ProvidesAttest []registration.Credential  `json:"providesAttestations"`
 }
 
 // InfoOf is the issuer_info of the registration certificates of this issuer.
@@ -91,7 +91,7 @@ func InfoOf(certs []registration.Certificate) []IssuerInfo {
 		out = append(out,
 			IssuerInfo{Format: "registration_cert", Data: c.Encoded()},
 			IssuerInfo{Format: "registrar_dataset", Data: registrarDataset{
-				Identifier: c.Subject, Description: c.Description(), RegistryURI: c.RegistryURI,
+				Identifier: c.Subject, Description: registration.Dataset(c.Description()), RegistryURI: c.RegistryURI,
 				PrivacyPolicy: c.Privacy, ProvidesAttest: c.Provides,
 			}})
 	}

@@ -232,7 +232,11 @@ func (s *Service) CreateSession(ctx context.Context, req CreateSessionRequest) (
 
 	dcql := buildDCQLQuery(req.Credentials)
 	if use != nil && len(req.Credentials) == 0 {
-		dcql = allOf(registeredCredentials(*use))
+		all, err := registeredCredentials(*use)
+		if err != nil {
+			return CreateSessionResult{}, err
+		}
+		dcql = allOf(all)
 	}
 	if use != nil {
 		if err := checkRegistered(dcql, *use); err != nil {
