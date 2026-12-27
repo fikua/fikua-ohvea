@@ -116,6 +116,10 @@ lists:
           - type: issuance
             name: Sandbox registration certificate issuance (TEST)
             certificate: certs/registration-certificate-provider-seal.pem
+          # The provider signs the status list of its certificates with the same seal.
+          - type: revocation
+            name: Sandbox registration certificate status list (TEST)
+            certificate: certs/registration-certificate-provider-seal.pem
 
   - name: lists
     profile: list-of-lists

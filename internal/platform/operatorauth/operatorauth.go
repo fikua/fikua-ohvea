@@ -1,4 +1,4 @@
-// Package operatorauth protects the issuer's operator routes (create an
+// Package operatorauth protects the operator routes of a service (create an
 // offer, list issuance records, revoke): they accept only an access token of
 // the operators' identity provider (Keycloak, realm ohvea) for this issuer,
 // held by a member of the operators' group.
@@ -108,7 +108,7 @@ func (e *refusal) Error() string { return e.code + ": " + e.desc }
 var (
 	errNoToken      = &refusal{http.StatusUnauthorized, "", "Bearer token required"}
 	errInvalidToken = &refusal{http.StatusUnauthorized, "invalid_token", "Invalid access token"}
-	errNotOperator  = &refusal{http.StatusForbidden, "insufficient_scope", "The user is not an issuer operator"}
+	errNotOperator  = &refusal{http.StatusForbidden, "insufficient_scope", "The user is not an operator"}
 	errKeys         = &refusal{http.StatusServiceUnavailable, "temporarily_unavailable", "The identity provider's keys are not available"}
 )
 

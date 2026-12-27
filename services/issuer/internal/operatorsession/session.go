@@ -9,7 +9,7 @@ import (
 	"net/http"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/oidcsession"
-	"github.com/fikua/fikua-ohvea/services/issuer/internal/operatorauth"
+	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
 )
 
 // CookieName is the operators' session cookie.

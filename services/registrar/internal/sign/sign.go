@@ -6,10 +6,12 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/base64"
 	"fmt"
+	"time"
 
 	joseCert "github.com/lestrrat-go/jwx/v3/cert"
 	"github.com/lestrrat-go/jwx/v3/jwa"
@@ -22,10 +24,26 @@ var oidOrganizationIdentifier = asn1.ObjectIdentifier{2, 5, 4, 97}
 
 // Seal is the key that signs the answers and its certificate.
 type Seal struct {
-	signer  crypto.Signer
-	headers jws.Headers
-	public  jwk.Key
+	signer      crypto.Signer
+	certificate *x509.Certificate
+	headers     jws.Headers
+	public      jwk.Key
 }
+
+// KID, Signer and X5CChain make a Seal a statuslist.Key.
+func (s *Seal) KID() string {
+	kid, _ := s.public.KeyID()
+	return kid
+}
+
+// Signer returns the key.
+func (s *Seal) Signer() crypto.Signer { return s.signer }
+
+// X5CChain is the certificate of the seal.
+func (s *Seal) X5CChain() [][]byte { return [][]byte{s.certificate.Raw} }
+
+// Certificate of the seal.
+func (s *Seal) Certificate() *x509.Certificate { return s.certificate }
 
 // NewSeal pairs signer with its certificate. The certificate must name the
 // registrar and hold the key of signer: a seal of another entity stops the
@@ -76,12 +94,36 @@ func NewSeal(signer crypto.Signer, certificate *x509.Certificate, name, identifi
 			return nil, fmt.Errorf("sign: the header: %w", err)
 		}
 	}
-	return &Seal{signer: signer, headers: headers, public: key}, nil
+	return &Seal{signer: signer, certificate: certificate, headers: headers, public: key}, nil
 }
 
 // Sign returns the compact JWS of payload.
 func (s *Seal) Sign(payload []byte) ([]byte, error) {
 	out, err := jws.Sign(payload, jws.WithKey(jwa.ES256(), s.signer, jws.WithProtectedHeaders(s.headers)))
+	if err != nil {
+		return nil, fmt.Errorf("sign: %w", err)
+	}
+	return out, nil
+}
+
+// SignJAdES returns payload as a compact JAdES Baseline B signature (ETSI TS
+// 119 182-1) of type typ, made at now.
+func (s *Seal) SignJAdES(typ string, payload []byte, now time.Time) ([]byte, error) {
+	headers, err := s.headers.Clone()
+	if err != nil {
+		return nil, fmt.Errorf("sign: %w", err)
+	}
+	thumbprint := sha256.Sum256(s.certificate.Raw)
+	for name, value := range map[string]any{
+		jws.TypeKey:                   typ,
+		jws.X509CertThumbprintS256Key: base64.RawURLEncoding.EncodeToString(thumbprint[:]),
+		"iat":                         now.Unix(),
+	} {
+		if err := headers.Set(name, value); err != nil {
+			return nil, fmt.Errorf("sign: the header: %w", err)
+		}
+	}
+	out, err := jws.Sign(payload, jws.WithKey(jwa.ES256(), s.signer, jws.WithProtectedHeaders(headers)))
 	if err != nil {
 		return nil, fmt.Errorf("sign: %w", err)
 	}

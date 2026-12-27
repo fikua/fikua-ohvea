@@ -49,12 +49,18 @@ type Sign struct {
 // Sign reads the access to Fikua Sign. Without it, devVariable must be "1":
 // the service then signs with a throw-away key.
 func (get Reader) Sign(devVariable, defaultCredentialID string) (Sign, error) {
+	return get.SignWith("FIKUA_DSS_", devVariable, defaultCredentialID)
+}
+
+// SignWith is Sign for a service with more than one key: prefix starts the
+// names of the variables of this one. All of them are in the same Fikua Sign.
+func (get Reader) SignWith(prefix, devVariable, defaultCredentialID string) (Sign, error) {
 	s := Sign{
 		SignURL:            get("FIKUA_DSS_URL", ""),
-		SignClientID:       get("FIKUA_DSS_CLIENT_ID", ""),
-		SignClientSecret:   get("FIKUA_DSS_CLIENT_SECRET", ""),
-		CredentialID:       get("FIKUA_DSS_CREDENTIAL_ID", defaultCredentialID),
-		CredentialPassword: get("FIKUA_DSS_CREDENTIAL_PASSWORD", ""),
+		SignClientID:       get(prefix+"CLIENT_ID", ""),
+		SignClientSecret:   get(prefix+"CLIENT_SECRET", ""),
+		CredentialID:       get(prefix+"CREDENTIAL_ID", defaultCredentialID),
+		CredentialPassword: get(prefix+"CREDENTIAL_PASSWORD", ""),
 		DevSigner:          get(devVariable, "") == "1",
 	}
 	if s.SignURL == "" {
@@ -65,9 +71,9 @@ func (get Reader) Sign(devVariable, defaultCredentialID string) (Sign, error) {
 	}
 	var missing []string
 	for k, v := range map[string]string{
-		"FIKUA_DSS_CLIENT_ID":           s.SignClientID,
-		"FIKUA_DSS_CLIENT_SECRET":       s.SignClientSecret,
-		"FIKUA_DSS_CREDENTIAL_PASSWORD": s.CredentialPassword,
+		prefix + "CLIENT_ID":           s.SignClientID,
+		prefix + "CLIENT_SECRET":       s.SignClientSecret,
+		prefix + "CREDENTIAL_PASSWORD": s.CredentialPassword,
 	} {
 		if v == "" {
 			missing = append(missing, k)

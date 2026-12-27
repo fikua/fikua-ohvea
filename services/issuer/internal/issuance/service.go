@@ -11,6 +11,7 @@ import (
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
+	"github.com/fikua/fikua-ohvea/internal/statuslist"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/accesstoken"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
@@ -22,7 +23,6 @@ import (
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/registryclient"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/sdjwt"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/session"
-	"github.com/fikua/fikua-ohvea/services/issuer/internal/statuslist"
 )
 
 // statusListID is the only Status List Token this issuer serves — a

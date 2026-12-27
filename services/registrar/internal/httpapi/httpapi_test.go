@@ -35,7 +35,7 @@ func server(t *testing.T) *httptest.Server {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	httpapi.New(reg, seal, nil, base, "https://explorer.example/", func() time.Time { return now }).Routes(mux, health.Handler("", nil))
+	httpapi.New(register.NewLive(reg), seal, nil, base, "https://explorer.example/", func() time.Time { return now }).Routes(mux, health.Handler("", nil))
 	srv := httptest.NewServer(httpapi.WithCORS(mux))
 	t.Cleanup(srv.Close)
 	return srv

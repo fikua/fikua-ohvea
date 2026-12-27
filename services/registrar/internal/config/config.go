@@ -3,8 +3,10 @@
 package config
 
 import (
+	"errors"
 	"strings"
 
+	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
 	"github.com/fikua/fikua-ohvea/internal/platform/settings"
 )
 
@@ -13,6 +15,9 @@ const (
 	DefaultBaseURL      = "https://ohvea-registrar.fikua.com"
 	DefaultInfoURL      = "https://ohvea-explorer.fikua.com/"
 	DefaultCredentialID = "sandbox-registrar-ohvea-001"
+	// DefaultCertificatesCredentialID is the seal of the provider of
+	// registration certificates.
+	DefaultCertificatesCredentialID = "sandbox-registration-certificate-provider-ohvea-001"
 )
 
 // Config is the runtime configuration.
@@ -25,6 +30,14 @@ type Config struct {
 	InfoURL string
 
 	settings.Sign
+	// Certificates is the seal of the registration certificates.
+	Certificates settings.Sign
+
+	// DatabaseURL keeps the changes of the register. Empty: they are lost on
+	// restart.
+	DatabaseURL string
+	// Operators says who may change the register. Empty Issuer: nobody.
+	Operators operatorauth.Config
 }
 
 // Load reads the configuration with getenv (os.Getenv in main) and checks it.
@@ -42,5 +55,17 @@ func Load(getenv func(string) string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{Addr: get("ADDR", ":8080"), BaseURL: strings.TrimRight(base, "/"), InfoURL: info, Sign: sign}, nil
+	certificates, err := get.SignWith("WRPRC_DSS_", "REGISTRAR_DEV_SIGNER", DefaultCertificatesCredentialID)
+	if err != nil {
+		return Config{}, err
+	}
+	base = strings.TrimRight(base, "/")
+	operators := operatorauth.Config{
+		Issuer: get("OPERATOR_ISSUER", ""), Audience: get("OPERATOR_AUDIENCE", base), Group: get("OPERATOR_GROUP", "ohvea-registrar-operators"),
+		JWKSURL: get("OPERATOR_JWKS_URL", ""),
+	}
+	if operators.Issuer != "" && operators.JWKSURL == "" {
+		return Config{}, errors.New("config: OPERATOR_ISSUER is set but OPERATOR_JWKS_URL is not")
+	}
+	return Config{Certificates: certificates, DatabaseURL: get("REGISTRAR_DB_URL", ""), Operators: operators, Addr: get("ADDR", ":8080"), BaseURL: base, InfoURL: info, Sign: sign}, nil
 }

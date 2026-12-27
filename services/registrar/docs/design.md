@@ -29,7 +29,7 @@ Not chosen: more routes in `trust-lists`. The scheme operator signs the lists an
 
 - **Changes:** a pull request. The history of git is the record of changes.
 - **Suspension and end:** `status` with its date. An entity or an intended use is never deleted from the file, because the CIR asks to keep the data for 10 years.
-- **No database.** The data is small and has one writer. A database comes with an online registration, if we build one. The CIR asks for online registration (Reg_07), so that row of the matrix stays "Falta".
+- **Online registration (Reg_07).** The file is the start of the register. The applications and the changes are in PostgreSQL, in order, and are applied on top of it.
 
 ### 3. The API is the read part of TS5 1.6.1
 
