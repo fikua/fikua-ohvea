@@ -435,9 +435,10 @@ func TestRevocationForgetsACancelledDownload(t *testing.T) {
 
 func TestRevocationRedirects(t *testing.T) {
 	r := NewRevocation()
+	hop := 0
 	get := func(target func(self string, hop int) string) error {
 		var server *httptest.Server
-		hop := 0
+		hop = 0
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			hop++
 			if to := target(server.URL, hop); to != "" {
@@ -457,8 +458,8 @@ func TestRevocationRedirects(t *testing.T) {
 	}); err != nil {
 		t.Errorf("three redirects: %v", err)
 	}
-	if err := get(func(self string, _ int) string { return self }); err == nil || !strings.Contains(err.Error(), "too many redirects") {
-		t.Errorf("endless redirects: %v", err)
+	if err := get(func(self string, _ int) string { return self }); err == nil || !strings.Contains(err.Error(), "too many redirects") || hop != 4 {
+		t.Errorf("endless redirects: %v after %d requests", err, hop)
 	}
 	if err := get(func(string, int) string { return "ftp://ca.example/ca.crl" }); err == nil || !strings.Contains(err.Error(), "only an absolute http") {
 		t.Errorf("redirect to another scheme: %v", err)
