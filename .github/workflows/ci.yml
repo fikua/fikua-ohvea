@@ -26,6 +26,8 @@ jobs:
       # postgres: starts PostgreSQL and exports TEST_DATABASE_URL, which the
       # store test of services/trust-lists uses.
       postgres: true
+      # The credential keys are tested in a real SoftHSM2 token (fikua-docs ADR 0023).
+      apt-packages: softhsm2
       test-command: go test ./...
       extra-checks: ./scripts/check-imports.sh && ./scripts/sync-brand.sh --check
 
@@ -81,6 +83,7 @@ jobs:
     with:
       # The stores' tests run against PostgreSQL, so their code counts as covered.
       postgres: true
+      apt-packages: softhsm2
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
@@ -97,7 +100,8 @@ jobs:
           # Go services build from the repository root: one module for all.
           - { image: fikua-ohvea-issuer, context: ., dockerfile: services/issuer/Dockerfile }
           - { image: fikua-ohvea-relying-party, context: ., dockerfile: services/relying-party/Dockerfile }
-          - { image: fikua-ohvea-wallet-provider, context: ., dockerfile: services/wallet-provider/Dockerfile }
+          # The VPS only: PKCS#11 needs cgo, and an emulated arm64 build is slow.
+          - { image: fikua-ohvea-wallet-provider, context: ., dockerfile: services/wallet-provider/Dockerfile, platforms: linux/amd64 }
           - { image: fikua-ohvea-attestation-registry, context: ., dockerfile: services/attestation-registry/Dockerfile }
           - { image: fikua-ohvea-trust-lists, context: ., dockerfile: services/trust-lists/Dockerfile }
           - { image: fikua-ohvea-registrar, context: ., dockerfile: services/registrar/Dockerfile }
@@ -109,6 +113,7 @@ jobs:
       image: ${{ matrix.image }}
       context: ${{ matrix.context }}
       dockerfile: ${{ matrix.dockerfile }}
+      platforms: ${{ matrix.platforms || 'linux/amd64,linux/arm64' }}
       dockerhub: false
 
   # Frontends on Cloudflare Workers: every folder with a wrangler.toml

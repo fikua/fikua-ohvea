@@ -16,8 +16,8 @@ func TestLoadDefaults(t *testing.T) {
 
 func TestStoredKeysNeedTheMasterKey(t *testing.T) {
 	t.Setenv("WALLET_PROVIDER_DB_URL", "postgres://db")
-	t.Setenv("WSCD_MASTER_KEY", "")
+	t.Setenv("WSCD_PIN", "")
 	if _, err := Load(); err == nil {
-		t.Fatal("a database without the master key loses the keys on restart")
+		t.Fatal("a database without the token loses the keys on restart")
 	}
 }

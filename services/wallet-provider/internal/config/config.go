@@ -25,8 +25,11 @@ type Config struct {
 	RefusedVersions []string
 	// DatabaseURL keeps the wallet units. Empty: they are lost on restart.
 	DatabaseURL string
-	// MasterKey seals the credential keys: 32 bytes, base64. It is a secret.
-	MasterKey string
+	// WSCDPin opens the token that has the credential keys. It is a secret. Empty:
+	// the keys are in memory and are lost on restart.
+	WSCDPin string
+	// WSCDLibrary is the PKCS#11 library, and WSCDLabel the label of the token.
+	WSCDLibrary, WSCDLabel string
 	// Operators says who may revoke a wallet unit. Empty Issuer: nobody.
 	Operators operatorauth.Config
 	// DSS* configure the Fikua Digital Signature Service (CSC v2.0)
@@ -55,7 +58,9 @@ func Load() (Config, error) {
 		WalletName:                    getenv("WALLET_NAME", "Fikua Ohvea Wallet"),
 		RefusedVersions:               strings.FieldsFunc(getenv("WALLET_VERSIONS_REFUSED", ""), func(r rune) bool { return r == ',' || r == ' ' }),
 		DatabaseURL:                   getenv("WALLET_PROVIDER_DB_URL", ""),
-		MasterKey:                     getenv("WSCD_MASTER_KEY", ""),
+		WSCDPin:                       getenv("WSCD_PIN", ""),
+		WSCDLibrary:                   getenv("WSCD_LIBRARY", "/usr/lib/softhsm/libsofthsm2.so"),
+		WSCDLabel:                     getenv("WSCD_LABEL", "ohvea-wallet-units"),
 		DSSURL:                        getenv("FIKUA_DSS_URL", ""),
 		DSSClientID:                   getenv("FIKUA_DSS_CLIENT_ID", ""),
 		DSSClientSecret:               getenv("FIKUA_DSS_CLIENT_SECRET", ""),
@@ -69,8 +74,8 @@ func Load() (Config, error) {
 	if cfg.Operators.Issuer != "" && cfg.Operators.JWKSURL == "" {
 		return Config{}, errors.New("config: OPERATOR_ISSUER is set but OPERATOR_JWKS_URL is not")
 	}
-	if cfg.DatabaseURL != "" && cfg.MasterKey == "" {
-		return Config{}, errors.New("config: WALLET_PROVIDER_DB_URL is set but WSCD_MASTER_KEY is not: the stored keys would be lost on restart")
+	if cfg.DatabaseURL != "" && cfg.WSCDPin == "" {
+		return Config{}, errors.New("config: WALLET_PROVIDER_DB_URL is set but WSCD_PIN is not: the credential keys would be lost on restart")
 	}
 	return cfg, nil
 }

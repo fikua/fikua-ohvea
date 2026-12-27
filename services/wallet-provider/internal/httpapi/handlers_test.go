@@ -51,8 +51,7 @@ func newProvider(t *testing.T) *provider {
 	if err != nil {
 		t.Fatal(err)
 	}
-	master, _ := wscd.ParseMaster("")
-	device, err := wscd.NewSoftware(master)
+	device, err := wscd.NewSoftware()
 	if err != nil {
 		t.Fatal(err)
 	}

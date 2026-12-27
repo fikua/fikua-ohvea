@@ -18,6 +18,7 @@ import (
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/units"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/walletprovider"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/wscd"
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/wscd/token"
 )
 
 func main() {
@@ -45,11 +46,7 @@ func main() {
 	if err != nil {
 		telemetry.Fatal("wallet units not available", "startup.database", err)
 	}
-	master, err := wscd.ParseMaster(cfg.MasterKey)
-	if err != nil {
-		telemetry.Fatal("WSCD_MASTER_KEY is not base64", "startup.wscd", err)
-	}
-	device, err := wscd.NewSoftware(master)
+	device, err := openDevice(cfg)
 	if err != nil {
 		telemetry.Fatal("key storage not opened", "startup.wscd", err)
 	}
@@ -112,4 +109,14 @@ func loadSigningKey(cfg config.Config) (*walletprovider.SigningKey, error) {
 	}
 	// Only the leaf goes into x5c — see cscclient.Signer.LeafDER.
 	return walletprovider.NewSigningKey(signer, [][]byte{leafDER})
+}
+
+// openDevice opens the token with the credential keys. Without a PIN they are in
+// memory: a local run.
+func openDevice(cfg config.Config) (wscd.Device, error) {
+	if cfg.WSCDPin == "" {
+		slog.Warn("the credential keys are in memory: they are lost on restart")
+		return wscd.NewSoftware()
+	}
+	return token.Open(cfg.WSCDLibrary, cfg.WSCDLabel, cfg.WSCDPin)
 }

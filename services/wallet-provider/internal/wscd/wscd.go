@@ -1,9 +1,8 @@
 // Package wscd keeps the private keys of the credentials of every wallet unit
 // (the role of a remote WSCD) and signs with them.
 //
-// This one is software: it seals each key with a master key and gives it back
-// to nobody. It is not a certified device, and the key attestations say so.
-// A hardware module is another implementation of Device.
+// In production it is a PKCS#11 token (package token). Software is for tests and
+// local runs. None of them is a certified device, and the key attestations say so.
 package wscd
 
 import (
@@ -14,7 +13,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
-	"encoding/base64"
 	"errors"
 	"fmt"
 )
@@ -27,15 +25,20 @@ type Device interface {
 	// Sign returns the ES256 signature (r || s) of digest, a SHA-256 value. The
 	// device never sees what the person signs: it can name the verifier.
 	Sign(owner string, sealed, digest []byte) ([]byte, error)
+	// Destroy ends a key of the unit for ever; with a nil sealed, all of them. A
+	// key that is not there is not an error.
+	Destroy(owner string, sealed []byte) error
 }
 
 // Software is a Device whose keys are sealed with AES-256-GCM.
 type Software struct{ aead cipher.AEAD }
 
-// NewSoftware uses master (32 bytes).
-func NewSoftware(master []byte) (*Software, error) {
-	if len(master) != 32 {
-		return nil, errors.New("wscd: the master key must have 32 bytes")
+// NewSoftware makes a master key that ends with the process, and with it every
+// key.
+func NewSoftware() (*Software, error) {
+	master := make([]byte, 32)
+	if _, err := rand.Read(master); err != nil {
+		return nil, err
 	}
 	block, err := aes.NewCipher(master)
 	if err != nil {
@@ -48,16 +51,8 @@ func NewSoftware(master []byte) (*Software, error) {
 	return &Software{aead: aead}, nil
 }
 
-// ParseMaster reads the master key from base64. Empty: a new one, that is lost
-// when the process ends.
-func ParseMaster(encoded string) ([]byte, error) {
-	if encoded == "" {
-		key := make([]byte, 32)
-		_, err := rand.Read(key)
-		return key, err
-	}
-	return base64.StdEncoding.DecodeString(encoded)
-}
+// Destroy implements Device. The sealed key is only where the caller keeps it.
+func (s *Software) Destroy(string, []byte) error { return nil }
 
 // Create implements Device.
 func (s *Software) Create(owner string) (*ecdsa.PublicKey, []byte, error) {

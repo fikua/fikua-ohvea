@@ -21,7 +21,7 @@ Fikua Sign signs both, and their status lists. What the provider decides is in
 ├── internal/httpapi          HTTP handlers
 ├── internal/units            wallet units, keys and status entries (PostgreSQL)
 ├── internal/walletprovider   activation, WIA, KA, remote signature, revocation
-└── internal/wscd             the key store (software today, behind an interface)
+└── internal/wscd             the key store: a PKCS#11 token, or memory in a local run
 ```
 
 ## API
@@ -56,7 +56,9 @@ All paths start with `/wallet-provider`. A passkey ceremony has two calls:
 | `WALLET_NAME` | `Fikua Ohvea Wallet` | name of the wallet solution, as in the trusted list |
 | `WALLET_VERSIONS_REFUSED` | *(empty)* | withdrawn versions, separated by commas |
 | `WALLET_PROVIDER_DB_URL` | *(empty)* | PostgreSQL; empty: units and keys are lost on restart |
-| `WSCD_MASTER_KEY` | *(empty)* | secret, 32 bytes in base64; seals the credential keys; required with a database |
+| `WSCD_PIN` | *(empty)* | secret, the user PIN of the token with the credential keys; required with a database. Empty: the keys are in memory |
+| `WSCD_LABEL` | `ohvea-wallet-units` | label of the token |
+| `WSCD_LIBRARY` | `/usr/lib/softhsm/libsofthsm2.so` | PKCS#11 library. An HSM is another library |
 | `OPERATOR_ISSUER`, `OPERATOR_JWKS_URL`, `OPERATOR_AUDIENCE`, `OPERATOR_GROUP` | *(empty)* | who may revoke a unit; empty: nobody |
 | `FIKUA_DSS_URL` | *(required)* | Fikua DSS base URL |
 | `FIKUA_DSS_CLIENT_ID` | *(required)* | this tenant's CSC v2.0 OAuth2 client id |
@@ -66,7 +68,19 @@ All paths start with `/wallet-provider`. A passkey ceremony has two calls:
 
 There is no local signing key: without Fikua Sign this service does not start.
 
+## The credential keys
+
+The keys are made in a SoftHSM2 token of this service and sign there ([ADR 0023](https://github.com/fikua/fikua-docs/blob/main/docs/infra/07_architecture_principles/adrs/0023-softhsm-key-store.md)). The database only has the identifier of each key. SoftHSM2 is software: it has no certification, and the key attestations say so (`iso_18045_basic`).
+
+The token must exist before the first start. Its folder, `/var/lib/softhsm/tokens`, is a volume: back it up.
+
+```sh
+softhsm2-util --init-token --free --label ohvea-wallet-units --pin … --so-pin …
+```
+
 ## Build
+
+It needs cgo and a C compiler. The tests of the token need SoftHSM2; without it they are skipped, and in CI they fail.
 
 ```sh
 go build ./cmd/wallet-attestations
