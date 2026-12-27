@@ -1,7 +1,7 @@
 // The checks on a credential before the wallet stores it: the issuer signed it,
 // nothing in it is changed, and it is bound to the key of this wallet (ARF 3.0,
 // ISSU_06, ISSU_07 and ISSU_11b). Whether the issuer is in a trusted list is
-// not checked here (#60).
+// not checked here (#60), nor that the signer of its status list is that issuer.
 import 'reflect-metadata'; // @peculiar/x509 needs it before its own import
 import { X509Certificate } from '@peculiar/x509';
 import { compactVerify } from 'jose';
@@ -13,13 +13,17 @@ import { base64urlDecode, base64urlDecodeJson, base64urlEncode } from './utils';
 
 const ES256 = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
 
+/** How late the clock of this device can be. */
+const CLOCK_MS = 5 * 60 * 1000;
+
 /** Throws, with a text for the person, when the credential must not be stored. */
 export async function checkReceived(raw: string, format: string, holder: JsonWebKey, now = new Date()): Promise<void> {
     const problem = (msg: Msg) => new Error(msg);
     let key: { x?: unknown; y?: unknown } | undefined;
     let until: number | undefined;
+    let from: number | undefined;
     try {
-        ({ key, until } = format === 'mso_mdoc' ? await verifyMdoc(raw, now) : await verifySdJwt(raw, now));
+        ({ key, until, from } = format === 'mso_mdoc' ? await verifyMdoc(raw, now) : await verifySdJwt(raw, now));
     } catch (e) {
         console.warn('Credential refused:', e);
         throw problem('The signature of the credential is not correct. It was not stored.');
@@ -27,6 +31,7 @@ export async function checkReceived(raw: string, format: string, holder: JsonWeb
     if (!key?.x || key.x !== holder.x || key.y !== holder.y) {
         throw problem('The credential is not for this wallet. It was not stored.');
     }
+    if (from !== undefined && from > now.getTime() + CLOCK_MS) throw problem('The credential is not valid yet. It was not stored.');
     if (until !== undefined && until <= now.getTime()) throw problem('The credential has already expired. It was not stored.');
 }
 
@@ -50,26 +55,66 @@ async function verifySdJwt(raw: string, now: Date) {
     const [jws, ...rest] = raw.split('~');
     const payload = await verifyWithX5c(jws, ['dc+sd-jwt', 'vc+sd-jwt'], now);
     if ((payload._sd_alg ?? 'sha-256') !== 'sha-256') throw new Error('unknown _sd_alg');
-    // Every disclosure must have its digest in the credential, or in another
-    // disclosure: one that nobody points to is not of the issuer (RFC 9901 §7.1).
-    const disclosures = rest.filter(d => d.length > 0);
-    const digests = new Set([payload, ...disclosures.map(d => base64urlDecodeJson(d))].flatMap(digestsIn));
-    for (const d of disclosures) {
-        if (!digests.has(base64urlEncode(await sha256(d)))) throw new Error('a disclosure is not of this credential');
-    }
+    await checkDisclosures(payload, rest.filter(d => d.length > 0));
     return {
         key: (payload.cnf as { jwk?: JsonWebKey } | undefined)?.jwk,
-        until: typeof payload.exp === 'number' ? payload.exp * 1000 : undefined,
+        until: seconds(payload.exp),
+        from: seconds(payload.nbf),
     };
 }
 
-function digestsIn(value: unknown): string[] {
-    if (typeof value !== 'object' || value === null) return [];
-    return Object.entries(value).flatMap(([name, v]) => {
-        if (name === '_sd' && Array.isArray(v)) return v as string[];
-        if (name === '...' && typeof v === 'string') return [v];
-        return digestsIn(v);
-    });
+function seconds(date: unknown): number | undefined {
+    if (date === undefined) return undefined;
+    if (typeof date !== 'number') throw new Error('a date that is not a number');
+    return date * 1000;
+}
+
+/**
+ * The reasons of RFC 9901 §7.1 to refuse a credential. Each disclosure has its
+ * digest in one place, in the credential or in another disclosure, it is of the
+ * kind of that place, and it does not hide a claim that is already there.
+ */
+async function checkDisclosures(payload: Record<string, unknown>, disclosures: string[]): Promise<void> {
+    const byDigest = new Map<string, unknown>();
+    for (const d of disclosures) byDigest.set(base64urlEncode(await sha256(d)), base64urlDecodeJson(d));
+    if (byDigest.size !== disclosures.length) throw new Error('a repeated disclosure');
+    const seen = new Set<unknown>();
+    const take = (digest: unknown, length: number): unknown[] | undefined => {
+        if (typeof digest !== 'string' || seen.has(digest)) throw new Error('a wrong or repeated digest');
+        seen.add(digest);
+        const content = byDigest.get(digest);
+        if (content === undefined) return undefined; // a decoy, or one that did not come
+        byDigest.delete(digest);
+        if (!Array.isArray(content) || content.length !== length) throw new Error('a disclosure in the wrong place');
+        return content;
+    };
+    const walk = (value: unknown): void => {
+        if (typeof value !== 'object' || value === null) return;
+        if (Array.isArray(value)) {
+            for (const element of value) {
+                const hidden = typeof element === 'object' && element !== null && '...' in element;
+                if (hidden && Object.keys(element).length !== 1) throw new Error('a wrong list element');
+                walk(hidden ? take((element as Record<string, unknown>)['...'], 2)?.[1] : element);
+            }
+            return;
+        }
+        const { _sd: digests = [], ...members } = value as Record<string, unknown>;
+        if (!Array.isArray(digests) || '...' in members) throw new Error('a reserved name');
+        Object.values(members).forEach(walk);
+        const names = new Set(Object.keys(members));
+        for (const digest of digests) {
+            const content = take(digest, 3);
+            if (!content) continue;
+            const name = content[1];
+            if (typeof name !== 'string' || name === '_sd' || name === '...' || names.has(name)) {
+                throw new Error('a claim with a reserved or repeated name');
+            }
+            names.add(name);
+            walk(content[2]);
+        }
+    };
+    walk(payload);
+    if (byDigest.size > 0) throw new Error('a disclosure is not of this credential');
 }
 
 type CborMap = Map<unknown, unknown>;
@@ -89,8 +134,14 @@ async function verifyMdoc(raw: string, now: Date) {
     if (mso.get('digestAlgorithm') !== 'SHA-256') throw new Error('unknown digestAlgorithm');
     const valueDigests = mso.get('valueDigests') as Map<string, CborMap>;
     for (const [namespace, items] of issuerSigned.get('nameSpaces') as Map<string, Tag[]>) {
+        const names = new Set<unknown>();
         for (const item of items) {
-            const id = (cborDecode(item.value as Uint8Array) as CborMap).get('digestID');
+            const content = cborDecode(item.value as Uint8Array) as CborMap;
+            const id = content.get('digestID');
+            // The person would see one of the values, and the verifier both.
+            const name = content.get('elementIdentifier');
+            if (names.has(name)) throw new Error('a repeated element');
+            names.add(name);
             const expected = valueDigests.get(namespace)?.get(id) as Uint8Array | undefined;
             const actual = await sha256(cborEncode(new Tag(bytes(item.value as Uint8Array), 24)));
             if (!expected || base64urlEncode(expected) !== base64urlEncode(actual)) throw new Error('a changed element');
@@ -98,14 +149,18 @@ async function verifyMdoc(raw: string, now: Date) {
     }
     const device = (mso.get('deviceKeyInfo') as CborMap).get('deviceKey') as CborMap;
     const coordinate = (label: number) => base64urlEncode(device.get(label) as Uint8Array);
-    const until = (mso.get('validityInfo') as CborMap).get('validUntil');
-    return { key: { x: coordinate(-2), y: coordinate(-3) }, until: instant(until) };
+    const validity = mso.get('validityInfo') as CborMap;
+    return {
+        key: { x: coordinate(-2), y: coordinate(-3) },
+        until: instant(validity.get('validUntil')),
+        from: instant(validity.get('validFrom')),
+    };
 }
 
 /** cbor-x gives a Date for a date tag, and a Tag or a string for the rest. */
 function instant(value: unknown): number {
     const ms = value instanceof Date ? value.getTime() : Date.parse(String(value instanceof Tag ? value.value : value));
-    if (Number.isNaN(ms)) throw new Error('no validUntil');
+    if (Number.isNaN(ms)) throw new Error('no validUntil or validFrom');
     return ms;
 }
 

@@ -1141,18 +1141,19 @@ async function handlePresentationRequest(uri: string): Promise<void> {
     }
 }
 
-// Leaves out what is expired or revoked: the verifier would refuse it. The
-// check uses what the wallet knows, or a list that takes a moment to read.
+// Leaves out what is expired or revoked: the verifier would refuse it. Only the
+// lists of the credentials that answer the request are read: the other issuers
+// do not learn that the person is sharing something.
 async function planWithUsable(query: DcqlQuery | undefined): Promise<Plan> {
     const held = await getAllCredentials();
-    const statuses = await Promise.all(held.map(c => currentStatus(c)));
-    const usable = held.filter((_, i) => statuses[i] === 'valid' || statuses[i] === 'unknown');
+    const answers = [...(await planPresentation(query, held)).candidates.values()].flat().map(c => c.credential);
+    const statuses = new Map(await Promise.all(answers.map(async c => [c.id, await currentStatus(c)] as const)));
+    const usable = held.filter(c => !['expired', 'revoked', 'suspended'].includes(statuses.get(c.id) ?? ''));
     try {
         return await planPresentation(query, usable);
     } catch (err) {
-        if (!(err instanceof NoMatchError) || usable.length === held.length) throw err;
-        await planPresentation(query, held); // throws when it is not about the status
-        throw new Error('Your credential has expired, or the issuer revoked it. No data was sent.' satisfies Msg);
+        if (!(err instanceof NoMatchError)) throw err;
+        throw new Error('Your credential has expired, or the issuer revoked or suspended it. No data was sent.' satisfies Msg);
     }
 }
 

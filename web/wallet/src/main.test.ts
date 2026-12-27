@@ -7,7 +7,7 @@ import { PENDING_OFFER_KEY, PENDING_PRESENTATION_KEY, PRE_AUTH_GRANT, SESSION_KE
 import { exportPublicJwk } from './crypto';
 import { _resetDbForTest, getAllActivity, getAllCredentials, saveCredential } from './storage';
 import { hide, issuer, sdJwt, signedSdJwt, statusListToken } from './test/credentials';
-import type { DcqlQuery } from './types';
+import type { DcqlQuery, StoredCredential } from './types';
 import { base64urlDecodeJson } from './utils';
 
 let request: Record<string, unknown>;
@@ -126,7 +126,7 @@ describe('a request that the wallet does not answer', () => {
 describe('a credential that can no longer be used', () => {
     const LIST = 'https://issuer.test/list';
     beforeEach(async () => {
-        const token = await statusListToken(await issuer(), LIST, [0, 1]);
+        const token = await statusListToken(await issuer(), LIST, [0, 1, 2]);
         vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
             if (url === LIST) return new Response(token);
             posted(url, init);
@@ -147,13 +147,23 @@ describe('a credential that can no longer be used', () => {
         (document.querySelector('#credentials-list .credential-card') as HTMLElement).click();
         await vi.waitFor(() => { if (!visible('screen-detail')) throw new Error('waiting'); });
         expect((await getAllActivity())).toHaveLength(1);
+        expect((await getAllCredentials()).filter(c => c.revoked)).toHaveLength(1);
     });
 
-    it('is not offered to a verifier', async () => {
-        await saveCredential(inList(1));
+    it.each<[string, () => StoredCredential]>([
+        ['revoked', () => inList(1)], ['suspended', () => inList(2)],
+        ['expired', () => ({ ...inList(0), metadata: { alg: '', issuedAt: null, expiresAt: '2020-01-01T00:00:00Z' } })],
+    ])('is not offered to a verifier when it is %s', async (_, make) => {
+        await saveCredential(make());
         await open(query);
-        expect($('flow-error-msg').textContent).toContain('has expired, or the issuer revoked it');
+        expect($('flow-error-msg').textContent).toContain('has expired, or the issuer revoked or suspended it');
         expect(posted).not.toHaveBeenCalled();
+    });
+
+    it('is offered when its status cannot be known', async () => {
+        await saveCredential(inList(900));
+        await open(query);
+        expect(visible('flow-consent')).toBe(true);
     });
 });
 
