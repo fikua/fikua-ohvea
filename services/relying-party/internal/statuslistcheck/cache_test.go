@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -123,6 +124,45 @@ func TestAnEntryNewerThanTheCopyIsRead(t *testing.T) {
 	}
 }
 
+func TestAListIsNotUsedAfterItsExpiry(t *testing.T) {
+	now := time.Now()
+	exp := float64(now.Add(90 * time.Second).Unix())
+	if until := (tokenClaims{Expiration: &exp}).usableUntil(now); until.Unix() != int64(exp) {
+		t.Errorf("until %v, want the expiry", until)
+	}
+}
+
+// The conformance suite looks for the read in each test.
+func TestCheckValidNowReadsEachTime(t *testing.T) {
+	l := newCountedList(t, []byte{0b01_00}, tokenOpts{})
+	saved := httpClient
+	httpClient = l.client
+	t.Cleanup(func() { httpClient = saved })
+	for want := int32(1); want <= 2; want++ {
+		if err := CheckValidNow(context.Background(), StatusListRef{URI: l.uri}, anySigner); err != nil || l.reads.Load() != want {
+			t.Errorf("%v, %d reads, want %d", err, l.reads.Load(), want)
+		}
+	}
+}
+
+// The address and the entry are unique to a credential, or to the network.
+func TestTheErrorDoesNotTellTheEntry(t *testing.T) {
+	l := newCountedList(t, []byte{0}, tokenOpts{})
+	saved := httpClient
+	httpClient = l.client
+	t.Cleanup(func() { httpClient = saved })
+	check := func() {
+		t.Helper()
+		err := CheckValidNow(context.Background(), StatusListRef{Idx: 48151, URI: l.uri}, anySigner)
+		if err == nil || strings.Contains(err.Error(), "48151") || strings.Contains(err.Error(), l.uri) {
+			t.Errorf("got %v", err)
+		}
+	}
+	check() // out of the list
+	l.set(nil, true)
+	check() // not available
+}
+
 func TestTheCacheHasALimit(t *testing.T) {
 	var c cache
 	now := time.Now()
@@ -135,5 +175,9 @@ func TestTheCacheHasALimit(t *testing.T) {
 	c.keep("large", statusList{raw: make([]byte, maxCachedListSize+1), until: now.Add(time.Hour)}, now)
 	if _, ok := c.lists["large"]; ok {
 		t.Error("a list over the limit was kept")
+	}
+	c.keep("20", statusList{raw: make([]byte, maxCachedListSize+1), until: now.Add(time.Hour)}, now)
+	if _, ok := c.lists["20"]; ok {
+		t.Error("the copy before a list over the limit was kept")
 	}
 }
