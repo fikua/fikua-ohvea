@@ -101,6 +101,19 @@ describe('the claims asked for', () => {
         await expect(only(q('pid', PID, { claims, claim_sets: [['mail', 'name']] }))).rejects.toThrow(NoMatchError);
     });
 
+    it('says that it sends something empty', async () => {
+        const empty = sdJwt(PID, { _sd: [await hide('list', []), await hide('obj', {})] });
+        const found = await only(q('pid', PID, { claims: paths(['list'], ['obj']) }), [empty]);
+        expect(found.disclosures).toHaveLength(2);
+        expect(found.shares.map(s => [s.path[0], s.value])).toEqual([['list', []], ['obj', {}]]);
+    });
+
+    it('uses a digest once', async () => {
+        const digest = await hide('name', 'Ada');
+        const twice = sdJwt(PID, { a: { _sd: [digest] }, b: { _sd: [digest] } });
+        await expect(only(q('pid', PID, { claims: paths(['b', 'name']) }), [twice])).rejects.toThrow(NoMatchError);
+    });
+
     it('does not send a disclosure that the credential does not point to', async () => {
         pid.rawSdJwt += (await hide('given_name', 'Eve'), sdJwt('x', {}).rawSdJwt.split('~')[1]) + '~';
         const found = await only(q('pid', PID, { claims: paths(['given_name']) }));
@@ -119,6 +132,7 @@ describe('an mdoc', () => {
         expect(found.shares.some(isBiometric)).toBe(false);
         await expect(only(query(['family_name']), [mdl])).rejects.toThrow(NoMatchError);
         await expect(only(query([MDL, 'family_name']), [mdl])).rejects.toThrow(NoMatchError);
+        await expect(only(query([NS, 'family_name', 'x']), [mdl])).rejects.toThrow(NoMatchError);
     });
 
     it('knows the photo', async () => {
@@ -162,6 +176,12 @@ describe('several credentials', () => {
         expect(queriesToAnswer(plan, [1, 0])).toEqual(['padro']);
         await expect(planPresentation(query, [])).rejects.toThrow(NoMatchError);
     });
+
+    it('answers nothing when it cannot answer a required set, even if it can answer another', async () => {
+        const credential_sets = [{ options: [['pid']] }, { options: [['gym']] }];
+        await expect(planPresentation({ credentials: [...both, q('gym', 'urn:gym')], credential_sets }, [pid, padro]))
+            .rejects.toMatchObject({ types: ['urn:gym'] });
+    });
 });
 
 describe('trusted_authorities', () => {
@@ -192,6 +212,9 @@ describe('a query that is not well formed', () => {
         ['no credentials', { credentials: [] }],
         ['the same id twice', { credentials: [q('a', PID), q('a', PADRO)] }],
         ['an id with other characters', { credentials: [q('a b', PID)] }],
+        ['no meta', { credentials: [{ id: 'a', format: 'dc+sd-jwt' }] }],
+        ['a type that is not in a list', { credentials: [{ id: 'a', format: 'dc+sd-jwt', meta: { vct_values: PID } }] }],
+        ['an mdoc without its type', { credentials: [{ id: 'a', format: 'mso_mdoc', meta: {} }] }],
         ['no claims', { credentials: [q('a', PID, { claims: [] })] }],
         ['a claim without a path', { credentials: [q('a', PID, { claims: [{ path: [] }] })] }],
         ['claim_sets without claims', { credentials: [q('a', PID, { claim_sets: [['x']] })] }],

@@ -91,7 +91,11 @@ export function select(root: Node, path: Path): Node[] {
 /** Every value that a verifier sees with these disclosures, whether it asked for it or not. */
 export function visibleLeaves(node: Node, disclosures: Set<string>): { path: Path; value: unknown; always: boolean }[] {
     if (!node.around.every(d => disclosures.has(d))) return [];
-    if (!node.children) return [{ path: node.path, value: node.value, always: node.around.length === 0 }];
+    // An empty object or list is also something that the verifier learns.
+    if (!node.children?.size) {
+        const value = node.children ? (node.list ? [] : {}) : node.value;
+        return [{ path: node.path, value, always: node.around.length === 0 }];
+    }
     return [...node.children.values()].flatMap(child => visibleLeaves(child, disclosures));
 }
 
