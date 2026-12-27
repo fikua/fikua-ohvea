@@ -11,6 +11,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/db"
+	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/oauth2"
 )
 
@@ -32,7 +33,11 @@ func TestThePurgeKeepsThePublishedLimits(t *testing.T) {
 
 func TestPurgeInMemory(t *testing.T) { testPurge(t, NewStore()) }
 
-func TestPurgePostgres(t *testing.T) {
+func TestPurgePostgres(t *testing.T) { testPurge(t, NewPostgresStore(testDB(t, db.Schema))) }
+
+// testDB is a database with only schema in it, or skips the test.
+func testDB(t *testing.T, schema string) *sql.DB {
+	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("no TEST_DATABASE_URL")
@@ -41,15 +46,17 @@ func TestPurgePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
 	conn.SetMaxOpenConns(1) // the schema below belongs to this connection
-	for _, q := range []string{`CREATE SCHEMA issuer_purge_test`, `SET search_path TO issuer_purge_test`, db.Schema} {
+	t.Cleanup(func() {
+		_, _ = conn.Exec(`DROP SCHEMA IF EXISTS issuer_test CASCADE`)
+		conn.Close()
+	})
+	for _, q := range []string{`DROP SCHEMA IF EXISTS issuer_test CASCADE`, `CREATE SCHEMA issuer_test`, `SET search_path TO issuer_test`, schema} {
 		if _, err := conn.Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
-	defer func() { _, _ = conn.Exec(`DROP SCHEMA issuer_purge_test CASCADE`) }()
-	testPurge(t, NewPostgresStore(conn))
+	return conn
 }
 
 func testPurge(t *testing.T, s purgeStore) {
@@ -60,9 +67,10 @@ func testPurge(t *testing.T, s purgeStore) {
 		s.UpdateStatus(rec.ID, status)
 		return rec.ID
 	}
+	start := time.Now()
 	issued, offer, failed := create(statusIssued), create(statusOfferCreated), create(statusOfferAccepted)
 	for _, id := range []string{issued, failed} {
-		if _, err := s.AllocateIdx(id); err != nil {
+		if _, err := s.AllocateIdx(id, start.Add(claimset.DefaultValidity)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -81,7 +89,6 @@ func testPurge(t *testing.T, s purgeStore) {
 		}
 	}
 
-	start := time.Now()
 	purgeAt(start)
 	check("at once", data, data, data)
 	purgeAt(start.Add(IssuedDataLimit - purgeInterval))
@@ -89,9 +96,11 @@ func testPurge(t *testing.T, s purgeStore) {
 	purgeAt(start.Add(SubjectDataLimit - purgeInterval/2))
 	check("after the subject data limit", noData, "deleted", noData)
 
-	if _, _, ok := s.FindByRecordID(issued); !ok {
+	if _, ok := s.StatusOf(issued); !ok {
 		t.Error("the issued credential lost its status list entry: it cannot be revoked")
 	}
+	purgeAt(start.Add(claimset.DefaultValidity + time.Minute))
+	check("after the credential expired", "deleted", "deleted", "deleted")
 }
 
 type countingPurger struct {
@@ -103,6 +112,8 @@ func (p countingPurger) PurgeSubjectData(_ context.Context, _, createdBefore tim
 	p.calls <- createdBefore
 	return 1, p.err
 }
+
+func (countingPurger) PurgeExpiredStatuses(context.Context, time.Time) (int64, error) { return 1, nil }
 
 // The first purge runs at the start, and an error does not stop the loop.
 func TestPurgeLoopPurgesAtOnceAndEndsWithItsContext(t *testing.T) {

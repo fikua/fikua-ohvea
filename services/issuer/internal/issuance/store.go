@@ -5,6 +5,7 @@ package issuance
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -35,9 +36,13 @@ type Store struct {
 	byIssuerState map[string]string // issuer_state -> record id
 
 	statusMu      sync.Mutex
-	statusNextIdx int64
-	statusByIdx   map[int64]uint8
-	statusByRecID map[string]int64
+	statusByIdx   map[int64]statusEntry
+	statusByRecID map[string][]int64
+}
+
+type statusEntry struct {
+	status  uint8
+	expires time.Time
 }
 
 // NewStore builds an empty Store.
@@ -45,8 +50,8 @@ func NewStore() *Store {
 	return &Store{
 		records:       make(map[string]Record),
 		byIssuerState: make(map[string]string),
-		statusByIdx:   make(map[int64]uint8),
-		statusByRecID: make(map[string]int64),
+		statusByIdx:   make(map[int64]statusEntry),
+		statusByRecID: make(map[string][]int64),
 	}
 }
 
@@ -199,40 +204,47 @@ func (s *Store) mutate(id string, fn func(*Record)) {
 }
 
 // AllocateIdx implements StatusListStore.
-func (s *Store) AllocateIdx(issuanceRecordID string) (int64, error) {
+func (s *Store) AllocateIdx(issuanceRecordID string, expires time.Time) (int64, error) {
 	s.statusMu.Lock()
 	defer s.statusMu.Unlock()
-	if idx, ok := s.statusByRecID[issuanceRecordID]; ok {
+	status := StatusValid
+	for _, idx := range s.statusByRecID[issuanceRecordID] {
+		status = max(status, s.statusByIdx[idx].status)
+	}
+	for range allocateTries {
+		idx, err := randomIdx()
+		if err != nil {
+			return 0, err
+		}
+		if _, taken := s.statusByIdx[idx]; taken {
+			continue
+		}
+		s.statusByIdx[idx] = statusEntry{status, expires}
+		s.statusByRecID[issuanceRecordID] = append(s.statusByRecID[issuanceRecordID], idx)
 		return idx, nil
 	}
-	idx := s.statusNextIdx
-	s.statusNextIdx++
-	s.statusByIdx[idx] = StatusValid
-	s.statusByRecID[issuanceRecordID] = idx
-	return idx, nil
+	return 0, errStatusListFull
 }
 
 // SetStatus implements StatusListStore.
-func (s *Store) SetStatus(issuanceRecordID string, value uint8) (int64, bool) {
+func (s *Store) SetStatus(issuanceRecordID string, value uint8) bool {
 	s.statusMu.Lock()
 	defer s.statusMu.Unlock()
-	idx, ok := s.statusByRecID[issuanceRecordID]
-	if !ok {
-		return 0, false
+	for _, idx := range s.statusByRecID[issuanceRecordID] {
+		s.statusByIdx[idx] = statusEntry{value, s.statusByIdx[idx].expires}
 	}
-	s.statusByIdx[idx] = value
-	return idx, true
+	return len(s.statusByRecID[issuanceRecordID]) > 0
 }
 
-// FindByRecordID implements StatusListStore.
-func (s *Store) FindByRecordID(issuanceRecordID string) (int64, uint8, bool) {
+// StatusOf implements StatusListStore.
+func (s *Store) StatusOf(issuanceRecordID string) (uint8, bool) {
 	s.statusMu.Lock()
 	defer s.statusMu.Unlock()
-	idx, ok := s.statusByRecID[issuanceRecordID]
-	if !ok {
-		return 0, 0, false
+	var status uint8
+	for _, idx := range s.statusByRecID[issuanceRecordID] {
+		status = max(status, s.statusByIdx[idx].status)
 	}
-	return idx, s.statusByIdx[idx], true
+	return status, len(s.statusByRecID[issuanceRecordID]) > 0
 }
 
 // AllEntries implements StatusListStore.
@@ -240,10 +252,36 @@ func (s *Store) AllEntries() (map[int64]uint8, error) {
 	s.statusMu.Lock()
 	defer s.statusMu.Unlock()
 	out := make(map[int64]uint8, len(s.statusByIdx))
-	for idx, v := range s.statusByIdx {
-		out[idx] = v
+	for idx, e := range s.statusByIdx {
+		out[idx] = e.status
 	}
 	return out, nil
+}
+
+// PurgeExpiredStatuses implements SubjectDataPurger.
+func (s *Store) PurgeExpiredStatuses(_ context.Context, now time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	var purged int64
+	for id, idxs := range s.statusByRecID {
+		kept := slices.DeleteFunc(idxs, func(idx int64) bool {
+			if !s.statusByIdx[idx].expires.Before(now) {
+				return false
+			}
+			delete(s.statusByIdx, idx)
+			purged++
+			return true
+		})
+		s.statusByRecID[id] = kept
+		if len(kept) == 0 {
+			delete(s.statusByRecID, id)
+			delete(s.byIssuerState, s.records[id].IssuerState)
+			delete(s.records, id)
+		}
+	}
+	return purged, nil
 }
 
 // PurgeSubjectData implements SubjectDataPurger.
@@ -261,7 +299,7 @@ func (s *Store) PurgeSubjectData(_ context.Context, issuedBefore, createdBefore 
 			rec.CredentialData = noData
 			s.records[id] = rec
 		}
-		if _, _, hasEntry := s.FindByRecordID(id); old && rec.Status != statusIssued && !hasEntry {
+		if _, hasEntry := s.StatusOf(id); old && rec.Status != statusIssued && !hasEntry {
 			delete(s.records, id)
 			delete(s.byIssuerState, rec.IssuerState)
 		}

@@ -36,9 +36,13 @@ const statusListID = "pid"
 // call) — independent of the token's own longer "ttl"/"exp" claims,
 // which tell relying parties how long *they* may cache it. A revoke
 // invalidates this cache immediately, so real staleness is bounded by
-// min(statusListCacheTTL, time since last revoke). A new index (an issued
-// credential) invalidates it too.
+// min(statusListCacheTTL, time since last revoke). A new credential does not:
+// the list has every index from the start, valid.
 const statusListCacheTTL = 60 * time.Second
+
+// expiredStatusGrace is how long the status of an expired credential stays,
+// for a verifier whose clock is late.
+const expiredStatusGrace = 24 * time.Hour
 
 // subjectPrefix starts the opaque `sub` of an SD-JWT VC.
 const subjectPrefix = "urn:fikua:ohvea:"
@@ -354,15 +358,8 @@ func (s *Service) GetStatusListToken(listID string) (string, error) {
 	if err != nil {
 		return "", oauth2.BadRequest(oauth2.InvalidRequest, "Failed to load status list entries: "+err.Error())
 	}
-	var size int64
-	for idx := range entries {
-		if idx+1 > size {
-			size = idx + 1
-		}
-	}
-
 	listURI := s.baseURL + "/oid4vci/v1/status-list/" + statusListID
-	token, err := statuslist.Build(entries, size, listURI, s.issuerKey)
+	token, err := statuslist.Build(entries, StatusListSize, listURI, s.issuerKey)
 	if err != nil {
 		return "", oauth2.BadRequest(oauth2.InvalidRequest, "Failed to build status list token: "+err.Error())
 	}
@@ -372,7 +369,7 @@ func (s *Service) GetStatusListToken(listID string) (string, error) {
 	return token, nil
 }
 
-// RevokeCredential marks issuanceRecordID's credential INVALID in the
+// RevokeCredential marks every credential of issuanceRecordID INVALID in the
 // status list. Idempotent: revoking an already-revoked credential is a
 // no-op success. Fails if the record doesn't exist, isn't actually
 // issued yet (draft), or has no status-list entry: a short-lived
@@ -388,12 +385,12 @@ func (s *Service) RevokeCredential(issuanceRecordID string) error {
 		return oauth2.BadRequest(oauth2.InvalidRequest, "Only an issued credential can be revoked (current status: "+rec.Status+")")
 	}
 
-	_, _, ok = s.statusList.FindByRecordID(issuanceRecordID)
+	_, ok = s.statusList.StatusOf(issuanceRecordID)
 	if !ok {
 		return oauth2.BadRequest(oauth2.InvalidRequest, "This credential has no status list entry and cannot be revoked (short-lived, or issued before revocation support existed)")
 	}
 
-	if _, ok := s.statusList.SetStatus(issuanceRecordID, StatusInvalid); !ok {
+	if !s.statusList.SetStatus(issuanceRecordID, StatusInvalid) {
 		return oauth2.BadRequest(oauth2.InvalidRequest, "Failed to revoke credential")
 	}
 
@@ -417,14 +414,10 @@ func (s *Service) allocateStatus(def registryclient.Definition, issuanceRecordID
 	if !def.Rulebook.Revocable() {
 		return nil, nil
 	}
-	idx, err := s.statusList.AllocateIdx(issuanceRecordID)
+	idx, err := s.statusList.AllocateIdx(issuanceRecordID, time.Now().Add(claimset.Validity(def)+expiredStatusGrace))
 	if err != nil {
 		return nil, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to allocate status list index: "+err.Error())
 	}
-	// The cached token covers indexes up to the highest at build time: a
-	// new index must rebuild it, or this credential's status would point
-	// past the list served for up to statusListCacheTTL.
-	s.invalidateStatusListToken()
 	return &statusRef{idx, s.baseURL + "/oid4vci/v1/status-list/" + statusListID}, nil
 }
 
