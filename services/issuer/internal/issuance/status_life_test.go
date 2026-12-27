@@ -59,6 +59,7 @@ func onlyRecord(t *testing.T, s *Store) (id string) {
 		t.Fatalf("%d records", len(s.records))
 	}
 	for id = range s.records {
+		break
 	}
 	return id
 }
