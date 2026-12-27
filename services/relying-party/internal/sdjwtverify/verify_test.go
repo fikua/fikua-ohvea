@@ -53,10 +53,10 @@ func presentationWith(t *testing.T, extra map[string]any) string {
 	for name, value := range extra {
 		claims[name] = value
 	}
-	sdJWT := sign(t, issuerKey, jws.X509CertChainKey, &chain, claims) + "~"
+	sdJWT := sign(t, issuerKey, map[string]any{jws.TypeKey: "dc+sd-jwt", jws.X509CertChainKey: &chain}, claims) + "~"
 
 	sum := sha256.Sum256([]byte(sdJWT))
-	return sdJWT + sign(t, holderKey, jws.TypeKey, "kb+jwt", map[string]any{
+	return sdJWT + sign(t, holderKey, map[string]any{jws.TypeKey: "kb+jwt"}, map[string]any{
 		"aud":     testAudience,
 		"nonce":   testNonce,
 		"iat":     time.Now().Unix(),
@@ -82,15 +82,17 @@ func certTemplate() *x509.Certificate {
 	}
 }
 
-func sign(t *testing.T, key *ecdsa.PrivateKey, header string, value any, claims map[string]any) string {
+func sign(t *testing.T, key *ecdsa.PrivateKey, header, claims map[string]any) string {
 	t.Helper()
 	payload, err := json.Marshal(claims)
 	if err != nil {
 		t.Fatal(err)
 	}
 	headers := jws.NewHeaders()
-	if err := headers.Set(header, value); err != nil {
-		t.Fatal(err)
+	for name, value := range header {
+		if err := headers.Set(name, value); err != nil {
+			t.Fatal(err)
+		}
 	}
 	signed, err := jws.Sign(payload, jws.WithKey(jwa.ES256(), key, jws.WithProtectedHeaders(headers)))
 	if err != nil {

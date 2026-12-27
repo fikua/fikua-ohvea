@@ -169,7 +169,7 @@ func (l *Lists) FindProvider(ctx context.Context, listURL string, chain []*x509.
 	if provider, ok := findProvider(l.testProviders, chain, now); ok {
 		return provider, nil
 	}
-	doc := l.list(listURL)
+	doc := documentAt(&l.mu, l.lists, listURL)
 	current, err := doc.get(now, func() (list, error) { return l.fetchList(ctx, listURL, doc.value) })
 	if err == nil && !now.Before(current.nextUpdate) {
 		err = fmt.Errorf("it expired on %s", current.nextUpdate.Format(time.RFC3339))
@@ -183,13 +183,14 @@ func (l *Lists) FindProvider(ctx context.Context, listURL string, chain []*x509.
 	return Provider{}, ErrNotTrusted
 }
 
-func (l *Lists) list(listURL string) *document[list] {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	doc, ok := l.lists[listURL]
+// documentAt returns the document of url in docs, a new one the first time.
+func documentAt[T any](mu *sync.Mutex, docs map[string]*document[T], url string) *document[T] {
+	mu.Lock()
+	defer mu.Unlock()
+	doc, ok := docs[url]
 	if !ok {
-		doc = &document[list]{}
-		l.lists[listURL] = doc
+		doc = &document[T]{}
+		docs[url] = doc
 	}
 	return doc
 }
@@ -205,6 +206,12 @@ type document[T any] struct {
 }
 
 func (d *document[T]) get(now time.Time, fetch func() (T, error)) (T, error) {
+	return d.getUntil(now, fetch, nil)
+}
+
+// getUntil is get for a document with an end: it is downloaded again then,
+// also when that is before refreshAfter. A nil end is no end.
+func (d *document[T]) getUntil(now time.Time, fetch func() (T, error), end func(T) time.Time) (T, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if !now.Before(d.next) {
@@ -212,6 +219,9 @@ func (d *document[T]) get(now time.Time, fetch func() (T, error)) (T, error) {
 		d.err = err
 		if err == nil {
 			d.value, d.ok, d.next = value, true, now.Add(refreshAfter)
+			if end != nil && end(value).Before(d.next) {
+				d.next = end(value)
+			}
 		} else if !errors.Is(err, context.Canceled) {
 			// A caller that went away says nothing about the server.
 			d.next = now.Add(retryAfter)

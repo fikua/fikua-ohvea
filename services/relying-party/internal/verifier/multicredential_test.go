@@ -4,10 +4,12 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"errors"
 	"testing"
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
 
+	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 )
 
@@ -128,5 +130,27 @@ func TestVerifyCrossCredentialBindingSingleCredentialPasses(t *testing.T) {
 	err := verifyCrossCredentialBinding(map[string]jwk.Key{"pid": mustJWK(t)})
 	if err != nil {
 		t.Fatalf("a single credential has nothing to compare against, should pass: %v", err)
+	}
+}
+
+func TestCreateSessionClaimNames(t *testing.T) {
+	request := func(format, claim string) error {
+		_, err := newTestService(t).CreateSession(CreateSessionRequest{Credentials: []CredentialRequest{
+			{ID: "c", CredentialType: "urn:test", Format: format, Claims: []string{claim}},
+		}})
+		return err
+	}
+	for _, claim := range []string{"", ".", "address.", ".locality", "address..locality"} {
+		var refused *oauth2.Exception
+		if err := request(FormatSDJWTVC, claim); !errors.As(err, &refused) || refused.HTTPStatus != 400 {
+			t.Errorf("claim %q: got %v, want a 400", claim, err)
+		}
+	}
+	if err := request(FormatSDJWTVC, "address.geo.lat"); err != nil {
+		t.Error(err)
+	}
+	// An mdoc element name is not a path.
+	if err := request(FormatMsoMdoc, "a..b"); err != nil {
+		t.Error(err)
 	}
 }

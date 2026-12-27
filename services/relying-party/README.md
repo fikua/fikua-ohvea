@@ -63,6 +63,9 @@ and browsable in the Ohvea explorer (`ohvea-explorer.fikua.com`).
 
 ### Checks on an SD-JWT VC
 
+- **Requested claims.** A claim inside an object is requested with dots: `address.locality`. The result has the same structure as the credential: `{"address": {"locality": "…"}}`. A requested claim that is always visible is in the result too. A claim that nobody requested is accepted, but never leaves the Verifier. A presentation without a requested claim is refused, and the answer names it. An object or an array that comes empty counts as missing.
+- **Structure (RFC 9901 §7.1).** Refused: a disclosure that the issuer did not sign, a claim or a digest that repeats, a reserved name (`_sd`, `...`), a claim that must always be visible (such as `exp` or `status`) in a disclosure, a `typ` other than `dc+sd-jwt` or `kb+jwt`, and an `_sd_alg` other than `sha-256`.
+- **Issuer certificate.** Refused when its CA revoked it, or when its revocation list cannot be consulted. See [`docs/issuer-trust-validation.md`](docs/issuer-trust-validation.md).
 - **Validity period.** A credential with a past `exp` or a future `nbf` is refused. The clock skew is 5 minutes, the same as for an mdoc. Both claims are optional.
 - **Status list.** The Verifier downloads the status list that the credential names, also when the presentation is not valid (HAIP §7), and refuses a status that is not `VALID`. The download has these limits:
   - The URI must be `https`, and the host must have a public address. The Verifier checks the address when it connects, and again on each redirect (3 at most). A status list on `localhost` or on a private network is refused, so a conformance suite that runs locally does not work with this check.

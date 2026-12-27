@@ -191,6 +191,13 @@ func (r releasedClaims) from(disclosed map[string]any) map[string]any {
 	for _, name := range r.names {
 		if v, ok := disclosed[name]; ok {
 			out[name] = v
+			continue
+		}
+		// "address.locality": the Verifier returns the object with only the
+		// members that were asked for.
+		object, _, _ := strings.Cut(name, ".")
+		if v, ok := disclosed[object]; ok {
+			out[object] = v
 		}
 	}
 	return out

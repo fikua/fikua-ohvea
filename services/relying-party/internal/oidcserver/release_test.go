@@ -2,6 +2,8 @@ package oidcserver
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/zitadel/oidc/v3/pkg/oidc"
@@ -37,5 +39,33 @@ func TestIDTokenCarriesOnlyReleasedClaims(t *testing.T) {
 	_ = s.SetUserinfoFromRequest(context.Background(), plain, &authRequest{subject: "pseudonym-2"}, []string{"openid"})
 	if plain.Subject != "pseudonym-2" || len(plain.Claims) != 0 {
 		t.Fatalf("without release: %+v", plain)
+	}
+}
+
+// A claim inside an object reaches the ID Token inside that object.
+func TestIDTokenCarriesAReleasedNestedClaim(t *testing.T) {
+	address := map[string]any{"locality": "Girona"}
+	released := (releasedClaims{enabled: true, names: []string{"address.locality"}}).
+		from(map[string]any{"address": address, "family_name": "Mustermann"})
+	if want := map[string]any{"address": address}; !reflect.DeepEqual(released, want) {
+		t.Fatalf("released %v, want %v", released, want)
+	}
+
+	info := &oidc.UserInfo{}
+	if err := (&Storage{}).SetUserinfoFromRequest(context.Background(), info, &authRequest{subject: "p", claims: released}, []string{"openid"}); err != nil {
+		t.Fatal(err)
+	}
+	idToken := &oidc.IDTokenClaims{}
+	idToken.SetUserInfo(info)
+	raw, err := json.Marshal(idToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got["address"], address) {
+		t.Errorf("address in the ID Token = %v, want %v", got["address"], address)
 	}
 }
