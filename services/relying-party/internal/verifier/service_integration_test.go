@@ -8,7 +8,10 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"math/big"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -532,6 +535,24 @@ func TestHandleResponseWithoutStatus(t *testing.T) {
 	}
 	if result := presentPIDValidFor(t, svc, issuer, nil, 24*time.Hour+time.Second); result.Status != StatusError || !strings.Contains(result.ErrorDescription, "no status") {
 		t.Errorf("more than 24 hours: %+v", result)
+	}
+}
+
+// The issuers of the conformance tests do not have to give a status.
+func TestAnIssuerOfTheConformanceTestsNeedsNoStatus(t *testing.T) {
+	suite := newTestIssuerKey(t)
+	file := filepath.Join(t.TempDir(), "suite.pem")
+	if err := os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: suite.leafDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lists, err := trust.New(trust.Config{TestProvidersFile: file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newTestService(t)
+	svc.issuers = lists
+	if result := presentPIDValidFor(t, svc, suite, nil, 48*time.Hour); result.Status != StatusSuccess {
+		t.Errorf("got %+v", result)
 	}
 }
 

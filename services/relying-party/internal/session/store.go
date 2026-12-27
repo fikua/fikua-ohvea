@@ -68,8 +68,8 @@ type VerificationSession struct {
 	// device (a QR code), and the outcome counts as soon as it arrives.
 	RedirectURI string
 	// ResponseCode is the secret that comes back with the person (OID4VP
-	// §14.2). Only the answer to an accepted presentation has it. Empty once
-	// it is used.
+	// §14.2). It is made when a presentation is accepted, and only that answer
+	// has it. Empty before, and once it is used.
 	ResponseCode string
 	// Returned: the person came back to the browser that started the session.
 	Returned bool
@@ -254,13 +254,30 @@ func (s *Store) findVerificationLocked(sessionID string) (VerificationSession, b
 func (s *Store) ConfirmReturn(sessionID, code string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v, ok := s.findVerificationPointerLocked(sessionID)
-	if !ok || v.Status != "verified" || v.ResponseCode == "" ||
-		subtle.ConstantTimeCompare([]byte(v.ResponseCode), []byte(code)) != 1 {
-		return false
+	v, ok := s.returnedLocked(sessionID, code)
+	if ok {
+		v.ResponseCode, v.Returned = "", true
 	}
-	v.ResponseCode, v.Returned = "", true
-	return true
+	return ok
+}
+
+// RefuseReturn deletes a verified session when code is its response code: the
+// person came back to the wrong browser.
+func (s *Store) RefuseReturn(sessionID, code string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.returnedLocked(sessionID, code)
+	if ok {
+		s.deleteVerificationLocked(v)
+	}
+	return ok
+}
+
+// returnedLocked returns the session when code is its response code.
+func (s *Store) returnedLocked(sessionID, code string) (*VerificationSession, bool) {
+	v, ok := s.findVerificationPointerLocked(sessionID)
+	return v, ok && v.Status == "verified" && v.ResponseCode != "" &&
+		subtle.ConstantTimeCompare([]byte(v.ResponseCode), []byte(code)) == 1
 }
 
 // DeleteVerification deletes a session before its time.
@@ -305,7 +322,9 @@ func (s *Store) UpdateVerificationStatus(sessionID, status string) {
 // DCQLCredentialQuery.ID.
 // subjectID is only meaningful (non-empty) on a "verified" status — see
 // VerificationSession.SubjectID's doc comment.
-func (s *Store) UpdateVerificationResult(sessionID, status string, claims map[string]map[string]any, subjectID, verifyErr string) {
+// It returns the response code of this presentation, when the person has to
+// come back with one.
+func (s *Store) UpdateVerificationResult(sessionID, status string, claims map[string]map[string]any, subjectID, verifyErr string) (responseCode string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v, ok := s.findVerificationPointerLocked(sessionID); ok {
@@ -313,7 +332,12 @@ func (s *Store) UpdateVerificationResult(sessionID, status string, claims map[st
 		v.VerifiedClaims = claims
 		v.SubjectID = subjectID
 		v.Error = verifyErr
+		if status == "verified" && v.RedirectURI != "" {
+			responseCode = RandomToken(32)
+		}
+		v.ResponseCode, v.Returned = responseCode, false
 	}
+	return responseCode
 }
 
 // findVerificationPointerLocked returns the stored session itself (not a

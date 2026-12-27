@@ -184,8 +184,17 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 
 	for _, credential := range req.Credentials {
 		for _, name := range credential.Claims {
-			if !IsMdocFormat(credential.Format) && slices.Contains(strings.Split(name, "."), "") {
+			if IsMdocFormat(credential.Format) {
+				continue
+			}
+			path := strings.Split(name, ".")
+			if slices.Contains(path, "") {
 				return CreateSessionResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "A requested claim has an empty name")
+			}
+			if path[0] == "cnf" || path[0] == "status" {
+				// The key of the holder and the entry in the status list are
+				// unique to the credential, and say nothing of the person.
+				return CreateSessionResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "The claim "+path[0]+" is for this verifier only")
 			}
 		}
 		if err := checkAuthoritiesQuery(credential.TrustedAuthorities); err != nil {
@@ -197,13 +206,11 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 		return CreateSessionResult{}, err
 	}
 
-	responseCode := ""
 	if req.RedirectURI != "" {
 		// The bridge builds its own address; a client of the API sends it.
 		if err := checkRedirectURI(req.RedirectURI); err != nil && !req.Internal {
 			return CreateSessionResult{}, err
 		}
-		responseCode = session.RandomToken(32)
 	}
 
 	sessionID := session.RandomToken(16)
@@ -269,7 +276,6 @@ func (s *Service) CreateSession(req CreateSessionRequest) (CreateSessionResult, 
 		SamePerson:    req.SamePerson,
 		ResultToken:   resultToken,
 		RedirectURI:   req.RedirectURI,
-		ResponseCode:  responseCode,
 		Status:        "pending",
 	})
 
@@ -428,7 +434,7 @@ func (s *Service) HandleResponse(ctx context.Context, req ResponseRequest) (Resu
 		return errorResult("invalid_presentation", err.Error()), v, nil
 	}
 
-	s.sessions.UpdateVerificationResult(v.SessionID, "verified", claims, session.RandomToken(16), "")
+	v.ResponseCode = s.sessions.UpdateVerificationResult(v.SessionID, "verified", claims, session.RandomToken(16), "")
 	return successResult(v, claims), v, nil
 }
 
@@ -773,6 +779,12 @@ func (s *Service) ConfirmClientReturn(sessionID, resultToken, code string) {
 // ConfirmReturn is ConfirmClientReturn for the bridge, in process.
 func (s *Service) ConfirmReturn(sessionID, code string) bool {
 	return s.sessions.ConfirmReturn(sessionID, code)
+}
+
+// RefuseReturn deletes the session when code is the right one, because the
+// person came back to the wrong browser.
+func (s *Service) RefuseReturn(sessionID, code string) bool {
+	return s.sessions.RefuseReturn(sessionID, code)
 }
 
 // Discard deletes a session whose outcome was delivered: nothing of the person

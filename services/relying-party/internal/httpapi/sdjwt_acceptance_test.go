@@ -861,9 +861,15 @@ credential_scopes:
 	}
 	api.mux.Handle("GET "+oidcserver.LoginPath, bridge.Login)
 	api.mux.Handle(oidcserver.BasePath+"/", http.StripPrefix(oidcserver.BasePath, bridge.Provider))
+	var cookies []*http.Cookie // of the one browser of this test (#115)
 	follow := func(target string, wantStatus int) *httptest.ResponseRecorder {
 		t.Helper()
-		rec := api.do(httptest.NewRequest(http.MethodGet, target, nil))
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		for _, cookie := range cookies {
+			req.AddCookie(cookie)
+		}
+		rec := api.do(req)
+		cookies = append(cookies, rec.Result().Cookies()...)
 		if rec.Code != wantStatus {
 			t.Fatalf("GET %s = %d %s, want %d", target, rec.Code, rec.Body, wantStatus)
 		}
@@ -900,15 +906,7 @@ credential_scopes:
 
 	// The wallet sends the person back to the same browser (#115), which
 	// finishes the login, and the client redeems the code.
-	returned := httptest.NewRequest(http.MethodGet, answer.RedirectURI, nil)
-	for _, cookie := range page.Result().Cookies() {
-		returned.AddCookie(cookie)
-	}
-	done := api.do(returned)
-	if done.Code != http.StatusSeeOther {
-		t.Fatalf("the return of the person = %d %s, want 303", done.Code, done.Body)
-	}
-	callback := done.Header().Get("Location")
+	callback := follow(answer.RedirectURI, http.StatusSeeOther).Header().Get("Location")
 	back, err := url.Parse(follow(callback, http.StatusFound).Header().Get("Location"))
 	if err != nil {
 		t.Fatal(err)

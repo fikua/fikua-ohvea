@@ -79,8 +79,8 @@ func newTestBridge(t *testing.T) *testBridge {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+LoginPath, login.ServeHTTP)
-	mux.Handle(BasePath+"/", http.StripPrefix(BasePath, provider))
-	lis.Config.Handler = mux
+	mux.Handle(BasePath+"/", http.StripPrefix(BasePath, BindBrowser(provider)))
+	lis.Config.Handler = &oneBrowser{server: mux}
 	lis.Start()
 	t.Cleanup(lis.Close)
 

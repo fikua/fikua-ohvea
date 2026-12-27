@@ -2,13 +2,11 @@ package oidcserver
 
 import (
 	"context"
-	"crypto/subtle"
 	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"rsc.io/qr"
 
@@ -91,9 +89,16 @@ func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing id", http.StatusBadRequest)
 		return
 	}
+	defer h.storage.internalStore().lockLoginPage(authRequestID)()
 	ar, ok := h.storage.internalStore().getAuthRequest(authRequestID)
 	if !ok {
 		http.Error(w, "unknown or expired login request", http.StatusNotFound)
+		return
+	}
+	code := r.URL.Query().Get("response_code")
+	if !ar.startedIn(r) {
+		h.refuseReturn(ar.id, code)
+		renderLoginPage(w, http.StatusForbidden, loginView{Error: "This sign-in was started in another browser. Start it again in the browser where you want to enter."})
 		return
 	}
 	if ar.Done() {
@@ -124,12 +129,15 @@ func (h *LoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if code := r.URL.Query().Get("response_code"); code != "" && !h.confirmReturn(r, ar, code) {
-		renderLoginPage(w, http.StatusForbidden, loginView{Error: "The wallet came back to another browser, or the answer was already used. Start the sign-in again in the browser where you want to enter."})
-		return
+	if code != "" {
+		sessionID, _ := h.storage.internalStore().getSameDevice(ar.id)
+		if !h.verifier.ConfirmReturn(sessionID, code) {
+			renderLoginPage(w, http.StatusForbidden, loginView{Error: "The answer of the wallet is not of this sign-in, or was already used. Start the sign-in again."})
+			return
+		}
 	}
 
-	sessions, err := h.sessionsFor(w, ar, client, credentialScope)
+	sessions, err := h.sessionsFor(ar, client, credentialScope)
 	if err != nil {
 		http.Error(w, "failed to start verification: "+err.Error(), http.StatusBadGateway)
 		return
@@ -214,15 +222,11 @@ type loginSessions struct {
 	crossDevice string
 }
 
-// sessionsFor returns the sessions of a login. The first load of the page
-// starts them, and gives the browser the cookie that proves the return.
-func (h *LoginHandler) sessionsFor(w http.ResponseWriter, ar *authRequest, client oidcclients.Client, scope oidcclients.CredentialScope) (loginSessions, error) {
+// sessionsFor returns the sessions of a login, and starts the ones that are
+// missing: both on the first load of the page, and the one of this device again
+// after a refused return. The caller holds the page of the login.
+func (h *LoginHandler) sessionsFor(ar *authRequest, client oidcclients.Client, scope oidcclients.CredentialScope) (loginSessions, error) {
 	store := h.storage.internalStore()
-	if started, ok := store.getSameDevice(ar.id); ok {
-		crossDevice, _ := store.getVerificationSession(ar.id)
-		return loginSessions{sameDevice: started.sessionID, crossDevice: crossDevice}, nil
-	}
-
 	req := verifier.CreateSessionRequest{
 		Credentials: []verifier.CredentialRequest{{
 			ID:             requestedCredentialID,
@@ -232,52 +236,36 @@ func (h *LoginHandler) sessionsFor(w http.ResponseWriter, ar *authRequest, clien
 		Internal: true,
 	}
 	var sessions loginSessions
-	if !client.SameDeviceOnly {
-		crossDevice, err := h.verifier.CreateSession(req)
+	var ok bool
+	if sessions.crossDevice, ok = store.getVerificationSession(ar.id); !ok && !client.SameDeviceOnly {
+		created, err := h.verifier.CreateSession(req)
 		if err != nil {
 			return loginSessions{}, err
 		}
-		sessions.crossDevice = crossDevice.SessionID
-		store.linkVerificationSession(ar.id, crossDevice.SessionID)
+		sessions.crossDevice = created.SessionID
+		store.linkVerificationSession(ar.id, created.SessionID)
 	}
-
-	origin := strings.TrimSuffix(h.issuer, BasePath)
-	req.RedirectURI = origin + LoginPath + "?" + url.Values{"id": {ar.id}}.Encode()
-	sameDevice, err := h.verifier.CreateSession(req)
-	if err != nil {
-		return loginSessions{}, err
+	if sessions.sameDevice, ok = store.getSameDevice(ar.id); !ok {
+		origin := strings.TrimSuffix(h.issuer, BasePath)
+		req.RedirectURI = origin + LoginPath + "?" + url.Values{"id": {ar.id}}.Encode()
+		created, err := h.verifier.CreateSession(req)
+		if err != nil {
+			return loginSessions{}, err
+		}
+		sessions.sameDevice = created.SessionID
+		store.linkSameDevice(ar.id, created.SessionID)
 	}
-	sessions.sameDevice = sameDevice.SessionID
-	browserKey := randomToken(32)
-	store.linkSameDevice(ar.id, sameDeviceLogin{sessionID: sameDevice.SessionID, browserKey: browserKey})
-	http.SetCookie(w, &http.Cookie{
-		Name: browserCookie(ar.id), Value: browserKey, Path: LoginPath,
-		MaxAge: int(authRequestTTL.Seconds()), HttpOnly: true,
-		Secure: true, // also on http://localhost, which browsers trust (not Safari)
-		// Lax: the wallet's page sends the person back with a link.
-		SameSite: http.SameSiteLaxMode,
-	})
 	return sessions, nil
 }
 
-// browserCookie is a name for each login: two can be open in one browser.
-func browserCookie(authRequestID string) string { return "ohvea_login_" + authRequestID }
-
-// confirmReturn accepts the return of the person after a presentation on the
-// same device: the browser that started the login, with the code that only the
-// wallet got. The right code in another browser is a presentation that somebody
-// else asked for: it is deleted (HAIP §5.1).
-func (h *LoginHandler) confirmReturn(r *http.Request, ar *authRequest, code string) bool {
-	login, ok := h.storage.internalStore().getSameDevice(ar.id)
-	if !ok || !h.verifier.ConfirmReturn(login.sessionID, code) {
-		return false
+// refuseReturn deletes a presentation that came back to a browser that did not
+// start the login, when code proves that there is one: somebody else asked the
+// person for it (HAIP §5.1). The next load of the page starts another session.
+func (h *LoginHandler) refuseReturn(authRequestID, code string) {
+	store := h.storage.internalStore()
+	if sessionID, ok := store.getSameDevice(authRequestID); ok && h.verifier.RefuseReturn(sessionID, code) {
+		store.linkSameDevice(authRequestID, "")
 	}
-	cookie, err := r.Cookie(browserCookie(ar.id))
-	if err != nil || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(login.browserKey)) != 1 {
-		h.verifier.Discard(login.sessionID)
-		return false
-	}
-	return true
 }
 
 // resolveAny completes the login with the first of its sessions that is
@@ -316,16 +304,8 @@ const (
 // presentation is verified, it completes the AuthRequest: it sets the
 // subject from SubjectID. errMsg is set for loginFailed.
 func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string, release releasedClaims) (state loginState, errMsg string) {
-	if ar.Done() {
-		return loginDone, ""
-	}
 	v, found := h.verifier.Session(verificationSessionID)
 	if !found {
-		// Another load of the page can complete the login, and delete the
-		// session, between the two reads.
-		if ar.Done() {
-			return loginDone, ""
-		}
 		return loginPending, ""
 	}
 	if v.AwaitsReturn() {
@@ -338,9 +318,7 @@ func (h *LoginHandler) resolve(ar *authRequest, verificationSessionID string, re
 			// presentation. An ID Token with no subject is not acceptable.
 			return loginFailed, "verification succeeded but produced no subject identifier"
 		}
-		ar.claims = release.from(v.VerifiedClaims[requestedCredentialID])
-		ar.subject = v.SubjectID
-		ar.doneAt = time.Now()
+		h.storage.internalStore().completeAuthRequest(ar.id, v.SubjectID, release.from(v.VerifiedClaims[requestedCredentialID]))
 		return loginDone, ""
 	case "failed":
 		return loginFailed, v.Error

@@ -35,11 +35,7 @@ func TestLoginServeHTTPAlreadyDoneRedirects(t *testing.T) {
 	b := newTestBridge(t)
 	authRequestID, _ := startAuthorize(t, b)
 
-	ar, ok := b.storage.internalStore().getAuthRequest(authRequestID)
-	if !ok {
-		t.Fatal("expected the AuthRequest to exist")
-	}
-	ar.subject = "already-done-subject"
+	b.storage.internalStore().completeAuthRequest(authRequestID, "already-done-subject", nil)
 
 	resp, err := noRedirectClient().Get(b.srv.URL + LoginPath + "?id=" + authRequestID)
 	if err != nil {

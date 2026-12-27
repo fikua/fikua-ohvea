@@ -2,7 +2,9 @@ package oidcserver
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"sync"
 	"testing"
 	"testing/synctest"
 )
@@ -29,4 +31,23 @@ func TestLoginDeletesTheVerificationSessionWhenItReadsIt(t *testing.T) {
 		b.get(t, loginURL, http.StatusFound)
 		b.redeem(t, code)
 	})
+}
+
+// The page reloads itself, and a person can have it in two tabs: each load ends
+// the login, with one session. The race detector looks at the rest.
+func TestLoadsOfTheLoginPageAtTheSameTime(t *testing.T) {
+	b := newRetentionBridge(t)
+	loginURL := b.start(t)
+	b.present(t, loginURL)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			rec := httptest.NewRecorder()
+			b.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, loginURL, nil))
+			if rec.Code != http.StatusSeeOther && rec.Code != http.StatusFound {
+				t.Errorf("a load of the page = %d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+	wg.Wait()
 }
