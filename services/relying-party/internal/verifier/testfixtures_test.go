@@ -94,6 +94,7 @@ type sdJWTPresentationOpts struct {
 	badKBJWTNonce string
 	skipKBJWT     bool
 	status        map[string]any // the issuer JWT's status claim, if set
+	validFor      time.Duration  // empty: one hour
 	tamperClaim   string         // if set, this claim's disclosure is dropped from the presentation after signing, without removing it from _sd
 }
 
@@ -129,10 +130,13 @@ func buildSDJWTPresentation(t *testing.T, issuer testIssuerKey, opts sdJWTPresen
 	}
 
 	now := time.Now()
+	if opts.validFor == 0 {
+		opts.validFor = time.Hour
+	}
 	builder := jwt.NewBuilder().
 		Issuer("https://test-issuer.example").
 		IssuedAt(now).
-		Expiration(now.Add(time.Hour)).
+		Expiration(now.Add(opts.validFor)).
 		Claim("vct", opts.vct)
 	if len(sdDigests) > 0 {
 		builder = builder.Claim("_sd", sdDigests).Claim("_sd_alg", "sha-256")

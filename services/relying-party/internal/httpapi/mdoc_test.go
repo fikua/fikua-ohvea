@@ -137,7 +137,7 @@ func (c mdocCard) presentation(t *testing.T, request sdjwtAccRequest, responseUR
 		"version": "1.0", "digestAlgorithm": "SHA-256", "docType": c.docType,
 		"valueDigests":  map[string]any{c.namespace: digests},
 		"deviceKeyInfo": map[string]any{"deviceKey": map[int]any{1: 2, -1: 1, -2: point[1:33], -3: point[33:]}},
-		"validityInfo":  map[string]any{"signed": date(-24 * time.Hour), "validFrom": date(-24 * time.Hour), "validUntil": date(c.validFor)},
+		"validityInfo":  map[string]any{"signed": date(-time.Hour), "validFrom": date(-time.Hour), "validUntil": date(c.validFor)},
 	}
 	for name, value := range c.mso {
 		mso[name] = value
@@ -293,8 +293,9 @@ func TestMdocIsRefused(t *testing.T) {
 		"a status list out of reach": {func(c *mdocCard) {
 			c.mso = map[string]any{"status": map[string]any{"status_list": map[string]any{"idx": 7, "uri": "https://127.0.0.1/list"}}}
 		}, "status list"},
-		"expired ten minutes ago": {func(c *mdocCard) { c.validFor = -10 * time.Minute }, "expired"},
-		"signed for another type": {func(c *mdocCard) { c.mso = map[string]any{"docType": mdlDocType} }, "docType"},
+		"no status, for more than a day": {func(c *mdocCard) { c.validFor = 24 * time.Hour }, "no status"},
+		"expired ten minutes ago":        {func(c *mdocCard) { c.validFor = -10 * time.Minute }, "expired"},
+		"signed for another type":        {func(c *mdocCard) { c.mso = map[string]any{"docType": mdlDocType} }, "docType"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			card := newMdocCard(t)

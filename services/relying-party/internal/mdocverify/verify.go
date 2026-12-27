@@ -52,6 +52,9 @@ type Result struct {
 	// Status is the status of the MSO, with the reference to its status list,
 	// or nil when the issuer gave none.
 	Status map[string]any
+	// ShortLived is true when the issuer signed a validity of 24 hours or less,
+	// from validFrom to validUntil (ARF 3.0 VCR_01).
+	ShortLived bool
 }
 
 // Select returns the elements of the paths ([namespace, element]) by the name
@@ -121,7 +124,8 @@ func Verify(vpToken, expectedDocType, clientID, nonce string, encJWKThumbprint [
 	if err != nil {
 		return Result{}, err
 	}
-	if err := verifyValidity(mso); err != nil {
+	validity, err := verifyValidity(mso)
+	if err != nil {
 		return Result{}, err
 	}
 	deviceKey, err := deviceKeyFromMSO(mso)
@@ -131,7 +135,7 @@ func Verify(vpToken, expectedDocType, clientID, nonce string, encJWKThumbprint [
 	if err := verifyDeviceSignature(deviceSigned, deviceKey, docType, clientID, nonce, encJWKThumbprint, responseURI); err != nil {
 		return Result{}, err
 	}
-	result := Result{Claims: claims, DeviceKey: deviceKey}
+	result := Result{Claims: claims, DeviceKey: deviceKey, ShortLived: validity <= 24*time.Hour}
 	if _, ok := mso["status"]; ok {
 		if result.Status, err = requireMap(mso, "status", "MSO status"); err != nil {
 			return Result{}, err
@@ -342,32 +346,32 @@ func lookupDigest(nsDigests map[any]any, digestID int64) ([]byte, error) {
 	return nil, fmt.Errorf("not found")
 }
 
-func verifyValidity(mso map[string]any) error {
+func verifyValidity(mso map[string]any) (time.Duration, error) {
 	validity, err := requireMap(mso, "validityInfo", "MSO missing validityInfo")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	// Both are mandatory (ISO/IEC 18013-5 §9.1.2.4): without them, nothing
 	// says that the credential is valid today.
 	now := time.Now()
 	validFrom, err := parseTdate(validity["validFrom"])
 	if err != nil {
-		return err
+		return 0, err
 	}
 	validUntil, err := parseTdate(validity["validUntil"])
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if validFrom.IsZero() || validUntil.IsZero() {
-		return failf("MSO validityInfo has no validFrom or no validUntil")
+		return 0, failf("MSO validityInfo has no validFrom or no validUntil")
 	}
 	if now.Add(validitySkew).Before(validFrom) {
-		return failf("credential is not yet valid (validFrom %s)", validFrom.Format(time.RFC3339))
+		return 0, failf("credential is not yet valid (validFrom %s)", validFrom.Format(time.RFC3339))
 	}
 	if now.Add(-validitySkew).After(validUntil) {
-		return failf("credential is expired (validUntil %s)", validUntil.Format(time.RFC3339))
+		return 0, failf("credential is expired (validUntil %s)", validUntil.Format(time.RFC3339))
 	}
-	return nil
+	return validUntil.Sub(validFrom), nil
 }
 
 // verifyDeviceSignature checks the holder's signature over the

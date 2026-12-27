@@ -67,7 +67,10 @@ and browsable in the Ohvea explorer (`ohvea-explorer.fikua.com`).
 - **Structure (RFC 9901 §7.1).** Refused: a disclosure that the issuer did not sign, a claim or a digest that repeats, a reserved name (`_sd`, `...`), a claim that must always be visible (such as `exp` or `status`) in a disclosure, a `typ` other than `dc+sd-jwt` or `kb+jwt`, and an `_sd_alg` other than `sha-256`.
 - **Issuer certificate.** Refused when its CA revoked it, or when its revocation list cannot be consulted. See [`docs/issuer-trust-validation.md`](docs/issuer-trust-validation.md).
 - **Validity period.** A credential with a past `exp` or a future `nbf` is refused. The clock skew is 5 minutes, the same as for an mdoc. Both claims are optional.
-- **Status list.** The Verifier downloads the status list that the credential names, also when the presentation is not valid (HAIP §7), and refuses a status that is not `VALID`. The download has these limits:
+- **Status list.** The Verifier checks the status list that the credential names, also when the presentation is not valid (HAIP §7), and refuses a status that is not `VALID`.
+  - **How long a revoked credential is still accepted: 5 minutes at most.** The Verifier keeps a verified list in memory until its `ttl`, its `exp` or 5 minutes, what comes first (ARF 3.0 VCR_15). It keeps 16 lists of up to 1 MiB; a longer list is downloaded each time. For the issuers of `FIKUA_TEST_ISSUERS_FILE` it downloads the list each time.
+  - **Without reliable status (ARF 3.0 VCR_13, VCR_14).** Accepted: a credential with no status that is valid for 24 hours or less, because it expires before a revocation would arrive. Refused: one with no status that is valid for longer, a list that cannot be downloaded or checked, and any mechanism that is not a status list. The risk: while the list of an issuer is not available, its credentials are refused. It is preferred to accepting a revoked one.
+- **Status list download.** It has these limits:
   - The URI must be `https`, and the host must have a public address. The Verifier checks the address when it connects, and again on each redirect (3 at most). A status list on `localhost` or on a private network is refused, so a conformance suite that runs locally does not work with this check.
   - The response can have 4 MiB, and the decompressed list 16 MiB.
 

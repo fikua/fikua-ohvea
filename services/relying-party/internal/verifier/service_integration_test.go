@@ -467,6 +467,11 @@ func (f *fakeIssuers) FindIssuer(_ context.Context, credentialType string, chain
 // presentPID answers a new PID session with a credential of issuer.
 func presentPID(t *testing.T, svc *Service, issuer testIssuerKey, status map[string]any) Result {
 	t.Helper()
+	return presentPIDValidFor(t, svc, issuer, status, time.Hour)
+}
+
+func presentPIDValidFor(t *testing.T, svc *Service, issuer testIssuerKey, status map[string]any, validFor time.Duration) Result {
+	t.Helper()
 	holderPriv, holderPub := testHolderKey(t)
 	created, nonce := createSingleCredentialSession(t, svc)
 	presentation := buildSDJWTPresentation(t, issuer, sdJWTPresentationOpts{
@@ -477,6 +482,7 @@ func presentPID(t *testing.T, svc *Service, issuer testIssuerKey, status map[str
 		audience:        created.ClientID,
 		nonce:           nonce,
 		status:          status,
+		validFor:        validFor,
 	})
 	result, _, err := svc.HandleResponse(context.Background(), ResponseRequest{VPToken: presentation, State: created.State})
 	if err != nil {
@@ -513,6 +519,19 @@ func TestHandleResponseRefusesAStatusItCannotRead(t *testing.T) {
 		if result := presentPID(t, svc, newTestIssuerKey(t), status); result.Status != StatusError || !strings.Contains(result.ErrorDescription, "status") {
 			t.Errorf("%s: %+v", name, result)
 		}
+	}
+}
+
+// Without status, only a credential that expires before a revocation would
+// arrive is accepted (ARF 3.0 VCR_01b, VCR_14).
+func TestHandleResponseWithoutStatus(t *testing.T) {
+	svc := newTestService(t)
+	issuer := newTestIssuerKey(t)
+	if result := presentPIDValidFor(t, svc, issuer, nil, 24*time.Hour); result.Status != StatusSuccess {
+		t.Errorf("24 hours: %+v", result)
+	}
+	if result := presentPIDValidFor(t, svc, issuer, nil, 24*time.Hour+time.Second); result.Status != StatusError || !strings.Contains(result.ErrorDescription, "no status") {
+		t.Errorf("more than 24 hours: %+v", result)
 	}
 }
 

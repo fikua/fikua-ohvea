@@ -517,7 +517,7 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := checkStatus(ctx, result.Status, issuer); err != nil {
+		if err := checkStatus(ctx, result.Status, result.ShortLived, issuer); err != nil {
 			return nil, nil, err
 		}
 		claims, err := result.Select(claimPaths(cred))
@@ -548,7 +548,7 @@ func (s *Service) verifyPresentation(ctx context.Context, v session.Verification
 	// sdjwtverify.unverifiedStatusClaim's doc comment on why that's safe.
 	// Without a trusted issuer, issuer names no signer and the answer is
 	// not used.
-	if err := checkStatus(ctx, result.Status, issuer); err != nil && verifyErr == nil {
+	if err := checkStatus(ctx, result.Status, result.ShortLived, issuer); err != nil && verifyErr == nil {
 		verifyErr = err
 	}
 	if verifyErr != nil {
@@ -594,15 +594,29 @@ func (s *Service) checkIssuer(ctx context.Context, cred session.DCQLCredentialQu
 	return issuer, nil
 }
 
-// checkStatus checks the credential in the status list it names. A credential
-// without status is accepted; one with a status that cannot be read is not.
-func checkStatus(ctx context.Context, status map[string]any, issuer trust.Provider) error {
+// checkStatus checks the credential in the status list it names. This is the
+// policy for a credential without reliable status (ARF 3.0 VCR_13, VCR_14):
+//   - no status, and valid for 24 hours or less: accepted. It expires before
+//     a revocation would arrive (VCR_01, VCR_01b).
+//   - no status, and valid for longer: refused. Its issuer had to give one, and
+//     nobody can say whether it is revoked.
+//   - a status that cannot be read, or another mechanism: refused.
+//
+// The issuers of the conformance tests are not bound by the second point, and
+// their lists are read each time.
+func checkStatus(ctx context.Context, status map[string]any, shortLived bool, issuer trust.Provider) error {
 	if status == nil {
-		return nil
+		if shortLived || issuer.ForTests() {
+			return nil
+		}
+		return errors.New("the credential has no status and is valid for more than 24 hours: it cannot be known whether it is revoked")
 	}
 	ref, ok := statuslistcheck.ParseRef(status)
 	if !ok {
 		return errors.New("the status claim of the credential has no valid status_list")
+	}
+	if issuer.ForTests() {
+		return statuslistcheck.CheckValidNow(ctx, ref, issuer.CheckStatusSigner)
 	}
 	return statuslistcheck.CheckValid(ctx, ref, issuer.CheckStatusSigner)
 }

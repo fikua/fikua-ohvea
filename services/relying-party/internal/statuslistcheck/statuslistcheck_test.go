@@ -96,6 +96,11 @@ func statusListToken(t *testing.T, uri string, bitstring []byte, opts tokenOpts)
 	return signed
 }
 
+// fetch reads a list without the cache.
+func fetch(ctx context.Context, client *http.Client, uri string, idx int64, trusted SignerCheck) (uint8, error) {
+	return new(cache).status(ctx, client, uri, idx, trusted, time.Now())
+}
+
 func anySigner([]*x509.Certificate) error { return nil }
 
 // list answers with a valid token for the URI it is asked at.
