@@ -13,8 +13,9 @@ CREATE TABLE IF NOT EXISTS changes (
     status      TEXT NOT NULL DEFAULT '',
     lifts       TIMESTAMPTZ
 );
--- For a table of before this column.
+-- For a table of before these columns.
 ALTER TABLE changes ADD COLUMN IF NOT EXISTS lifts TIMESTAMPTZ;
+ALTER TABLE changes ADD COLUMN IF NOT EXISTS identifiers TEXT[] NOT NULL DEFAULT '{}';
 CREATE OR REPLACE RULE changes_no_update AS ON UPDATE TO changes DO INSTEAD NOTHING;
 CREATE OR REPLACE RULE changes_no_delete AS ON DELETE TO changes DO INSTEAD NOTHING;
 

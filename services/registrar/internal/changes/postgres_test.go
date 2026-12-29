@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/fikua/fikua-ohvea/internal/pgtest"
 )
@@ -83,6 +85,7 @@ func TestAnOperationHasAnEnd(t *testing.T) {
 	if err := tx.Rollback(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	pg.wait = 10 * time.Second
 	if _, err := pg.Sync(t.Context(), []string{"a"}); err != nil {
 		t.Error(err)
 	}
@@ -154,7 +157,7 @@ func proxy(t *testing.T, raw string, lose *atomic.Int32) string {
 }
 
 func TestAnAnswerThatIsLost(t *testing.T) {
-	_, url := connect(t)
+	conn, url := connect(t)
 	var lose atomic.Int32
 	pg, err := OpenPostgres(t.Context(), proxy(t, url, &lose))
 	if err != nil {
@@ -187,11 +190,33 @@ func TestAnAnswerThatIsLost(t *testing.T) {
 	}
 	entries(2)
 
+	// Another row has the ID: the entry is not in the log.
+	if _, err := conn.Exec(t.Context(), `SELECT setval(pg_get_serial_sequence('changes', 'id'), 1, false)`); err != nil {
+		t.Fatal(err)
+	}
+	other := entry
+	other.Reason = "another"
+	if _, err := pg.Append(t.Context(), other); !errors.Is(err, ErrStore) || errors.Is(err, ErrUnknown) {
+		t.Errorf("a new entry with a taken ID: %v", err)
+	}
+	other.ID = second.ID
+	if _, err := pg.Append(t.Context(), other); !errors.Is(err, ErrStore) || errors.Is(err, ErrUnknown) {
+		t.Errorf("an entry whose ID has another row: %v", err)
+	}
+	if _, err := conn.Exec(t.Context(), `SELECT setval(pg_get_serial_sequence('changes', 'id'), 100)`); err != nil {
+		t.Fatal(err)
+	}
+
 	// What PostgreSQL refuses is not there.
 	entry.Reason = "a\x00b"
 	if _, err := pg.Append(t.Context(), entry); !errors.Is(err, ErrStore) || errors.Is(err, ErrUnknown) {
 		t.Errorf("a refusal: %v", err)
 	}
+	entry.ID = 99
+	if _, err := pg.Append(t.Context(), entry); !errors.Is(err, ErrStore) || errors.Is(err, ErrUnknown) {
+		t.Errorf("a refusal of an unsure entry: %v", err)
+	}
+	entry.ID = 0
 	// Who asks went away.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -200,4 +225,18 @@ func TestAnAnswerThatIsLost(t *testing.T) {
 		t.Error(err)
 	}
 	entries(3)
+}
+
+func TestWhatIsRefused(t *testing.T) {
+	for _, c := range []struct {
+		severity, code string
+		want           bool
+	}{{"ERROR", "23505", true}, {"ERROR", "53100", true}, {"FATAL", "57P01", false}, {"ERROR", "57014", false}, {"ERROR", "08006", false}, {"FATAL", "53300", false}} {
+		if got := refused(fmt.Errorf("x: %w", &pgconn.PgError{Severity: c.severity, Code: c.code})); got != c.want {
+			t.Errorf("%+v: %v", c, got)
+		}
+	}
+	if refused(context.DeadlineExceeded) {
+		t.Error("no answer is not a refusal")
+	}
 }

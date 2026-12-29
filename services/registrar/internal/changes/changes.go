@@ -33,9 +33,12 @@ type Entry struct {
 	Actor       string    `json:"actor"`
 	Reason      string    `json:"reason,omitempty"`
 	Identifier  string    `json:"identifier"`
-	Entity      *Entity   `json:"entity,omitempty"`
-	Service     string    `json:"service,omitempty"`
-	Status      string    `json:"status,omitempty"`
+	// Identifiers are all those of the entity, when a service gets a status: a pull
+	// request can take the entity out of register.yaml later.
+	Identifiers []string `json:"identifiers,omitempty"`
+	Entity      *Entity  `json:"entity,omitempty"`
+	Service     string   `json:"service,omitempty"`
+	Status      string   `json:"status,omitempty"`
 	// Lifts is the suspendedAt of register.yaml that an activation ends. Another
 	// suspension of the file is a later decision, and stays.
 	Lifts *time.Time `json:"lifts,omitempty"`
@@ -47,6 +50,16 @@ type Entity struct {
 	PostalAddress []string `json:"postalAddress,omitempty"`
 }
 
+func (e Entity) identifiers() []string { return identifiers(e.WalletRelyingParty) }
+
+func identifiers(p model.WalletRelyingParty) []string {
+	out := make([]string, len(p.Identifier))
+	for i, id := range p.Identifier {
+		out[i] = id.Identifier
+	}
+	return out
+}
+
 func (e Entity) party() model.WalletRelyingParty {
 	p := e.WalletRelyingParty
 	p.PostalAddress = e.PostalAddress
@@ -56,7 +69,8 @@ func (e Entity) party() model.WalletRelyingParty {
 // Store keeps the entries in order.
 type Store interface {
 	// Append writes e. After ErrUnknown, the entry that it returns has its ID, and
-	// Append of that one writes it if it is not there: never twice.
+	// Append of that one writes it if it is not there: never twice. After another
+	// error, the entry is not in the log.
 	Append(ctx context.Context, e Entry) (Entry, error)
 	All(ctx context.Context) ([]Entry, error)
 }
@@ -120,8 +134,9 @@ func Open(ctx context.Context, store Store, live *register.Live, now func() time
 	reg := d.file
 	for _, e := range entries {
 		if e.Kind == Changed {
-			d.own(*e.Entity)
+			d.own(e.Identifier, e.Entity.identifiers())
 		}
+		d.own(e.Identifier, e.Identifiers)
 		next, err := d.replay(reg, e)
 		if err != nil {
 			slog.Error("an entry of the log does not fit register.yaml and is not used", "entry", e.ID, "kind", e.Kind, "identifier", e.Identifier, "service", e.Service, "error", err)
@@ -141,23 +156,19 @@ func Open(ctx context.Context, store Store, live *register.Live, now func() time
 	return d, nil
 }
 
-// own notes the identifiers of an entity of the log.
-func (d *Desk) own(entity Entity) {
-	for _, id := range entity.Identifier {
-		if d.owners[id.Identifier] == nil {
-			d.owners[id.Identifier] = map[string]bool{}
+// own notes the identifiers of the entity whose first one is owner.
+func (d *Desk) own(owner string, identifiers []string) {
+	for _, id := range append([]string{owner}, identifiers...) {
+		if d.owners[id] == nil {
+			d.owners[id] = map[string]bool{}
 		}
-		d.owners[id.Identifier][entity.ID()] = true
+		d.owners[id][owner] = true
 	}
 }
 
 // isHeld says whether an entity with that identifier, now or before, is held.
 func (d *Desk) isHeld(identifier string) bool {
-	owners := []string{identifier} // an entity of the file has no other in the log
 	for owner := range d.owners[identifier] {
-		owners = append(owners, owner)
-	}
-	for _, owner := range owners {
 		for _, held := range d.held[owner] {
 			if held {
 				return true
@@ -330,7 +341,7 @@ func (d *Desk) SetStatus(ctx context.Context, identifier, service, status, actor
 	if err != nil {
 		return err
 	}
-	e := Entry{At: at, Kind: Status, Actor: actor, Reason: reason, Identifier: p.ID(), Service: service, Status: status}
+	e := Entry{At: at, Kind: Status, Actor: actor, Reason: reason, Identifier: p.ID(), Identifiers: identifiers(p), Service: service, Status: status}
 	if status == model.StatusActive {
 		if err := d.ready(ctx); err != nil {
 			return err
@@ -354,6 +365,7 @@ func (d *Desk) change(ctx context.Context, reg *register.Register, e Entry) erro
 	kept, err := d.store.Append(ctx, e)
 	if errors.Is(err, ErrUnknown) {
 		d.unsure = &unsure{entry: kept, reg: reg}
+		slog.Error("it is not known whether the log has a change: it is written again later", append(kept.attrs(), "error", err)...)
 		d.solveLater()
 	}
 	if err != nil {
@@ -374,13 +386,25 @@ func (d *Desk) solve(ctx context.Context) error {
 	if d.unsure == nil {
 		return nil
 	}
-	if _, err := d.store.Append(ctx, d.unsure.entry); err != nil {
-		return fmt.Errorf("%w: the change before this one is not solved: %v", ErrStore, err)
+	entry, reg := d.unsure.entry, d.unsure.reg
+	_, err := d.store.Append(ctx, entry)
+	if errors.Is(err, ErrUnknown) {
+		slog.Error("a change is not solved yet", append(entry.attrs(), "error", err)...)
+		return fmt.Errorf("%w: the change before this one is not solved", ErrStore)
 	}
-	reg := d.unsure.reg
 	d.unsure = nil
+	if err != nil { // waiting for it would stop every other change
+		slog.Error("the log refused a change: it is not kept, and an operator has to send it again", append(entry.attrs(), "error", err)...)
+		return nil
+	}
+	slog.Warn("a change is solved: the log and the register have it", entry.attrs()...)
 	d.set(ctx, reg)
 	return nil
+}
+
+// attrs name an entry in the service log.
+func (e Entry) attrs() []any {
+	return []any{"entry", e.ID, "kind", e.Kind, "identifier", e.Identifier, "service", e.Service, "status", e.Status}
 }
 
 // solveLater solves the unsure change when nobody asks for another one: it can be
@@ -390,7 +414,6 @@ func (d *Desk) solveLater() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		if err := d.solve(context.Background()); err != nil {
-			slog.Error("a change of the register is not solved yet", "error", err)
 			d.solveLater()
 		}
 	})

@@ -54,7 +54,7 @@ The changes are in PostgreSQL, in order, and are never deleted.
 - An operator can activate a service that the file suspends. If a PR suspends it again with another `suspendedAt`, it is suspended.
 - The registrar sets the status and the dates. Those that the applicant writes are not used, except that `revokedAt` in an intended use asks to end it.
 - An application is refused with 409 when the entity changed after it.
-- When the database does not answer to a change, the answer is 503 and says whether the change can be there. The registrar tries again every 10 seconds until the log has it, and then the register has it too. Meanwhile it takes no other change.
+- When the database does not answer to a change, the answer is 503, and it says whether the change can be in the log. If it can, the registrar writes it again every 10 seconds until the log has it, and then the register has it too. Meanwhile it takes no other change. A restart ends these attempts: the log of the service names the change, and the operator looks in `GET /operator/changes` and sends it again if it is not there.
 
 An operator sends an access token of the realm, as in the issuer. Without `OPERATOR_ISSUER` these routes are closed. At most 20 applications per hour.
 

@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -334,6 +335,15 @@ func TestWhatIsNotInTheRegisterHoldsTheEntity(t *testing.T) {
 			t.Errorf("%d %s", code, out)
 		}
 	})
+	t.Run("with another identifier of an entity that was in the file", func(t *testing.T) {
+		const first, second = `{"identifier":"NTRES-SANDBOXLIB","type":"https://registrar.example/identifier-type/organization-identifier"}`, `{"identifier":"NTRES-SECOND","type":"https://registrar.example/identifier-type/organization-identifier"}`
+		store := memory()
+		s := withFile(t, store, with(strings.Replace(newcomer, first, first+","+second, 1)))
+		must(t, s, libraryStatus, `{"status":"revoked","reason":"r"}`)
+		if code, out := newRegistrar(t, store).post(t, "", "/applications", strings.Replace(newcomer, first, second, 1)); code != http.StatusConflict {
+			t.Errorf("%d %s", code, out)
+		}
+	})
 	t.Run("one service ended and another one is active", func(t *testing.T) {
 		from := strings.Index(newcomer, `{"serviceTradeName"`)
 		films := strings.NewReplacer(`"serviceIdentifier":"library"`, `"serviceIdentifier":"films"`, "library-card", "film-card").Replace(strings.TrimSuffix(newcomer[from:], "]}"))
@@ -392,10 +402,15 @@ type lostAnswers struct {
 	*changes.Memory
 	times int
 	keeps bool
+	// refuses: it does not take an entry of before.
+	refuses bool
 }
 
 func (l *lostAnswers) Append(ctx context.Context, e changes.Entry) (changes.Entry, error) {
 	if l.times == 0 {
+		if l.refuses && e.ID != 0 {
+			return changes.Entry{}, changes.ErrStore
+		}
 		return l.Memory.Append(ctx, e)
 	}
 	l.times--
@@ -454,6 +469,71 @@ func TestAnUnsureChangeIsSolved(t *testing.T) {
 			})
 		}
 	}
+}
+
+// unsureDesk is a desk that does not know whether the log has a revocation.
+func unsureDesk(t *testing.T, store *lostAnswers) (*changes.Desk, func() string) {
+	t.Helper()
+	reg, err := register.Load(data.Register, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := register.NewLive(reg)
+	desk, err := changes.Open(t.Context(), store, live, time.Now, func(context.Context) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := desk.SetStatus(t.Context(), "NTRES-SANDBOXRP", "demo-portal", model.StatusRevoked, "op", "r"); !errors.Is(err, changes.ErrUnknown) {
+		t.Fatal(err)
+	}
+	return desk, func() string {
+		p, _ := live.Now().Service("NTRES-SANDBOXRP", "demo-portal")
+		return p.Services[0].Status
+	}
+}
+
+func TestNoDecisionOverAnUnsureChange(t *testing.T) {
+	var entity changes.Entity
+	if err := json.Unmarshal([]byte(newcomer), &entity); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		store := &lostAnswers{Memory: &changes.Memory{}, times: 1}
+		desk, status := unsureDesk(t, store)
+		if err := desk.Apply(t.Context(), "a", entity); err != nil {
+			t.Fatal(err)
+		}
+		store.times = 1
+		if err := desk.Decide(t.Context(), "a", false, "op", "r"); !errors.Is(err, changes.ErrStore) {
+			t.Errorf("a decision over an unsure change: %v", err)
+		}
+		if err := desk.Decide(t.Context(), "a", false, "op", "r"); err != nil || status() != model.StatusRevoked {
+			t.Errorf("%v, %s", err, status())
+		}
+		time.Sleep(time.Minute)
+	})
+}
+
+// A change that the log never takes does not stop the others.
+func TestTheLogRefusesAnUnsureChange(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &lostAnswers{Memory: &changes.Memory{}, times: 1, refuses: true}
+		desk, status := unsureDesk(t, store)
+		time.Sleep(time.Minute)
+		if status() != model.StatusActive {
+			t.Errorf("it is %s, and the log does not say it", status())
+		}
+		// It is forgotten: it does not come back later, over another decision.
+		store.refuses = false
+		for _, to := range []string{model.StatusSuspended, model.StatusActive} {
+			if err := desk.SetStatus(t.Context(), "NTRES-SANDBOXRP", "demo-portal", to, "op", "r"); err != nil || status() != to {
+				t.Errorf("%v, %s", err, status())
+			}
+		}
+		if err := desk.SetStatus(t.Context(), "NTRES-SANDBOXRP", "demo-portal", model.StatusRevoked, "op", "r"); err != nil || status() != model.StatusRevoked {
+			t.Errorf("%v, %s", err, status())
+		}
+	})
 }
 
 func TestASuspensionRevokesAtOnce(t *testing.T) {

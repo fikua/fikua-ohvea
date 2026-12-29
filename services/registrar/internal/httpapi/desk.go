@@ -166,7 +166,7 @@ func refuse(w http.ResponseWriter, err error) {
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, changes.ErrUnknown):
 		slog.Error("it is not known whether the change was kept", "error", err)
-		http.Error(w, "it is not known yet whether the change was kept: look at the changes before you send it again", http.StatusServiceUnavailable)
+		http.Error(w, "it is not known yet whether this was kept: an operator can see it in the changes", http.StatusServiceUnavailable)
 	case errors.Is(err, changes.ErrStore):
 		slog.Error("the change was not kept", "error", err)
 		http.Error(w, "the change could not be kept", http.StatusServiceUnavailable)

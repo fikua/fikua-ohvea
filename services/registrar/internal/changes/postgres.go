@@ -53,9 +53,15 @@ func (p *Postgres) Close() { p.pool.Close() }
 func (p *Postgres) Append(ctx context.Context, e Entry) (Entry, error) {
 	// Who asks can go away, and the entry is still written.
 	ctx = context.WithoutCancel(ctx)
-	retry := e.ID != 0
-	if !retry {
+	if e.ID == 0 {
 		if err := p.nextID(ctx, &e.ID); err != nil {
+			return Entry{}, fmt.Errorf("%w: %w", ErrStore, err)
+		}
+		err := p.insert(ctx, e)
+		if err == nil {
+			return e, nil
+		}
+		if refused(err) { // also when another row has the ID: that is not e
 			return Entry{}, fmt.Errorf("%w: %w", ErrStore, err)
 		}
 	}
@@ -63,13 +69,35 @@ func (p *Postgres) Append(ctx context.Context, e Entry) (Entry, error) {
 	if err == nil {
 		return e, nil
 	}
-	if refused := new(pgconn.PgError); !retry && errors.As(err, &refused) {
-		return Entry{}, fmt.Errorf("%w: %w", ErrStore, err) // PostgreSQL says no: there is no row
+	if class(err) == "23" { // the ID is taken: by e, or by another row
+		there, readErr := p.has(ctx, e)
+		if there {
+			return e, nil
+		}
+		if readErr == nil {
+			return Entry{}, fmt.Errorf("%w: %w", ErrStore, err)
+		}
+		err = readErr
 	}
-	if err := p.insert(ctx, e); err != nil {
-		return e, fmt.Errorf("%w: %w: %w", ErrStore, ErrUnknown, err)
+	if class(err) == "22" { // PostgreSQL never takes this data, so it did not before
+		return Entry{}, fmt.Errorf("%w: %w", ErrStore, err)
 	}
-	return e, nil
+	return e, fmt.Errorf("%w: %w: %w", ErrStore, ErrUnknown, err)
+}
+
+// class is the class of the SQLSTATE of err; empty when PostgreSQL did not answer.
+func class(err error) string {
+	if pg := new(pgconn.PgError); errors.As(err, &pg) && len(pg.Code) == 5 {
+		return pg.Code[:2]
+	}
+	return ""
+}
+
+// refused says whether PostgreSQL did not run the statement. The end of a
+// connection or of the server can come after the commit.
+func refused(err error) bool {
+	pg := new(pgconn.PgError)
+	return errors.As(err, &pg) && pg.Severity == "ERROR" && class(err) != "08" && class(err) != "57"
 }
 
 func (p *Postgres) nextID(ctx context.Context, id *int64) error {
@@ -78,18 +106,24 @@ func (p *Postgres) nextID(ctx context.Context, id *int64) error {
 	return p.pool.QueryRow(ctx, `SELECT nextval(pg_get_serial_sequence('changes', 'id'))`).Scan(id)
 }
 
-// insert writes e with its ID, which nothing else has: a row that is there is e.
-// With the rules of the table there is no ON CONFLICT.
+// insert writes e with its ID.
 func (p *Postgres) insert(ctx context.Context, e Entry) error {
 	ctx, cancel := context.WithTimeout(ctx, p.wait)
 	defer cancel()
-	_, err := p.pool.Exec(ctx, `INSERT INTO changes (id, at, kind, application, actor, reason, identifier, entity, service, status, lifts)
-		OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-		e.ID, e.At, e.Kind, e.Application, e.Actor, e.Reason, e.Identifier, e.Entity, e.Service, e.Status, e.Lifts)
-	if there := new(pgconn.PgError); errors.As(err, &there) && there.Code == "23505" { // unique_violation
-		return nil
-	}
+	_, err := p.pool.Exec(ctx, `INSERT INTO changes (id, at, kind, application, actor, reason, identifier, identifiers, entity, service, status, lifts)
+		OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		e.ID, e.At, e.Kind, e.Application, e.Actor, e.Reason, e.Identifier, append([]string{}, e.Identifiers...), e.Entity, e.Service, e.Status, e.Lifts)
 	return err
+}
+
+// has says whether the row with the ID of e is e.
+func (p *Postgres) has(ctx context.Context, e Entry) (there bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, p.wait)
+	defer cancel()
+	err = p.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM changes WHERE id = $1 AND at = $2 AND kind = $3 AND application = $4
+		AND actor = $5 AND reason = $6 AND identifier = $7 AND service = $8 AND status = $9)`,
+		e.ID, e.At, e.Kind, e.Application, e.Actor, e.Reason, e.Identifier, e.Service, e.Status).Scan(&there)
+	return there, err
 }
 
 // Sync implements regcert.Ledger.
@@ -134,13 +168,13 @@ func (p *Postgres) Sync(ctx context.Context, ids []string) (map[string]int64, er
 func (p *Postgres) All(ctx context.Context) ([]Entry, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.wait)
 	defer cancel()
-	rows, err := p.pool.Query(ctx, `SELECT id, at, kind, application, actor, reason, identifier, entity, service, status, lifts FROM changes ORDER BY id`)
+	rows, err := p.pool.Query(ctx, `SELECT id, at, kind, application, actor, reason, identifier, identifiers, entity, service, status, lifts FROM changes ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrStore, err)
 	}
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
 		var e Entry
-		err := row.Scan(&e.ID, &e.At, &e.Kind, &e.Application, &e.Actor, &e.Reason, &e.Identifier, &e.Entity, &e.Service, &e.Status, &e.Lifts)
+		err := row.Scan(&e.ID, &e.At, &e.Kind, &e.Application, &e.Actor, &e.Reason, &e.Identifier, &e.Identifiers, &e.Entity, &e.Service, &e.Status, &e.Lifts)
 		e.At = e.At.UTC()
 		return e, err
 	})
