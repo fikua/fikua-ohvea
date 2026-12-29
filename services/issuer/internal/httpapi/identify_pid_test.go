@@ -167,3 +167,22 @@ func TestTheCookieOfTheBrowser(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+func TestOrigin(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://Wallet.test:443/cb":    "https://wallet.test",
+		"https://wallet.test:8443":      "https://wallet.test:8443",
+		"http://wallet.test:80/cb":      "http://wallet.test",
+		"http://wallet.test:443":        "http://wallet.test:443",
+		"https://wallet.f\u0130kua.com": "", // ToLower gives an ASCII i, a browser does not
+		"https://wallet.f%C4%B0kua.com": "",
+		"https://wallet.fi\u212aua.com": "",
+		"https://xn--wllet-hra.test/cb": "https://xn--wllet-hra.test",
+		"https://:443":                  "",
+		"wallet.test":                   "",
+	} {
+		if got := origin(in); got != want {
+			t.Errorf("%s: %q", in, got)
+		}
+	}
+}

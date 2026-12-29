@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
@@ -33,10 +34,12 @@ func (b ByPID) wallet(redirectURI string) bool {
 	return from != "" && slices.ContainsFunc(b.Wallets, func(w string) bool { return origin(w) == from })
 }
 
-// origin is the origin of a URL as browsers write it. It is empty when there is none.
+// origin is the origin of a URL as browsers write it. It is empty when there is
+// none, and for a host that is not ASCII: a browser and ToLower do not agree on
+// some letters, so two different hosts would look the same here.
 func origin(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Hostname() == "" {
+	if err != nil || u.Scheme == "" || u.Hostname() == "" || strings.ContainsFunc(u.Host, func(r rune) bool { return r > unicode.MaxASCII }) {
 		return ""
 	}
 	host := strings.ToLower(u.Host)
