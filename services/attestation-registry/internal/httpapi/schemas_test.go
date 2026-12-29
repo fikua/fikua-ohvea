@@ -17,6 +17,7 @@ import (
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/data/attestations"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/httpapi"
+	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/sdjwtvc"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/web"
 )
 
@@ -156,5 +157,33 @@ func TestNestedDisclosureIsDeclared(t *testing.T) {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("%s is not in %s", want, body)
 		}
+	}
+}
+
+// The hash in the catalogue is that of the bytes that are served.
+func TestTheServedDocumentsHaveTheirHash(t *testing.T) {
+	srv, _ := signedServer(t)
+	_, body := get(t, srv.URL+"/api/v1/schemes")
+	var schemes []struct {
+		Scheme struct {
+			SchemaURIs []struct{ URI string }
+		}
+	}
+	if err := json.Unmarshal(body, &schemes); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, s := range schemes {
+		for _, document := range s.Scheme.SchemaURIs {
+			address, hash, _ := strings.Cut(document.URI, "#integrity=")
+			status, served := get(t, strings.Replace(address, strings.TrimRight(testBaseURL, "/"), srv.URL, 1))
+			if got := sdjwtvc.Integrity(served); status != http.StatusOK || got != hash {
+				t.Errorf("%s: %d, %s", document.URI, status, got)
+			}
+			n++
+		}
+	}
+	if n != 3 {
+		t.Errorf("%d documents", n)
 	}
 }

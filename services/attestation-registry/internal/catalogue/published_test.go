@@ -53,13 +53,27 @@ func TestTheDocumentsArePublished(t *testing.T) {
 	}
 }
 
-// What production has served. These hashes never change (ARB_21): they are in
-// the catalogue and in issued credentials.
+// The hash of every published document. It never changes (ARB_21): it is in the
+// catalogue and in issued credentials. A new document adds a line.
 func TestWhatWasPublishedDoesNotChange(t *testing.T) {
-	for name, want := range map[string]string{
-		"eudi-pid-1.7.type-metadata.json":        "sha256-mBFicOB+bBJ0Dz7oAFWXpbtQPByPjMxwHWywA31T/a0=",
-		"padro-barcelona-0.1.type-metadata.json": "sha256-yFfyL2/WGh8xBE+GYfc8U1UImUHSPavRDMCX0eGDseM=",
-	} {
+	hashes := map[string]string{
+		"eudi-pid-1.7.type-metadata.json":          "sha256-mBFicOB+bBJ0Dz7oAFWXpbtQPByPjMxwHWywA31T/a0=",
+		"padro-barcelona-0.1.type-metadata.json":   "sha256-yFfyL2/WGh8xBE+GYfc8U1UImUHSPavRDMCX0eGDseM=",
+		"eudi-pid-1.7.doctype.json":                "sha256-zj6BCgCA2MZc4eutNoX34QYFF1SYFKpf/Q1O+KNBFJ8=",
+		"eudi-pid-1.7.1.doctype.json":              "sha256-6i/rTCDKxMevdTARxLlTmAy6g+7oY6aJyLq43YfduzM=",
+		"eudi-pid-1.7.1.type-metadata.json":        "sha256-YJxTOraNXgNvUU1qv3YgFJBoth0sYTdM37r1XQsbf6o=",
+		"padro-barcelona-0.2.0.type-metadata.json": "sha256-D0/nGnZPSme2XwQ356VRjbHW96+1yY8azY9ry/79ZmE=",
+	}
+	files, err := os.ReadDir(filepath.Join(definitions, publishedDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if hashes[file.Name()] == "" {
+			t.Errorf("%s has no hash here: add it, so that nobody changes the document", file.Name())
+		}
+	}
+	for name, want := range hashes {
 		raw, err := os.ReadFile(filepath.Join(definitions, publishedDir, name))
 		if err != nil {
 			t.Fatal(err)

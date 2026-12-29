@@ -56,8 +56,10 @@ with a new `scheme.version` (SemVer). Then write its schema documents with
 
 `data/attestations/published/` has the schema documents of every version, as
 they are served. A published file never changes: its hash is in the catalogue
-and in issued credentials. The tests refuse a definition that changed without a
-new version.
+and in issued credentials. `published_test.go` has the hash of each one: add
+that of a new document. The tests refuse a current definition that changed
+without a new version. The files in `previous/` are the record of the older
+ones, and nothing is made from them again.
 
 ## UI
 
