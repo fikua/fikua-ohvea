@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SESSION_KEY } from './constants';
+import { SESSION_KEY, UNIT_KEY } from './constants';
 import { generateKeyPair } from './crypto';
-import { activate, createKeys, deleteKeys, hasSession, login, ProviderError, signAll, type RemoteKey } from './provider';
+import { activate, createKeys, deleteKeys, hasSession, login, ProviderError, revokeWallet, signAll, type RemoteKey } from './provider';
 import { base64urlEncode } from './utils';
 
 const b64 = (text: string) => base64urlEncode(new TextEncoder().encode(text));
@@ -14,17 +14,19 @@ const remote: RemoteKey = { id: 'k1', jwk: {} };
 
 beforeEach(() => {
     sessionStorage.clear();
+    localStorage.clear();
     calls.length = 0;
     const ceremony = (publicKey: object) => ({ id: 'c1', options: { publicKey: { challenge: b64('challenge'), ...publicKey } } });
     answers = {
         'account/begin': () => ceremony({ rp: { name: 'x' }, user: { id: b64('user'), name: 'x' } }),
-        'account/finish': () => ({ session: 's1', revocation_code: 'ABCD' }),
+        'account/finish': () => ({ session: 's1', unit_id: 'unit-1', revocation_code: 'ABCD' }),
         'login/begin': () => ceremony({ allowCredentials: [] }),
-        'login/finish': () => ({ session: 's2' }),
+        'login/finish': () => ({ session: 's2', unit_id: 'unit-1' }),
         'sign/begin': () => ceremony({ allowCredentials: [{ id: b64('cred'), type: 'public-key' }] }),
         'sign/finish': () => ({ signatures: [b64('remote-signature')] }),
         keys: () => ({ keys: [remote], key_attestation: 'ka' }),
         'keys/delete': () => ({}),
+        revoke: () => ({}),
     };
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
         const path = url.split('/wallet-provider/')[1];
@@ -82,6 +84,50 @@ describe('the account of the wallet', () => {
     it('says that the provider does not answer', async () => {
         vi.stubGlobal('fetch', async () => { throw new TypeError('network'); });
         await expect(login()).rejects.toBeInstanceOf(ProviderError);
+    });
+});
+
+describe('two wallets of one person', () => {
+    it('keeps nothing of an answer that is not an account', async () => {
+        for (const answer of [{ session: 's1' }, { session: '<b>', unit_id: 'unit-1' }, { session: 's1', unit_id: 'x'.repeat(129) }]) {
+            answers['login/finish'] = () => answer;
+            await expect(login()).rejects.toBeInstanceOf(ProviderError);
+            expect(hasSession()).toBe(false);
+            expect(localStorage.getItem(UNIT_KEY)).toBeNull();
+        }
+    });
+
+    it('opens and revokes only the wallet of this browser', async () => {
+        await login();
+        expect(calls.at(-1)!.body).not.toHaveProperty('unit_id'); // it does not know it yet
+        await login();
+        expect(calls.at(-1)!.body).toMatchObject({ unit_id: 'unit-1' });
+        await revokeWallet();
+        expect(calls.at(-1)).toMatchObject({ path: 'revoke', body: { unit_id: 'unit-1' } });
+        expect(hasSession()).toBe(false);
+    });
+
+    it('does not revoke with the passkey of the other one', async () => {
+        await activate();
+        sessionStorage.clear();
+        answers['login/finish'] = body => body.unit_id === 'unit-1' ? refusal('another_wallet') : { session: 's9', unit_id: 'unit-9' };
+        await expect(revokeWallet()).rejects.toMatchObject({ code: 'another_wallet', message: expect.stringContaining('another wallet') });
+        expect(paths()).not.toContain('revoke');
+        expect(localStorage.getItem(UNIT_KEY)).toBe('unit-1');
+        expect(hasSession()).toBe(false);
+    });
+
+    it('says that the network has too many new wallets', async () => {
+        answers['account/begin'] = () => refusal('too_many_wallets');
+        await expect(activate()).rejects.toMatchObject({ code: 'too_many_wallets', message: expect.stringContaining('from this network today') });
+    });
+
+    it('says that there is no room for more keys', async () => {
+        await login();
+        for (const [code, message] of [['too_many_keys', 'Delete one'], ['too_many_keys_today', 'tomorrow'], ['too_many_keys_network', 'all its wallets together'], ['no_room', 'hola@fikua.com']]) {
+            answers.keys = () => refusal(code);
+            await expect(createKeys(1, 'n')).rejects.toMatchObject({ code, message: expect.stringContaining(message) });
+        }
     });
 });
 

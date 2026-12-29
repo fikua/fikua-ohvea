@@ -56,6 +56,9 @@ type Config struct {
 	PIDLoginIssuer   string
 	PIDLoginClientID string
 	PIDLoginScope    string
+	// PIDLoginWallets are the origins of the wallets that can get a credential
+	// this way (FIKUA_PID_LOGIN_WALLETS): the answer goes only to them.
+	PIDLoginWallets []string
 	// DisclosurePoliciesFile holds the embedded disclosure policies. Empty: the
 	// ones of the sandbox.
 	DisclosurePoliciesFile string
@@ -154,6 +157,7 @@ func Load() Config {
 		PIDLoginIssuer:          strings.TrimRight(getenv("FIKUA_PID_LOGIN_ISSUER", "https://ohvea-relying-party.fikua.com/oidc/v1"), "/"),
 		PIDLoginClientID:        getenv("FIKUA_PID_LOGIN_CLIENT_ID", ""),
 		PIDLoginScope:           getenv("FIKUA_PID_LOGIN_SCOPE", "padro_issuance_pid"),
+		PIDLoginWallets:         splitCSV(getenv("FIKUA_PID_LOGIN_WALLETS", "https://ohvea-wallet.fikua.com")),
 		DisclosurePoliciesFile:  getenv("FIKUA_DISCLOSURE_POLICIES_FILE", ""),
 		ResidentsFile:           getenv("FIKUA_RESIDENTS_FILE", ""),
 		KeyLevel:                getenv("FIKUA_KEY_LEVEL", "iso_18045_basic"),

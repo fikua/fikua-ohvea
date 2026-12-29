@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -226,5 +227,78 @@ func TestRealClockIsUsedByDefault(t *testing.T) {
 	f.iss.Now = nil
 	if _, err := f.iss.Check(context.Background(), "pid-providers"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TS 119 602, table H.3: a status does not start before the list that says it.
+func TestAStatusStartsWithItsVersion(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const name = "pub-eaa-providers"
+	pass := func() (int, time.Time) {
+		t.Helper()
+		f.rebuild(t)
+		if _, err := f.iss.Once(ctx); err != nil {
+			t.Fatal(err)
+		}
+		v, err := f.store.Latest(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc model.Document
+		if err := json.Unmarshal(v.JSON, &doc); err != nil {
+			t.Fatal(err)
+		}
+		return v.Sequence, doc.LoTE.TrustedEntitiesList[0].TrustedEntityServices[0].ServiceInformation.StatusStartingTime.Time
+	}
+	pass()
+	f.now = t0.AddDate(0, 0, 5)
+	issued := f.now.Truncate(time.Second)
+	for i, l := range f.cat.Lists {
+		if l.Name == name {
+			f.cat.Lists[i].Entities[0].StatusChanges = []model.StatusChange{{Status: model.StatusSuspended, Since: t0.AddDate(0, 0, 3), Reason: "breach"}}
+		}
+	}
+	if seq, since := pass(); seq != 2 || !since.Equal(issued) {
+		t.Errorf("version %d, since %v, issued %v", seq, since, issued)
+	}
+	if seq, _ := pass(); seq != 2 {
+		t.Errorf("nothing changed, and the version is %d", seq)
+	}
+	f.now = f.now.AddDate(0, 5, 10)
+	if seq, since := pass(); seq != 3 || !since.Equal(issued) {
+		t.Errorf("a renewal: version %d, since %v", seq, since)
+	}
+
+	// A program that did not keep the dates wrote a version (a rollback).
+	v, err := f.store.Latest(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Sequence, v.StatusDates = v.Sequence+1, nil
+	if err := f.store.Add(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.AddDate(0, 5, 10)
+	if seq, since := pass(); seq != 5 || !since.Equal(issued) {
+		t.Errorf("after a rollback: version %d, since %v", seq, since)
+	}
+
+	// Somebody deletes the line: that list waits, and the others go on.
+	for i, l := range f.cat.Lists {
+		if l.Name == name {
+			f.cat.Lists[i].Entities[0].StatusChanges = nil
+		}
+	}
+	f.now = f.now.AddDate(0, 5, 10)
+	f.rebuild(t)
+	if _, err := f.iss.Once(ctx); err == nil || !strings.Contains(err.Error(), "put its line back") {
+		t.Errorf("a deleted change: %v", err)
+	}
+	if v, err := f.store.Latest(ctx, name); err != nil || v.Sequence != 5 {
+		t.Errorf("version %d without the change, %v", v.Sequence, err)
+	}
+	if v, err := f.store.Latest(ctx, "pid-providers"); err != nil || !v.IssuedAt.Equal(f.now.Truncate(time.Second)) {
+		t.Errorf("the other lists wait too: %v, %v", v.IssuedAt, err)
 	}
 }

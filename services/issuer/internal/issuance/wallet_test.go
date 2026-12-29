@@ -163,7 +163,9 @@ func TestProofsThatAreRefused(t *testing.T) {
 func TestTheCredentialEndsBeforeTheStatusOfTheWallet(t *testing.T) {
 	req, s := newCredentialRequest(t, "attestation_status_list")
 	withKeyAttestation(t, s)
-	forty := func(c map[string]any) { c["key_storage_status"] = oauth2test.StatusClaim(1, 40*24*time.Hour) }
+	forty := func(c map[string]any) {
+		c["key_storage_status"] = oauth2test.StatusClaim(1, 40*24*time.Hour-1234*time.Second)
+	}
 	ka := oauth2test.NewWIA(t, "wallet-1").KeyAttestation(t, freshNonce(t, s), forty, oauth2test.NewKey(t))
 	credentials, err := send(t, s, req, map[string]any{"attestation": []string{ka}})
 	if err != nil {
@@ -172,6 +174,9 @@ func TestTheCredentialEndsBeforeTheStatusOfTheWallet(t *testing.T) {
 	exp := time.Unix(int64(sdjwtPayload(t, credentials[0])["exp"].(float64)), 0)
 	if left := time.Until(exp); left > 40*24*time.Hour || left < 38*24*time.Hour {
 		t.Errorf("the credential lasts %s", left)
+	}
+	if exp.Unix()%3600 != 0 {
+		t.Errorf("exp %s is not a whole hour: it links the copies of a batch", exp)
 	}
 }
 

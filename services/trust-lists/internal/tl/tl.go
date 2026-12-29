@@ -84,8 +84,8 @@ func (p *Publisher) Location(name string) string {
 func (p *Publisher) Once(ctx context.Context) error {
 	names := p.Names()
 	return errors.Join(
-		p.issue(ctx, names[0], p.NationalSigner, p.national),
-		p.issue(ctx, names[1], p.EuropeanSigner, p.lotl),
+		p.issue(ctx, names[0], p.NationalSigner, p.National.Providers, p.national),
+		p.issue(ctx, names[1], p.EuropeanSigner, nil, p.lotl),
 	)
 }
 
@@ -113,7 +113,7 @@ func (p *Publisher) Validate() error {
 		}
 	}
 	for _, e := range p.National.Providers {
-		if err := build.CheckSuspension(e); err != nil {
+		if err := build.CheckStatusChanges(e, p.now()); err != nil {
 			return err
 		}
 		if len(e.Services) == 0 || e.OrganizationIdentifier == "" || e.Country != p.National.Operator.Territory {
@@ -140,9 +140,10 @@ func (p *Publisher) now() time.Time {
 type stamp struct {
 	sequence     int
 	issued, next time.Time
+	dates        model.StatusDates
 }
 
-func (p *Publisher) issue(ctx context.Context, name string, signer Signer, build func(stamp) *etree.Element) error {
+func (p *Publisher) issue(ctx context.Context, name string, signer Signer, providers []model.EntityDef, build func(stamp) *etree.Element) error {
 	now := p.now().UTC().Truncate(time.Second)
 	hash, err := contentHash(build(stamp{}), signer.Certificate)
 	if err != nil {
@@ -159,6 +160,13 @@ func (p *Publisher) issue(ctx context.Context, name string, signer Signer, build
 	default:
 		next.sequence = latest.Sequence + 1
 	}
+	published, err := store.StatusDates(ctx, p.Store, name)
+	if err != nil {
+		return err
+	}
+	if next.dates, err = model.StatusDates(published).Next(providers, now, next.sequence == 1); err != nil {
+		return fmt.Errorf("list %q: %w", name, err)
+	}
 
 	unsigned, err := write(build(next))
 	if err != nil {
@@ -172,7 +180,7 @@ func (p *Publisher) issue(ctx context.Context, name string, signer Signer, build
 		return fmt.Errorf("list %q: checking the signature: %w", name, err)
 	}
 	return p.Store.Add(ctx, store.Version{
-		List: name, Sequence: next.sequence, IssuedAt: now, NextUpdate: next.next, ContentHash: hash, JSON: unsigned, JWS: signed,
+		List: name, Sequence: next.sequence, IssuedAt: now, NextUpdate: next.next, ContentHash: hash, StatusDates: next.dates, JSON: unsigned, JWS: signed,
 	})
 }
 
@@ -200,7 +208,7 @@ func (p *Publisher) national(s stamp) *etree.Element {
 	dates(info, s, p.Location(p.Names()[0]))
 	if len(p.National.Providers) > 0 {
 		providers := root.CreateElement("TrustServiceProviderList")
-		for _, e := range p.National.Providers {
+		for _, e := range s.dates.Apply(p.National.Providers) {
 			provider(providers, e)
 		}
 	}
@@ -287,14 +295,20 @@ func provider(parent *etree.Element, e model.EntityDef) {
 	services := el.CreateElement("TSPServices")
 	for _, s := range e.Services {
 		service := services.CreateElement("TSPService")
-		withdrawn := e.Suspension.Status != ""
-		status, start := Granted, s.StatusStartingTime
-		if withdrawn {
-			status, start = Withdrawn, e.Suspension.Since
-		}
-		serviceInformation(service.CreateElement("ServiceInformation"), s, status, start, true)
-		if withdrawn {
-			serviceInformation(service.CreateElement("ServiceHistory").CreateElement("ServiceHistoryInstance"), s, Granted, s.StatusStartingTime, false)
+		var history *etree.Element
+		for n, period := range e.Periods(s) {
+			status := Granted
+			if !period.Trusted {
+				status = Withdrawn
+			}
+			if n == 0 {
+				serviceInformation(service.CreateElement("ServiceInformation"), s, status, period.Since, true)
+				continue
+			}
+			if history == nil {
+				history = service.CreateElement("ServiceHistory")
+			}
+			serviceInformation(history.CreateElement("ServiceHistoryInstance"), s, status, period.Since, false)
 		}
 	}
 }
@@ -309,18 +323,10 @@ func serviceInformation(el *etree.Element, s model.ServiceDef, status string, si
 	} else {
 		id := el.CreateElement("ServiceDigitalIdentity")
 		text(id.CreateElement("DigitalId"), "X509SubjectName", s.Certificate.Subject.String())
-		text(id.CreateElement("DigitalId"), "X509SKI", base64.StdEncoding.EncodeToString(keyIdentifier(s.Certificate)))
+		text(id.CreateElement("DigitalId"), "X509SKI", base64.StdEncoding.EncodeToString(build.KeyIdentifier(s.Certificate)))
 	}
 	text(el, "ServiceStatus", status)
 	text(el, "StatusStartingTime", date(since))
-}
-
-func keyIdentifier(c *x509.Certificate) []byte {
-	if len(c.SubjectKeyId) > 0 {
-		return c.SubjectKeyId
-	}
-	sum := sha256.Sum256(c.RawSubjectPublicKeyInfo)
-	return sum[:20]
 }
 
 func identity(parent *etree.Element, c *x509.Certificate) {

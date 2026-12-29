@@ -23,6 +23,7 @@ import (
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/changes"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/config"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/httpapi"
+	"github.com/fikua/fikua-ohvea/services/registrar/internal/regcert"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/register"
 )
 
@@ -66,12 +67,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	store, err := openChanges(ctx, cfg.DatabaseURL)
-	if err != nil {
-		return err
-	}
-	live := register.NewLive(reg)
-	desk, err := changes.Open(ctx, store, live, time.Now)
+	store, ledger, err := openChanges(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
@@ -81,21 +77,37 @@ func run() error {
 		guard = operatorauth.New(cfg.Operators).Wrap
 	}
 
-	mux := http.NewServeMux()
-	api := httpapi.New(live, seal, telemetry.NewOperations(), cfg.BaseURL, cfg.InfoURL, time.Now).WithCertificates(provider)
-	api.Routes(mux, health.Handler("", nil))
-	httpapi.NewDesk(desk, time.Now).Routes(mux, guard)
-	slog.Info("registrar listening", "addr", cfg.Addr, "base_url", cfg.BaseURL, "relying_parties", live.Now().Len())
-	return httpserver.Run(ctx, cfg.Addr, httpapi.WithCORS(mux))
+	handler, err := service(ctx, cfg, reg, seal, provider, store, ledger, guard)
+	if err != nil {
+		return err
+	}
+	slog.Info("registrar listening", "addr", cfg.Addr, "base_url", cfg.BaseURL)
+	return httpserver.Run(ctx, cfg.Addr, handler)
 }
 
-// openChanges opens the log of changes: in PostgreSQL, or in memory in a local run.
-func openChanges(ctx context.Context, url string) (changes.Store, error) {
-	if url == "" {
-		slog.Warn("no REGISTRAR_DB_URL: the changes of the register are lost on restart")
-		return &changes.Memory{}, nil
+// service is the API over reg and the changes of store.
+func service(ctx context.Context, cfg config.Config, reg *register.Register, seal, provider *sign.Seal, store changes.Store, ledger regcert.Ledger, guard func(http.HandlerFunc) http.HandlerFunc) (http.Handler, error) {
+	live, mux := register.NewLive(reg), http.NewServeMux()
+	api := httpapi.New(live, seal, telemetry.NewOperations(), cfg.BaseURL, cfg.InfoURL, time.Now).WithCertificates(provider, ledger)
+	api.Routes(mux, health.Handler("", nil))
+	desk, err := changes.Open(ctx, store, live, time.Now, api.Certify)
+	if err != nil {
+		return nil, err
 	}
-	return changes.OpenPostgres(ctx, url)
+	httpapi.NewDesk(desk, time.Now).Routes(mux, guard)
+	slog.Info("register ready", "relying_parties", live.Now().Len())
+	return httpapi.WithCORS(mux), nil
+}
+
+// openChanges opens the log of changes and the indexes of the certificates: in
+// PostgreSQL, or in memory in a local run.
+func openChanges(ctx context.Context, url string) (changes.Store, regcert.Ledger, error) {
+	if url == "" {
+		slog.Warn("no REGISTRAR_DB_URL: the changes of the register are lost on restart; never use this outside a local run")
+		return &changes.Memory{}, &regcert.Memory{}, nil
+	}
+	pg, err := changes.OpenPostgres(ctx, url)
+	return pg, pg, err
 }
 
 // loadSeal gets the seal of r from Fikua Sign, or a throw-away one

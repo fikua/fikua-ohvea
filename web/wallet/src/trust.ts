@@ -108,7 +108,7 @@ async function checkAccess(chain: X509Certificate[], now: Date, signerPem: strin
 
     const warnings: Msg[] = [];
     if (!await isNotRevoked(path, now)) {
-        warnings.push('The wallet could not check that the certificate of this service is still valid.');
+        warnings.push(REVOCATION_UNKNOWN);
     }
     if (CT_LOG_KEYS.length > 0 && !await hasValidSct(path[0], path[1], CT_LOG_KEYS, now)) {
         warnings.push('The certificate of this service is not in the public log of certificates.');
@@ -129,6 +129,9 @@ function serviceOf(leaf: X509Certificate): string {
     }
     return '';
 }
+
+/** The list of revoked certificates could not be read. */
+export const REVOCATION_UNKNOWN: Msg = 'The wallet could not check that the certificate of this service is still valid.';
 
 /**
  * Reads the CRL of each certificate below the CA of the list. False when one is

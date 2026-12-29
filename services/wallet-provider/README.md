@@ -32,15 +32,15 @@ All paths start with `/wallet-provider`. A passkey ceremony has two calls:
 
 | Route | Who | What |
 | --- | --- | --- |
-| `POST /account/{begin,finish}` | anybody | activates a wallet unit; returns the session and the revocation code, once |
-| `POST /login/{begin,finish}` | the person | opens a session: five minutes without use at most |
+| `POST /account/{begin,finish}` | anybody | activates a wallet unit; returns the session and the revocation code, once. `too_many_wallets` (429) after the limit of the network |
+| `POST /login/{begin,finish}` | the person | opens a session: five minutes without use at most. With `unit_id` in `finish`, the passkey of another unit, or of none, gets `another_wallet`; `wallet_revoked` when the unit of `unit_id` is revoked |
 | `POST /logout` | session | ends it |
 | `POST /issue-wia` | session | `{client_id, jwk, wallet_version, status_period?}` → `{wia, expires_in}` |
-| `POST /keys` | session | `{count, nonce, status_period?}` → `{keys: [{id, jwk}], key_attestation}` |
+| `POST /keys` | session | `{count, nonce, status_period?}` → `{keys: [{id, jwk}], key_attestation}`. Over a limit: `too_many_keys` (the wallet), `too_many_keys_today` (the new wallets), `too_many_keys_network` or `no_room` |
 | `POST /keys/delete` | session | `{ids}` |
 | `POST /sign/{begin,finish}` | session + passkey | signs `{items: [{key_id, digest}]}` (SHA-256) after a new passkey confirmation |
-| `POST /revoke` | session, or `{code}` | revokes the wallet unit, for ever |
-| `GET /units`, `POST /units/{id}/revoke` | operator | the same for an operator |
+| `POST /revoke` | session and `{unit_id}`, or `{code}` | revokes the wallet unit, for ever. `unit_id` is the unit that the wallet knows: with the passkey of another one, the answer is `another_wallet` |
+| `GET /units`, `POST /units/{id}/revoke` | operator | every wallet unit with its number of keys, and the same revocation |
 | `GET /status-lists/{wia,ka}` | public | Token Status List |
 | `GET /certification` | public | says that nothing here is certified |
 
@@ -55,8 +55,12 @@ All paths start with `/wallet-provider`. A passkey ceremony has two calls:
 | `WALLET_URL` | `https://ohvea-wallet.fikua.com` | the wallet: `client_id` of its attestations and origin of its passkeys |
 | `WALLET_NAME` | `Fikua Ohvea Wallet` | name of the wallet solution, as in the trusted list |
 | `WALLET_VERSIONS_REFUSED` | *(empty)* | withdrawn versions, separated by commas |
-| `WALLET_PROVIDER_DB_URL` | *(empty)* | PostgreSQL; empty: units and keys are lost on restart |
-| `WSCD_PIN` | *(empty)* | secret, the user PIN of the token with the credential keys; required with a database. Empty: the keys are in memory |
+| `WALLET_PROVIDER_DB_URL` | *(empty)* | PostgreSQL, required |
+| `WSCD_PIN` | *(empty)* | secret, the user PIN of the token with the credential keys; required. Random, with 32 characters at least (`openssl rand -hex 32`): the codes of the networks come from it too, and with another PIN the wallets of before count apart |
+| `WALLET_PROVIDER_LOCAL` | *(empty)* | `1` starts without a database and a PIN, for a local run: a restart loses the wallets, their keys and their revocations |
+| `WALLET_PROVIDER_MAX_KEYS` | `3000` | credential keys of all the wallets together. SoftHSM2 keeps them in memory, about 8 MB for each 1000: give the container 128 MB. A wallet has 200 keys at most. In its first day it has 60, and all the new wallets together have half of the room. The keys of a wallet that nobody opens for 90 days are destroyed. The log has `wscd.nearly_full` over 80 %, `wscd.network_full` when a network has all of its keys, and `wscd.full` when the room of all the wallets, or that of the new ones, ends: `GET /units` says who has the keys |
+| `WALLET_PROVIDER_MAX_NEW_WALLETS` | `5` | wallets that one network can activate in 24 hours: an IPv4 address or an IPv6 /48, from `Cf-Connecting-Ip`. The count is in memory only. More for a demonstration where many people share one network |
+| `WALLET_PROVIDER_MAX_NETWORK_KEYS` | `300` | credential keys of all the wallets that one network activated. The database keeps a code of the network, not its address ([docs/policies.md](docs/policies.md)). More for a demonstration, too, and for a mobile network, where many phones share one address |
 | `WSCD_LABEL` | `ohvea-wallet-units` | label of the token |
 | `WSCD_LIBRARY` | `/usr/lib/softhsm/libsofthsm2.so` | PKCS#11 library. An HSM is another library |
 | `OPERATOR_ISSUER`, `OPERATOR_JWKS_URL`, `OPERATOR_AUDIENCE`, `OPERATOR_GROUP` | *(empty)* | who may revoke a unit; empty: nobody |

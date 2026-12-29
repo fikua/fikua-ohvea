@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -576,5 +577,62 @@ func TestRevocationFailureDoesNotTellTheAddress(t *testing.T) {
 	result := presentPID(t, newTestService(t), issuer, nil)
 	if result.Status != StatusError || !strings.HasSuffix(result.ErrorDescription, "the revocation of the issuer certificate cannot be checked") {
 		t.Fatalf("got %+v", result)
+	}
+}
+
+// The address of the request is in the QR code: whoever asks for it again must
+// not reopen a session that has its outcome.
+func TestTheRequestDoesNotReopenAnAnsweredSession(t *testing.T) {
+	svc := newTestService(t)
+	created, presentation := presentSingleCredential(t, svc)
+
+	if _, err := svc.GetRequestObject(created.SessionID, ""); err != nil {
+		t.Fatal(err)
+	}
+	again, _, err := svc.HandleResponse(context.Background(), ResponseRequest{VPToken: presentation, State: created.State})
+	if err != nil || again.Error != "invalid_request" {
+		t.Errorf("second response = %+v, %v; want invalid_request", again, err)
+	}
+	if polled, _ := svc.GetResult(created.SessionID, created.ResultToken); polled.Status != StatusSuccess || polled.Claims["given_name"] != "Alex" {
+		t.Errorf("the first outcome must stay: %+v", polled)
+	}
+}
+
+// slowIssuers holds every presentation until all of them have arrived.
+type slowIssuers struct{ all *sync.WaitGroup }
+
+func (f *slowIssuers) FindIssuer(context.Context, string, []*x509.Certificate) (trust.Provider, error) {
+	f.all.Done()
+	f.all.Wait()
+	return trust.Provider{}, nil
+}
+
+func TestOfTwoResponsesAtTheSameTimeOnlyOneCounts(t *testing.T) {
+	var arrived, done sync.WaitGroup
+	arrived.Add(2)
+	svc := NewService("https://verifier.example", testSigningKey(t), session.NewStore(), ResponseModeDirectPost, &slowIssuers{all: &arrived})
+	issuer := newTestIssuerKey(t)
+	holderPriv, holderPub := testHolderKey(t)
+	created, nonce := createSingleCredentialSession(t, svc)
+	accepted := make(chan string, 2)
+	for _, name := range []string{"Alex", "Eve"} {
+		presentation := buildSDJWTPresentation(t, issuer, sdJWTPresentationOpts{
+			vct: "eu.europa.ec.eudi.pid.1", claims: map[string]any{"given_name": name},
+			holderPublicJWK: holderPub, holderPrivKey: holderPriv, audience: created.ClientID, nonce: nonce,
+		})
+		done.Go(func() {
+			if result, _, err := svc.HandleResponse(context.Background(), ResponseRequest{VPToken: presentation, State: created.State}); err == nil && result.Status == StatusSuccess {
+				accepted <- name
+			}
+		})
+	}
+	done.Wait()
+	close(accepted)
+	first := <-accepted
+	if second, more := <-accepted; first == "" || more {
+		t.Fatalf("accepted %q and %q, want only one", first, second)
+	}
+	if polled, _ := svc.GetResult(created.SessionID, created.ResultToken); polled.Claims["given_name"] != first {
+		t.Errorf("the client reads %v, and the accepted one was %q", polled.Claims, first)
 	}
 }

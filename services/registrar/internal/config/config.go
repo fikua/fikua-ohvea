@@ -33,8 +33,8 @@ type Config struct {
 	// Certificates is the seal of the registration certificates.
 	Certificates settings.Sign
 
-	// DatabaseURL keeps the changes of the register. Empty: they are lost on
-	// restart.
+	// DatabaseURL keeps the changes of the register and the indexes of the
+	// status list. Only a local run can do without it.
 	DatabaseURL string
 	// Operators says who may change the register. Empty Issuer: nobody.
 	Operators operatorauth.Config
@@ -67,5 +67,9 @@ func Load(getenv func(string) string) (Config, error) {
 	if operators.Issuer != "" && operators.JWKSURL == "" {
 		return Config{}, errors.New("config: OPERATOR_ISSUER is set but OPERATOR_JWKS_URL is not")
 	}
-	return Config{Certificates: certificates, DatabaseURL: get("REGISTRAR_DB_URL", ""), Operators: operators, Addr: get("ADDR", ":8080"), BaseURL: base, InfoURL: info, Sign: sign}, nil
+	database := get("REGISTRAR_DB_URL", "")
+	if database == "" && !sign.UsesDevSigner() {
+		return Config{}, errors.New("config: no REGISTRAR_DB_URL: a restart would lose the suspensions and give the indexes of the status list again")
+	}
+	return Config{Certificates: certificates, DatabaseURL: database, Operators: operators, Addr: get("ADDR", ":8080"), BaseURL: base, InfoURL: info, Sign: sign}, nil
 }

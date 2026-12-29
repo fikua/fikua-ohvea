@@ -3,7 +3,7 @@ import './brand/brand.css';
 
 import { currentLang, initI18n, t, tr, type Msg } from './i18n';
 import {
-    ISSUER_BASE, WALLET_BASE, PASSKEY_KEY, IDLE_MS, PRIVACY_KEY, AUTH_FLOW_KEY,
+    ISSUER_BASE, WALLET_BASE, PASSKEY_KEY, REVOCATION_CODE_KEY, IDLE_MS, PRIVACY_KEY, AUTH_FLOW_KEY,
     PENDING_CALLBACK_KEY, PENDING_OFFER_KEY, PENDING_PRESENTATION_KEY, PRE_AUTH_GRANT,
 } from './constants';
 import { esc, formatDate, generateRandomString, isHttpUrl } from './utils';
@@ -185,13 +185,16 @@ async function enter(waiting: Msg, ceremony: () => Promise<{ revocationCode: str
     try {
         const account = await ceremony();
         localStorage.setItem(PASSKEY_KEY, JSON.stringify({ created: Date.now(), type: 'webauthn' }));
-        if (account) await showRevocationCode(account.revocationCode);
+        if (account) localStorage.setItem(REVOCATION_CODE_KEY, account.revocationCode);
+        await showRevocationCode();
+        if (!hasSession()) { lock(); return; } // the session ended while the person was writing the code
         await onSessionStart();
     } catch (err) {
         console.error('Not signed in:', err);
         const { code, reason } = err instanceof ProviderError ? err : { code: '', reason: '' };
-        const known = code !== 'account_unknown' && hasPasskey();
-        if (code === 'account_unknown') localStorage.removeItem(PASSKEY_KEY);
+        // The person can confirm with an old passkey: what this browser knows of its wallet stays.
+        // Only who had no wallet here can hear too_many_wallets: they try again tomorrow.
+        const known = code !== 'account_unknown' && code !== 'too_many_wallets' && hasPasskey();
         showScreen('login');
         showLoginPhase(known ? 'start' : 'create');
         $('login-message').textContent = tr((err as Error).message) + (code !== 'wallet_revoked' ? '' : ' ' + t(reason === 'user'
@@ -200,13 +203,20 @@ async function enter(waiting: Msg, ceremony: () => Promise<{ revocationCode: str
     }
 }
 
-// The code is the only way to revoke the wallet when the device is lost. It is shown once.
-function showRevocationCode(code: string): Promise<void> {
+// The code is the only way to revoke the wallet when the device is lost. It is shown at
+// each start until the person says that they have kept it: the page can close or lock before.
+function showRevocationCode(): Promise<void> {
+    const code = localStorage.getItem(REVOCATION_CODE_KEY);
+    if (!code) return Promise.resolve();
     return new Promise(resolve => {
         const dialog = $('revocation-modal') as HTMLDialogElement;
         $('revocation-code').textContent = code;
         dialog.onclose = () => { $('revocation-code').textContent = ''; resolve(); };
-        $('btn-revocation-kept').onclick = () => dialog.close();
+        dialog.oncancel = e => e.preventDefault(); // the Escape key is not an answer
+        $('btn-revocation-kept').onclick = () => {
+            localStorage.removeItem(REVOCATION_CODE_KEY);
+            dialog.close();
+        };
         dialog.showModal();
     });
 }
@@ -239,7 +249,7 @@ $('btn-login-lost').addEventListener('click', async () => {
 // Without use for a while, the wallet locks (ARF 3.0, WIAM_16a).
 for (const event of ['pointerdown', 'keydown']) document.addEventListener(event, touchSession, { passive: true });
 setInterval(() => {
-    if (!hasSession() && screenLogin.classList.contains('hidden')) lock();
+    if (!hasSession() && (screenLogin.classList.contains('hidden') || ($('revocation-modal') as HTMLDialogElement).open)) lock();
 }, IDLE_MS / 30);
 
 // =========================================================================
@@ -1330,6 +1340,8 @@ async function init(): Promise<void> {
         redraw: async () => { await renderCredentials(); await renderActivity(); },
     });
     applyPrivacy();
+    // The page was loaded again before the person kept the code.
+    if (hasSession()) await showRevocationCode();
 
     const params = new URLSearchParams(window.location.search);
 

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
@@ -40,17 +42,22 @@ func NewHandler(service *walletprovider.Service, guard func(http.HandlerFunc) ht
 // Routes registers the endpoints on mux.
 func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /health", health.Handler("", h.checks))
-	handle(mux, "account/begin", "wallet_unit.activate", func(*http.Request, struct{}) (any, error) { return h.service.BeginAccount() })
+	handle(mux, "account/begin", "wallet_unit.activate", func(r *http.Request, _ struct{}) (any, error) {
+		return h.service.BeginAccount(network(r))
+	})
 	handle(mux, "account/finish", "wallet_unit.activate", func(r *http.Request, a answer) (any, error) {
-		account, err := h.service.FinishAccount(r.Context(), a.ID, a.Credential)
+		account, err := h.service.FinishAccount(r.Context(), network(r), a.ID, a.Credential)
 		if err == nil {
 			audit.UnitActivated(r.Context(), account.UnitID)
 		}
 		return account, err
 	})
 	handle(mux, "login/begin", "wallet_unit.login", func(*http.Request, struct{}) (any, error) { return h.service.BeginLogin() })
-	handle(mux, "login/finish", "wallet_unit.login", func(r *http.Request, a answer) (any, error) {
-		return h.service.FinishLogin(r.Context(), a.ID, a.Credential)
+	handle(mux, "login/finish", "wallet_unit.login", func(r *http.Request, a struct {
+		answer
+		UnitID string `json:"unit_id"`
+	}) (any, error) {
+		return h.service.FinishLogin(r.Context(), a.ID, a.Credential, a.UnitID)
 	})
 	handle(mux, "logout", "wallet_unit.logout", func(r *http.Request, _ struct{}) (any, error) {
 		h.service.Close(bearer(r))
@@ -85,14 +92,15 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 		return map[string]any{"signatures": signatures}, err
 	})
 	handle(mux, "revoke", "wallet_unit.revoke", func(r *http.Request, req struct {
-		Code string `json:"code"`
+		Code   string `json:"code"`
+		UnitID string `json:"unit_id"`
 	}) (any, error) {
 		var unit string
 		var err error
 		if req.Code != "" {
 			unit, err = h.service.RevokeWithCode(r.Context(), req.Code)
 		} else {
-			unit, err = h.service.RevokeOwn(r.Context(), bearer(r))
+			unit, err = h.service.RevokeOwn(r.Context(), bearer(r), req.UnitID)
 		}
 		return h.revoked(r.Context(), unit, walletprovider.ReasonUser, err)
 	})
@@ -144,6 +152,27 @@ func bearer(r *http.Request) string {
 	return token
 }
 
+// network is who calls, to limit its wallets: an IPv4 address, or the /48 of an
+// IPv6 one, which is the most that one customer gets. Cloudflare writes the
+// header and replaces that of the client: nobody can choose it from the
+// internet, only another container of the platform. Without the header,
+// everybody behind the proxy is one network.
+func network(r *http.Request) string {
+	raw := r.Header.Get("Cf-Connecting-Ip")
+	if raw == "" {
+		raw, _, _ = net.SplitHostPort(r.RemoteAddr)
+	}
+	address, err := netip.ParseAddr(raw)
+	if err != nil {
+		return ""
+	}
+	if address = address.Unmap().WithZone(""); address.Is4() {
+		return address.String()
+	}
+	prefix, _ := address.Prefix(48) // an IPv6 address always has it
+	return prefix.String()
+}
+
 func classify(err error) (string, bool) {
 	var refused *walletprovider.RequestError
 	if errors.As(err, &refused) {
@@ -162,8 +191,10 @@ func reply(w http.ResponseWriter, r *http.Request, operation string, out any, er
 		switch refused.Code {
 		case "login_required", "passkey_not_valid", "account_unknown":
 			status = http.StatusUnauthorized
-		case "wallet_revoked", "wallet_version_refused":
+		case "wallet_revoked", "wallet_version_refused", "another_wallet":
 			status = http.StatusForbidden
+		case "too_many_wallets":
+			status = http.StatusTooManyRequests
 		case "unit_unknown", "list_unknown":
 			status = http.StatusNotFound
 		}
@@ -195,7 +226,7 @@ func (h *Handler) statusList(w http.ResponseWriter, r *http.Request) {
 func certification(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"wallet_solution": map[string]any{"certified": false, "note": "Fikua Ohvea is a test environment. No conformity assessment body has certified this wallet solution."},
-		"key_storage":     map[string]any{"certified": false, "is_wscd": false, "type": "remote, software", "note": "The keys are sealed in a database. This is not a certified WSCD."},
+		"key_storage":     map[string]any{"certified": false, "is_wscd": false, "type": "remote, software", "note": "The keys are in a SoftHSM2 token, which is software. This is not a certified WSCD."},
 	})
 }
 

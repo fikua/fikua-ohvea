@@ -15,7 +15,6 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +23,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 
+	"github.com/fikua/fikua-ohvea/internal/pgtest"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/passkeytest"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/units"
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/walletprovider"
@@ -56,7 +56,7 @@ func newProvider(t *testing.T) *provider {
 		t.Fatal(err)
 	}
 	var store units.Store = units.NewMemory()
-	if url := os.Getenv("TEST_DATABASE_URL"); url != "" {
+	if url := pgtest.URL(t); url != "" {
 		pg, err := units.OpenPostgres(context.Background(), url)
 		if err != nil {
 			t.Fatal(err)
@@ -64,7 +64,7 @@ func newProvider(t *testing.T) *provider {
 		t.Cleanup(pg.Close)
 		store = pg
 	}
-	service, err := walletprovider.NewService(walletprovider.Config{BaseURL: "https://wp.example", WalletURL: wallet, WalletName: "W", RefusedVersions: []string{"0.1"}}, key, store, device)
+	service, err := walletprovider.NewService(walletprovider.Config{MaxKeys: 100, MaxNewUnits: 20, MaxNetworkKeys: 90, BaseURL: "https://wp.example", WalletURL: wallet, WalletName: "W", RefusedVersions: []string{"0.1"}}, key, store, device)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,8 +320,14 @@ func (p *provider) list(name string) string {
 
 func TestRevocation(t *testing.T) {
 	for name, revoke := range map[string]func(p *provider, session, code, unit string) (int, string){
-		"by the person": func(p *provider, session, _, _ string) (int, string) {
-			status, _ := p.call("revoke", session, nil)
+		"by the person": func(p *provider, session, _, unit string) (int, string) {
+			// The passkey of another wallet of the person does not revoke this one.
+			for _, other := range []string{"", "another"} {
+				if status, out := p.call("revoke", session, map[string]string{"unit_id": other}); status != 403 || text(out["error"]) != "another_wallet" {
+					p.t.Errorf("unit %q: %d %v", other, status, out)
+				}
+			}
+			status, _ := p.call("revoke", session, map[string]string{"unit_id": unit})
 			return status, "user"
 		},
 		"with the code": func(p *provider, _, code, _ string) (int, string) {
@@ -379,5 +385,36 @@ func TestOnlyTheWalletCallsFromABrowser(t *testing.T) {
 		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != want {
 			t.Errorf("%s: %q", origin, got)
 		}
+	}
+}
+
+func TestNetwork(t *testing.T) {
+	for _, c := range []struct{ header, remote, want string }{
+		{"203.0.113.7", "10.0.0.2:99", "203.0.113.7"},
+		{"::ffff:203.0.113.7", "10.0.0.2:99", "203.0.113.7"},
+		{"2001:db8:1:2ff::1", "10.0.0.2:99", "2001:db8:1::/48"},
+		{"2001:db8:1:9901:9::7", "10.0.0.2:99", "2001:db8:1::/48"},
+		{"2001:db8:2::7", "10.0.0.2:99", "2001:db8:2::/48"},
+		{"", "10.0.0.2:99", "10.0.0.2"},
+		{"not an address", "10.0.0.2:99", ""},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r.RemoteAddr = c.remote
+		if c.header != "" {
+			r.Header.Set("Cf-Connecting-Ip", c.header)
+		}
+		if got := network(r); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+}
+
+func TestTooManyWalletsOfOneNetwork(t *testing.T) {
+	p := newProvider(t)
+	for range 20 {
+		p.activate()
+	}
+	if status, body := p.call("account/begin", "", nil); status != http.StatusTooManyRequests || text(body["error"]) != "too_many_wallets" {
+		t.Errorf("%d %v", status, body)
 	}
 }

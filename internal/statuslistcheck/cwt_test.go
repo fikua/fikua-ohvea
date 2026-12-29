@@ -7,7 +7,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
@@ -32,9 +31,11 @@ func (k listKey) KID() string           { return "k" }
 func (k listKey) Signer() crypto.Signer { return k.key }
 func (k listKey) X5CChain() [][]byte    { return [][]byte{k.der} }
 
-func newListKey(t *testing.T) listKey {
+func newListKey(t *testing.T) listKey { return newListKeyOf(t, elliptic.P256()) }
+
+func newListKeyOf(t *testing.T, curve elliptic.Curve) listKey {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(curve, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +49,11 @@ func newListKey(t *testing.T) listKey {
 
 // identifierList is a valid list of revoked identifiers, but for what change does.
 func identifierList(t *testing.T, k listKey, uri string, change func(headers, claims map[int]any)) []byte {
+	t.Helper()
+	return signedIdentifierList(t, k, uri, crypto.SHA256, change)
+}
+
+func signedIdentifierList(t *testing.T, k listKey, uri string, hash crypto.Hash, change func(headers, claims map[int]any)) []byte {
 	t.Helper()
 	must := func(v any) []byte {
 		b, err := cbor.Marshal(v)
@@ -63,13 +69,17 @@ func identifierList(t *testing.T, k listKey, uri string, change func(headers, cl
 		change(headers, claims)
 	}
 	protected, payload := must(headers), must(claims)
-	digest := sha256.Sum256(must([]any{"Signature1", protected, []byte{}, payload}))
-	r, s, err := ecdsa.Sign(rand.Reader, k.key, digest[:])
+	digest := hash.New()
+	digest.Write(must([]any{"Signature1", protected, []byte{}, payload}))
+	r, s, err := ecdsa.Sign(rand.Reader, k.key, digest.Sum(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return must([]any{protected, map[int]any{}, payload, append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...)})
+	size := (k.key.Params().BitSize + 7) / 8
+	return must([]any{protected, map[int]any{}, payload, append(r.FillBytes(make([]byte, size)), s.FillBytes(make([]byte, size))...)})
 }
+
+func anyList(*x509.Certificate) SignerCheck { return anySigner }
 
 func TestCheckMdoc(t *testing.T) {
 	k := newListKey(t)
@@ -93,6 +103,10 @@ func TestCheckMdoc(t *testing.T) {
 	inList := func(idx uint64) map[string]any { return map[string]any{"idx": idx, "uri": uri + "/list"} }
 	inIDs := func(id string) map[string]any { return map[string]any{"id": []byte(id), "uri": uri + "/list"} }
 	copies := new(cache)
+	// Read both lists first: the order of the cases below changes in each run.
+	if err := checkMdoc(t.Context(), copies, client, map[string]any{"status_list": inList(0), "identifier_list": inIDs("valid-1")}, anyList); err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		status map[string]any
 		want   string
@@ -106,9 +120,10 @@ func TestCheckMdoc(t *testing.T) {
 		"valid in one, revoked in other": {map[string]any{"status_list": inList(0), "identifier_list": inIDs("revoked-1")}, "INVALID"},
 		"no identifier":                  {map[string]any{"identifier_list": map[string]any{"uri": uri}}, "no valid identifier_list"},
 		"a status list without index":    {map[string]any{"status_list": map[string]any{"uri": uri}}, "no valid status_list"},
+		"a certificate that is not one":  {map[string]any{"status_list": map[string]any{"idx": uint64(0), "uri": uri + "/list", "certificate": []byte("x")}}, "is not valid"},
 		"another mechanism":              {map[string]any{"other": 1}, "names no"},
 	} {
-		err := checkMdoc(t.Context(), copies, client, c.status, anySigner)
+		err := checkMdoc(t.Context(), copies, client, c.status, anyList)
 		if (c.want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -117,8 +132,59 @@ func TestCheckMdoc(t *testing.T) {
 	if n := reads.Load(); n != 3 {
 		t.Errorf("%d reads", n)
 	}
-	if err := checkMdoc(t.Context(), new(cache), client, map[string]any{"status_list": inList(0)}, func([]*x509.Certificate) error { return errors.New("no") }); err == nil {
+	if err := checkMdoc(t.Context(), new(cache), client, map[string]any{"status_list": inList(0)}, func(*x509.Certificate) SignerCheck {
+		return func([]*x509.Certificate) error { return errors.New("no") }
+	}); err == nil {
 		t.Error("a signer that is not trusted")
+	}
+}
+
+// Each list has its own certificate in the MSO (CIR (EU) 2024/2979, EAA-6.2.10.1-06).
+func TestTheCertificateOfTheList(t *testing.T) {
+	k := newListKey(t)
+	uri, client := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(identifierList(t, k, "https://"+r.Host+r.URL.Path, nil))
+	}))
+	for _, der := range [][]byte{nil, newListKey(t).der} {
+		info := map[string]any{"id": []byte("valid-1"), "uri": uri + "/list"}
+		if der != nil {
+			info["certificate"] = der
+		}
+		var got []byte
+		err := checkMdoc(t.Context(), new(cache), client, map[string]any{"identifier_list": info}, func(c *x509.Certificate) SignerCheck {
+			if c != nil {
+				got = c.Raw
+			}
+			return anySigner
+		})
+		if err != nil || !bytes.Equal(got, der) {
+			t.Errorf("%v, %d bytes, want %d", err, len(got), len(der))
+		}
+	}
+}
+
+func TestAlgorithmsOfAList(t *testing.T) {
+	const uri = "https://issuer.example/list"
+	for name, c := range map[string]struct {
+		curve elliptic.Curve
+		alg   int
+		hash  crypto.Hash
+		ok    bool
+	}{
+		"ES256":                 {elliptic.P256(), -7, crypto.SHA256, true},
+		"ES384":                 {elliptic.P384(), -35, crypto.SHA384, true},
+		"ES512":                 {elliptic.P521(), -36, crypto.SHA512, true},
+		"ES384 with P-256":      {elliptic.P256(), -35, crypto.SHA384, false},
+		"ES256 with P-384":      {elliptic.P384(), -7, crypto.SHA256, false},
+		"ES384 with SHA-256":    {elliptic.P384(), -35, crypto.SHA256, false},
+		"an unknown algorithm":  {elliptic.P256(), -47, crypto.SHA256, false},
+		"a brainpool algorithm": {elliptic.P256(), -265, crypto.SHA256, false},
+	} {
+		k := newListKeyOf(t, c.curve)
+		list := signedIdentifierList(t, k, uri, c.hash, func(h, _ map[int]any) { h[1] = c.alg })
+		if _, err := readIdentifiersCWT(list, uri, time.Now(), anySigner); (err == nil) != c.ok {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

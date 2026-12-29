@@ -3,11 +3,14 @@ package token
 import (
 	"crypto/ecdsa"
 	"crypto/sha256"
+	"errors"
 	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/miekg/pkcs11"
 
 	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/wscd"
 )
@@ -27,7 +30,7 @@ func first(paths ...string) string {
 
 // open makes a SoftHSM2 token. The library reads its configuration once, so
 // only one test of this process can call it.
-func open(t *testing.T) *Device {
+func open(t *testing.T) (d *Device, again func()) {
 	t.Helper()
 	library := first("/usr/lib/softhsm/libsofthsm2.so", "/opt/homebrew/lib/softhsm/libsofthsm2.so", "/usr/local/lib/softhsm/libsofthsm2.so")
 	util, err := exec.LookPath("softhsm2-util")
@@ -52,7 +55,7 @@ func open(t *testing.T) *Device {
 	if _, err := Open(library, "units", "0000"); err == nil {
 		t.Error("a wrong PIN")
 	}
-	d, err := Open(library, "units", pin)
+	d, err = Open(library, "units", pin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,11 +64,20 @@ func open(t *testing.T) *Device {
 			t.Error(err)
 		}
 	})
-	return d
+	return d, func() {
+		if err := d.Close(); err != nil {
+			t.Fatal(err)
+		}
+		restarted, err := Open(library, "units", pin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.ctx, d.session, d.handles = restarted.ctx, restarted.session, restarted.handles
+	}
 }
 
 func TestDevice(t *testing.T) {
-	d := open(t)
+	d, restart := open(t)
 	digest := sha256.Sum256([]byte("what the person signs"))
 	public, id, err := d.Create("unit-a")
 	if err != nil {
@@ -98,11 +110,24 @@ func TestDevice(t *testing.T) {
 		}
 	}
 
+	attributes, err := d.ctx.GetAttributeValue(d.session, d.handles["unit-a"][string(id)], []*pkcs11.Attribute{
+		pkcs11.NewAttribute(pkcs11.CKA_SENSITIVE, nil), pkcs11.NewAttribute(pkcs11.CKA_EXTRACTABLE, nil)})
+	if err != nil || attributes[0].Value[0] != 1 || attributes[1].Value[0] != 0 {
+		t.Errorf("the private key can leave the token: %v %v", attributes, err)
+	}
+	// The keys that were made before this process.
+	if restart(); len(d.handles["unit-a"]) != 2 || len(d.handles["unit-b"]) != 1 {
+		t.Fatal(d.handles)
+	}
+	if _, err := d.Sign("unit-a", id, digest[:]); err != nil {
+		t.Error(err)
+	}
+
 	if err := d.Destroy("unit-a", id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Sign("unit-a", id, digest[:]); err == nil {
-		t.Error("a destroyed key signs")
+	if _, err := d.Sign("unit-a", id, digest[:]); !errors.Is(err, wscd.ErrNoKey) {
+		t.Errorf("a destroyed key: %v", err)
 	}
 	if _, err := d.Sign("unit-a", second, digest[:]); err != nil {
 		t.Error("the other key of the unit is lost")
@@ -115,5 +140,12 @@ func TestDevice(t *testing.T) {
 	}
 	if _, err := d.Sign("unit-b", other, digest[:]); err != nil {
 		t.Error("the key of the other unit is lost")
+	}
+	// Not only forgotten: they are not in the token any more.
+	if err := d.load(); err != nil || len(d.handles) != 1 || len(d.handles["unit-b"]) != 1 {
+		t.Errorf("%v, %v", err, d.handles)
+	}
+	if err := d.Destroy("unit-a", id); err != nil {
+		t.Errorf("a key that is not there: %v", err)
 	}
 }

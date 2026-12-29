@@ -24,6 +24,9 @@ type Unit struct {
 	CodeHash  []byte
 	CreatedAt time.Time
 	LastSeen  time.Time
+	// Network is a code of the network that activated the unit. The address does
+	// not come out of it. Empty: not known.
+	Network []byte
 	// RevokedAt is zero while the unit is valid. There is no way back.
 	RevokedAt    time.Time
 	RevokeReason string
@@ -60,7 +63,30 @@ type Attestation struct {
 var (
 	ErrNotFound = errors.New("units: not found")
 	ErrTaken    = errors.New("units: this index is taken")
+	ErrRevoked  = errors.New("units: the unit is revoked")
+	ErrFull     = errors.New("units: too many keys")
 )
+
+// Counts are numbers of keys: of one unit, of all of them, of the new ones
+// together, and of those of the network of the unit.
+type Counts struct{ Unit, All, New, Network int }
+
+// Limits of the number of keys that one unit can reach.
+type Limits struct {
+	Unit, All int
+	// New is the limit of all the units made after Since together. It is only for
+	// one of them; zero: this unit is not new.
+	New   int
+	Since time.Time
+	// Network is the limit of all the units of one network; zero: no limit.
+	Network int
+}
+
+// Pass says whether the unit goes over a limit with more keys.
+func (l Limits) Pass(c Counts, more int) bool {
+	return c.Unit+more > l.Unit || c.All+more > l.All || l.New > 0 && c.New+more > l.New ||
+		l.Network > 0 && c.Network+more > l.Network
+}
 
 // Store keeps the units.
 type Store interface {
@@ -72,13 +98,23 @@ type Store interface {
 	// Seen writes the passkey counter and the time of the last use.
 	Seen(ctx context.Context, id string, passkey webauthn.Credential, at time.Time) error
 	// Revoke revokes the unit and its attestations, and destroys its keys, all
-	// or nothing. Revoking twice keeps the first reason.
+	// or nothing. It forgets the network too: a revoked unit has no more keys.
+	// Revoking twice keeps the first reason.
 	Revoke(ctx context.Context, id, reason string, at time.Time) error
 
-	AddKeys(ctx context.Context, keys []Key) error
+	// AddKeys keeps new keys of one unit, all or none: ErrRevoked for a revoked
+	// unit, and ErrFull when the unit or all of them would pass their limit.
+	AddKeys(ctx context.Context, unitID string, keys []Key, limits Limits) error
 	Keys(ctx context.Context, unitID string, ids []string) ([]Key, error)
-	CountKeys(ctx context.Context, unitID string) (int, error)
-	DeleteKeys(ctx context.Context, unitID string, ids []string) error
+	// CountKeys counts the keys. The new units are those made after since.
+	CountKeys(ctx context.Context, unitID string, since time.Time) (Counts, error)
+	// KeysByUnit is the number of keys of each unit that has some.
+	KeysByUnit(ctx context.Context) (map[string]int, error)
+	// DeleteKeys returns the keys that it deleted. An unknown one is not an error.
+	DeleteKeys(ctx context.Context, unitID string, ids []string) ([]Key, error)
+
+	// UnusedKeys are the keys of the units last seen before a time.
+	UnusedKeys(ctx context.Context, before time.Time) ([]Key, error)
 
 	// AddAttestation returns ErrTaken when the list has the index.
 	AddAttestation(ctx context.Context, a Attestation) error
@@ -161,7 +197,7 @@ func (m *Memory) Revoke(_ context.Context, id, reason string, at time.Time) erro
 		return ErrNotFound
 	}
 	if !u.Revoked() {
-		u.RevokedAt, u.RevokeReason = at, reason
+		u.RevokedAt, u.RevokeReason, u.Network = at, reason, nil
 		m.units[id] = u
 	}
 	for i := range m.attestations {
@@ -174,9 +210,15 @@ func (m *Memory) Revoke(_ context.Context, id, reason string, at time.Time) erro
 }
 
 // AddKeys implements Store.
-func (m *Memory) AddKeys(_ context.Context, keys []Key) error {
+func (m *Memory) AddKeys(_ context.Context, unitID string, keys []Key, limits Limits) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.units[unitID].Revoked() {
+		return ErrRevoked
+	}
+	if limits.Pass(m.count(unitID, limits.Since), len(keys)) {
+		return ErrFull
+	}
 	for _, k := range keys {
 		m.keys[k.ID] = k
 	}
@@ -199,24 +241,65 @@ func (m *Memory) Keys(_ context.Context, unitID string, ids []string) ([]Key, er
 }
 
 // CountKeys implements Store.
-func (m *Memory) CountKeys(_ context.Context, unitID string) (int, error) {
+func (m *Memory) CountKeys(_ context.Context, unitID string, since time.Time) (Counts, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n := 0
+	return m.count(unitID, since), nil
+}
+
+func (m *Memory) count(unitID string, since time.Time) Counts {
+	c := Counts{All: len(m.keys)}
+	network := m.units[unitID].Network
 	for _, k := range m.keys {
 		if k.UnitID == unitID {
-			n++
+			c.Unit++
+		}
+		if m.units[k.UnitID].CreatedAt.After(since) {
+			c.New++
+		}
+		if len(network) > 0 && slices.Equal(m.units[k.UnitID].Network, network) {
+			c.Network++
 		}
 	}
-	return n, nil
+	return c
+}
+
+// KeysByUnit implements Store.
+func (m *Memory) KeysByUnit(context.Context) (map[string]int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]int{}
+	for _, k := range m.keys {
+		out[k.UnitID]++
+	}
+	return out, nil
 }
 
 // DeleteKeys implements Store.
-func (m *Memory) DeleteKeys(_ context.Context, unitID string, ids []string) error {
+func (m *Memory) DeleteKeys(_ context.Context, unitID string, ids []string) ([]Key, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	maps.DeleteFunc(m.keys, func(id string, k Key) bool { return k.UnitID == unitID && slices.Contains(ids, id) })
-	return nil
+	var deleted []Key
+	for _, id := range ids {
+		if k, ok := m.keys[id]; ok && k.UnitID == unitID {
+			deleted = append(deleted, k)
+			delete(m.keys, id)
+		}
+	}
+	return deleted, nil
+}
+
+// UnusedKeys implements Store.
+func (m *Memory) UnusedKeys(_ context.Context, before time.Time) ([]Key, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var unused []Key
+	for _, k := range m.keys {
+		if m.units[k.UnitID].LastSeen.Before(before) {
+			unused = append(unused, k)
+		}
+	}
+	return unused, nil
 }
 
 // AddAttestation implements Store.

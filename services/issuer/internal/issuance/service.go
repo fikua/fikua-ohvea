@@ -399,7 +399,8 @@ func (s *Service) withinWalletStatus(ctx context.Context, def registryclient.Def
 		if left < time.Hour {
 			return def, oauth2.BadRequest(oauth2.CredentialRequestDenied, "The wallet provider does not keep the status of this wallet long enough")
 		}
-		def.Rulebook.MaxValiditySeconds = int64(left.Seconds())
+		// Whole hours: an exact second, the same in each copy, would link them.
+		def.Rulebook.MaxValiditySeconds = int64(left.Truncate(time.Hour).Seconds())
 	}
 	return def, nil
 }

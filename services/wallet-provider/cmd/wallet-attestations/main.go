@@ -50,24 +50,50 @@ func main() {
 	if err != nil {
 		telemetry.Fatal("key storage not opened", "startup.wscd", err)
 	}
-	service, err := walletprovider.NewService(walletprovider.Config{
-		BaseURL: cfg.BaseURL, WalletURL: cfg.WalletURL, WalletName: cfg.WalletName, RefusedVersions: cfg.RefusedVersions,
-	}, signingKey, store, device)
+	service, err := walletprovider.NewService(serviceConfig(cfg), signingKey, store, device)
 	if err != nil {
 		telemetry.Fatal("wallet provider not started", "startup.service", err)
 	}
+	handler := start(context.Background(), cfg, service, checks)
+	slog.Info("listening", "addr", cfg.Addr, "iss", cfg.BaseURL, "wallet", cfg.WalletURL)
+	if err := http.ListenAndServe(cfg.Addr, handler); err != nil {
+		telemetry.Fatal("server stopped", "server.stopped", err)
+	}
+}
+
+// start begins the work in the background, until ctx ends, and returns the API.
+func start(ctx context.Context, cfg config.Config, service *walletprovider.Service, checks map[string]health.Check) http.Handler {
+	go reclaim(ctx, service)
 	guard := operatorauth.Closed
 	if cfg.Operators.Issuer != "" {
 		cfg.Operators.HTTPClient = telemetry.HTTPClient(10 * time.Second)
 		guard = operatorauth.New(cfg.Operators).Wrap
 	}
-
 	mux := http.NewServeMux()
 	httpapi.NewHandler(service, guard, checks).Routes(mux)
+	return telemetry.HTTPHandler(httpapi.WithCORS(mux, cfg.WalletURL))
+}
 
-	slog.Info("listening", "addr", cfg.Addr, "iss", cfg.BaseURL, "wallet", cfg.WalletURL)
-	if err := http.ListenAndServe(cfg.Addr, telemetry.HTTPHandler(httpapi.WithCORS(mux, cfg.WalletURL))); err != nil {
-		telemetry.Fatal("server stopped", "server.stopped", err)
+func serviceConfig(cfg config.Config) walletprovider.Config {
+	return walletprovider.Config{
+		BaseURL: cfg.BaseURL, WalletURL: cfg.WalletURL, WalletName: cfg.WalletName, RefusedVersions: cfg.RefusedVersions,
+		MaxKeys: cfg.MaxKeys, MaxNewUnits: cfg.MaxNewUnits, MaxNetworkKeys: cfg.MaxNetworkKeys, Secret: cfg.WSCDPin,
+	}
+}
+
+// reclaim takes back the room of the wallets that nobody opens, now and every six hours.
+func reclaim(ctx context.Context, service *walletprovider.Service) {
+	for {
+		if n, err := service.Reclaim(ctx); err != nil {
+			slog.Error("the keys of unused wallets are not reclaimed", telemetry.ErrorAttrs("wscd.reclaim", err)...)
+		} else if n > 0 {
+			slog.Info("keys of unused wallets destroyed", "keys", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(6 * time.Hour):
+		}
 	}
 }
 
@@ -111,8 +137,8 @@ func loadSigningKey(cfg config.Config) (*walletprovider.SigningKey, error) {
 	return walletprovider.NewSigningKey(signer, [][]byte{leafDER})
 }
 
-// openDevice opens the token with the credential keys. Without a PIN they are in
-// memory: a local run.
+// openDevice opens the token with the credential keys. Without a PIN (only a local
+// run, see config.Load) they are in memory.
 func openDevice(cfg config.Config) (wscd.Device, error) {
 	if cfg.WSCDPin == "" {
 		slog.Warn("the credential keys are in memory: they are lost on restart")

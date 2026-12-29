@@ -18,6 +18,8 @@ import (
 	"sync"
 
 	"github.com/miekg/pkcs11"
+
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/wscd"
 )
 
 const (
@@ -34,6 +36,9 @@ type Device struct {
 	ctx     *pkcs11.Ctx
 	mu      sync.Mutex
 	session pkcs11.SessionHandle
+	// handles are the keys of the token, by unit and identifier. A search in the
+	// token reads all of it, so there is only one, at the start.
+	handles map[string]map[string]pkcs11.ObjectHandle
 }
 
 // Open logs in to the token with that label. A process can open one library
@@ -53,7 +58,11 @@ func Open(library, label, pin string) (*Device, error) {
 		ctx.Destroy()
 		return nil, err
 	}
-	return &Device{ctx: ctx, session: session}, nil
+	d := &Device{ctx: ctx, session: session}
+	if err := d.load(); err != nil {
+		return nil, errors.Join(err, d.Close())
+	}
+	return d, nil
 }
 
 func login(ctx *pkcs11.Ctx, label, pin string) (pkcs11.SessionHandle, error) {
@@ -119,7 +128,15 @@ func (d *Device) Create(owner string) (*ecdsa.PublicKey, []byte, error) {
 	if err != nil {
 		return nil, nil, errors.Join(err, d.ctx.DestroyObject(d.session, private))
 	}
+	d.keep(owner, id, private)
 	return key, id, nil
+}
+
+func (d *Device) keep(owner string, id []byte, key pkcs11.ObjectHandle) {
+	if d.handles[owner] == nil {
+		d.handles[owner] = map[string]pkcs11.ObjectHandle{}
+	}
+	d.handles[owner][string(id)] = key
 }
 
 // point reads a public key and forgets it.
@@ -148,14 +165,11 @@ func (d *Device) Sign(owner string, sealed, digest []byte) ([]byte, error) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	keys, err := d.find(owner, sealed)
-	if err != nil {
-		return nil, err
+	key, ok := d.handles[owner][string(sealed)]
+	if !ok {
+		return nil, wscd.ErrNoKey
 	}
-	if len(keys) != 1 {
-		return nil, errors.New("wscd: the unit has no such key")
-	}
-	if err := d.ctx.SignInit(d.session, []*pkcs11.Mechanism{pkcs11.NewMechanism(pkcs11.CKM_ECDSA, nil)}, keys[0]); err != nil {
+	if err := d.ctx.SignInit(d.session, []*pkcs11.Mechanism{pkcs11.NewMechanism(pkcs11.CKM_ECDSA, nil)}, key); err != nil {
 		return nil, fmt.Errorf("wscd: sign: %w", err)
 	}
 	signature, err := d.ctx.Sign(d.session, digest)
@@ -172,33 +186,31 @@ func (d *Device) Sign(owner string, sealed, digest []byte) ([]byte, error) {
 func (d *Device) Destroy(owner string, sealed []byte) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	keys, err := d.find(owner, sealed)
-	if err != nil {
-		return err
+	var failed error
+	for id, key := range d.handles[owner] {
+		if sealed != nil && id != string(sealed) {
+			continue
+		}
+		if err := d.ctx.DestroyObject(d.session, key); err != nil {
+			failed = errors.Join(failed, err)
+			continue
+		}
+		delete(d.handles[owner], id)
 	}
-	for _, key := range keys {
-		err = errors.Join(err, d.ctx.DestroyObject(d.session, key))
+	if len(d.handles[owner]) == 0 {
+		delete(d.handles, owner)
 	}
-	if err != nil {
-		return fmt.Errorf("wscd: destroy a key: %w", err)
+	if failed != nil {
+		return fmt.Errorf("wscd: destroy a key: %w", failed)
 	}
 	return nil
 }
 
-// find gives the key of a unit; with a nil id, all of them.
-func (d *Device) find(owner string, id []byte) ([]pkcs11.ObjectHandle, error) {
-	if owner == "" {
-		return nil, errors.New("wscd: a key without a unit")
-	}
-	template := []*pkcs11.Attribute{pkcs11.NewAttribute(pkcs11.CKA_CLASS, pkcs11.CKO_PRIVATE_KEY), pkcs11.NewAttribute(pkcs11.CKA_LABEL, owner)}
-	if id != nil {
-		if len(id) != idSize {
-			return nil, errors.New("wscd: this is not a key of the token")
-		}
-		template = append(template, pkcs11.NewAttribute(pkcs11.CKA_ID, id))
-	}
-	if err := d.ctx.FindObjectsInit(d.session, template); err != nil {
-		return nil, fmt.Errorf("wscd: search a key: %w", err)
+// load finds every key of the token.
+func (d *Device) load() error {
+	d.handles = map[string]map[string]pkcs11.ObjectHandle{}
+	if err := d.ctx.FindObjectsInit(d.session, []*pkcs11.Attribute{pkcs11.NewAttribute(pkcs11.CKA_CLASS, pkcs11.CKO_PRIVATE_KEY)}); err != nil {
+		return fmt.Errorf("wscd: search the keys: %w", err)
 	}
 	var all []pkcs11.ObjectHandle
 	var err error
@@ -210,7 +222,14 @@ func (d *Device) find(owner string, id []byte) ([]pkcs11.ObjectHandle, error) {
 		all = append(all, found...)
 	}
 	if err := errors.Join(err, d.ctx.FindObjectsFinal(d.session)); err != nil {
-		return nil, fmt.Errorf("wscd: search a key: %w", err)
+		return fmt.Errorf("wscd: search the keys: %w", err)
 	}
-	return all, nil
+	for _, key := range all {
+		is, err := d.ctx.GetAttributeValue(d.session, key, []*pkcs11.Attribute{pkcs11.NewAttribute(pkcs11.CKA_LABEL, nil), pkcs11.NewAttribute(pkcs11.CKA_ID, nil)})
+		if err != nil {
+			return fmt.Errorf("wscd: read a key: %w", err)
+		}
+		d.keep(string(is[0].Value), is[1].Value, key)
+	}
+	return nil
 }

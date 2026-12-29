@@ -107,11 +107,13 @@ func TestSignedMetadata(t *testing.T) {
 		t.Fatalf("issuer_info = %+v", got.IssuerInfo)
 	}
 	var data struct {
-		Identifier string `json:"identifier"`
-		Registry   string `json:"registryURI"`
-		Provides   []any  `json:"providesAttestations"`
+		Identifier string                           `json:"identifier"`
+		Registry   string                           `json:"registryURI"`
+		Provides   []any                            `json:"providesAttestations"`
+		Service    []struct{ Lang, Content string } `json:"srvDescription"`
 	}
-	if err := json.Unmarshal(got.IssuerInfo[1].Data, &data); err != nil || data.Identifier != "NTRES-PID" || data.Registry == "" || len(data.Provides) != 1 {
+	if err := json.Unmarshal(got.IssuerInfo[1].Data, &data); err != nil || data.Identifier != "NTRES-PID" || data.Registry == "" || len(data.Provides) != 1 ||
+		len(data.Service) != 1 || data.Service[0].Lang == "" || data.Service[0].Content == "" {
 		t.Errorf("dataset = %+v, %v", data, err)
 	}
 }

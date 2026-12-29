@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
-	"crypto/sha256"
+	"crypto/elliptic"
+	_ "crypto/sha256" // the hashes of algorithms
+	_ "crypto/sha512"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -28,6 +31,18 @@ var (
 	cwtIdentifiers = form{accept: typeIdentifiersCWT, read: readIdentifiersCWT}
 )
 
+// algorithms of a list, by COSE number (EAA-6.2.10.1-08). The three with a
+// brainpool curve are not here: crypto/x509 cannot read their certificates, so
+// a credential with such a list is refused.
+var algorithms = map[int64]struct {
+	curve elliptic.Curve
+	hash  crypto.Hash
+}{
+	-7:  {elliptic.P256(), crypto.SHA256},
+	-35: {elliptic.P384(), crypto.SHA384},
+	-36: {elliptic.P521(), crypto.SHA512},
+}
+
 var strictCBOR = func() cbor.DecMode {
 	mode, err := cbor.DecOptions{DupMapKey: cbor.DupMapKeyEnforcedAPF}.DecMode()
 	if err != nil {
@@ -40,10 +55,9 @@ var strictCBOR = func() cbor.DecMode {
 // revoked. status has to name a list; both, if it names two. again reads it
 // also when there is a copy.
 //
-// The list has to be signed by whom trusted accepts. The certificate that the
-// MSO can have for its list (EAA-6.2.10.1-06) is not used: a list that needs
-// it is refused.
-func CheckMdoc(ctx context.Context, status map[string]any, again bool, trusted SignerCheck) error {
+// trusted gives who can sign a list, from the certificate that the MSO has for
+// that list (EAA-6.2.10.1-06). It is nil when the MSO has none.
+func CheckMdoc(ctx context.Context, status map[string]any, again bool, trusted ListSigner) error {
 	copies := &lists
 	if again {
 		copies = new(cache)
@@ -51,7 +65,25 @@ func CheckMdoc(ctx context.Context, status map[string]any, again bool, trusted S
 	return checkMdoc(ctx, copies, httpClient, status, trusted)
 }
 
-func checkMdoc(ctx context.Context, copies *cache, client *http.Client, status map[string]any, trusted SignerCheck) error {
+// ListSigner says who can sign a list, from the certificate of the MSO for it.
+type ListSigner func(certificate *x509.Certificate) SignerCheck
+
+// of reads the certificate of one mechanism of the status.
+func (l ListSigner) of(mechanism any) (SignerCheck, error) {
+	info, _ := mechanism.(map[string]any)
+	value, ok := info["certificate"]
+	if !ok {
+		return l(nil), nil
+	}
+	der, _ := value.([]byte)
+	certificate, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, errors.New("statuslistcheck: the certificate for the list in the credential is not valid")
+	}
+	return l(certificate), nil
+}
+
+func checkMdoc(ctx context.Context, copies *cache, client *http.Client, status map[string]any, signer ListSigner) error {
 	_, inStatusList := status["status_list"]
 	_, inIdentifiers := status["identifier_list"]
 	if !inStatusList && !inIdentifiers {
@@ -61,6 +93,10 @@ func checkMdoc(ctx context.Context, copies *cache, client *http.Client, status m
 		ref, ok := ParseRef(status)
 		if !ok {
 			return errors.New("statuslistcheck: the status of the credential has no valid status_list")
+		}
+		trusted, err := signer.of(status["status_list"])
+		if err != nil {
+			return err
 		}
 		value, err := copies.look(ctx, client, cwtStatus, ref.URI, trusted, time.Now(), func(l statusList) (uint8, error) { return l.at(ref.Idx) })
 		if err := requireValid(ctx, ref, value, err); err != nil {
@@ -73,6 +109,10 @@ func checkMdoc(ctx context.Context, copies *cache, client *http.Client, status m
 		uri, _ := list["uri"].(string)
 		if len(id) == 0 || uri == "" {
 			return errors.New("statuslistcheck: the status of the credential has no valid identifier_list")
+		}
+		trusted, err := signer.of(list)
+		if err != nil {
+			return err
 		}
 		value, err := copies.look(ctx, client, cwtIdentifiers, uri, trusted, time.Now(), func(l statusList) (uint8, error) {
 			if l.revoked[string(id)] {
@@ -165,8 +205,9 @@ func verifyCWT(body []byte, typ, uri string, now time.Time, trusted SignerCheck)
 	if err := strictCBOR.Unmarshal(sign1.Protected, &headers); err != nil {
 		return fail("the protected header of the list is not valid")
 	}
-	if headers.Algorithm != -7 {
-		return fail("the algorithm of the list is %d, not ES256", headers.Algorithm)
+	algorithm, ok := algorithms[headers.Algorithm]
+	if !ok {
+		return fail("the algorithm of the list is %d, not ES256, ES384 or ES512", headers.Algorithm)
 	}
 	if headers.Type != typ {
 		return fail("the type of the list is %v, not %s", headers.Type, typ)
@@ -176,16 +217,18 @@ func verifyCWT(body []byte, typ, uri string, now time.Time, trusted SignerCheck)
 		return fail("the list has no valid x5chain")
 	}
 	key, ok := chain[0].PublicKey.(*ecdsa.PublicKey)
-	if !ok || len(sign1.Signature) != 64 {
+	size := (algorithm.curve.Params().BitSize + 7) / 8
+	if !ok || key.Curve != algorithm.curve || len(sign1.Signature) != 2*size {
 		return fail("the signature of the list is invalid")
 	}
 	signed, err := cbor.Marshal([]any{"Signature1", sign1.Protected, []byte{}, sign1.Payload})
 	if err != nil {
 		return fail("the signature of the list is invalid")
 	}
-	digest := sha256.Sum256(signed)
-	r, s := new(big.Int).SetBytes(sign1.Signature[:32]), new(big.Int).SetBytes(sign1.Signature[32:])
-	if !ecdsa.Verify(key, digest[:], r, s) {
+	digest := algorithm.hash.New()
+	digest.Write(signed)
+	r, s := new(big.Int).SetBytes(sign1.Signature[:size]), new(big.Int).SetBytes(sign1.Signature[size:])
+	if !ecdsa.Verify(key, digest.Sum(nil), r, s) {
 		return fail("the signature of the list is invalid")
 	}
 	if err := trusted(chain); err != nil {

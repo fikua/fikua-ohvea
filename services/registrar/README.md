@@ -8,7 +8,7 @@ Why it is like this: [docs/design.md](docs/design.md).
 
 `data/register.yaml` is the source of truth, reviewed by PR. Its field names are those of TS5. The service checks the file at start and stops when it is wrong: the JSON schema of TS5, the members that must be present, unique identifiers, the entitlements of ETSI TS 119 475, and a status that agrees with its dates.
 
-- **To change it:** open a PR, or use the online registration.
+- **To change it:** open a PR. The entities of the online registration are not in this file.
 - **To suspend or end a service:** set `status` and `suspendedAt` or `revokedAt`. For an intended use, set `revokedAt`.
 - **Never delete** an entity, a service or an intended use. The CIR (EU) 2025/848 asks to keep the data for 10 years.
 
@@ -33,7 +33,7 @@ An answer is a compact JWS (ES256, `application/jwt`) with `iss`, `iat` and `dat
 
 `rc-wrp+jwt` of ETSI TS 119 475 v1.2.1, signed (JAdES B-B) by the provider of registration certificates, which has its own seal. They come from the register and are not stored. Each one is valid for 30 days.
 
-- A hash of the content gives the index in the status list. Every index that is not of a certificate in force is revoked. So a change in the register revokes the certificate that it had before.
+- Each certificate has its own index in the status list, and PostgreSQL keeps it. A change in the register, a suspension too, revokes at once and for ever the certificate of before. When the service is active again, its certificate has another index: the wallet or the service has to get it again.
 - `service_id` and `service_name` are our names. The ARF asks for these data (RPRC_04a), and TS 119 475 has no member for them yet.
 
 ### Online registration
@@ -46,7 +46,17 @@ An answer is a compact JWS (ES256, `application/jwt`) with `iss`, `iat` and `dat
 | `POST /operator/wrp/{identifier}/services/{serviceIdentifier}/status` | operator | `{"status": "active, suspended or revoked", "reason": "…"}` |
 | `GET /operator/changes` | operator | every application, decision and change |
 
-`register.yaml` is the start. The changes are in PostgreSQL, in order, and are never deleted. An operator sends an access token of the realm, as in the issuer. Without `OPERATOR_ISSUER` these routes are closed. At most 20 applications per hour.
+The changes are in PostgreSQL, in order, and are never deleted.
+
+- The data of an entity of `register.yaml` change only with a PR. The online registration is for the entities that are not in the file. If a PR adds one of them to the file, the file wins. An online entity that repeats an identifier of the file is not published, and the service writes an error.
+- An entity with a change that is not used, or with a service that an operator ended and that is not in the register any more, cannot apply again, with none of its identifiers: the answer is 409. A PR that takes the conflict away, or that adds the entity to the file, solves it.
+- A status that an operator sets applies to every entity, also after a new version of the file. What is revoked online does not come back. What only the file revokes comes back if a PR takes the revocation out of the file.
+- An operator can activate a service that the file suspends. If a PR suspends it again with another `suspendedAt`, it is suspended.
+- The registrar sets the status and the dates. Those that the applicant writes are not used, except that `revokedAt` in an intended use asks to end it.
+- An application is refused with 409 when the entity changed after it.
+- When the database does not answer to a change, the answer is 503, and it says whether the change can be in the log. If it can, the registrar writes it again every 10 seconds until the log has it, and then the register has it too. Meanwhile it takes no other change. A restart ends these attempts: the log of the service names the change, and the operator looks in `GET /operator/changes` and sends it again if it is not there.
+
+An operator sends an access token of the realm, as in the issuer. Without `OPERATOR_ISSUER` these routes are closed. At most 20 applications per hour.
 
 ### Filters
 
@@ -84,7 +94,7 @@ An answer is a compact JWS (ES256, `application/jwt`) with `iss`, `iat` and `dat
 | `FIKUA_DSS_CREDENTIAL_PASSWORD` | | |
 | `WRPRC_DSS_CLIENT_ID`, `WRPRC_DSS_CLIENT_SECRET`, `WRPRC_DSS_CREDENTIAL_PASSWORD` | | the seal of the provider of registration certificates |
 | `WRPRC_DSS_CREDENTIAL_ID` | `sandbox-registration-certificate-provider-ohvea-001` | |
-| `REGISTRAR_DB_URL` | | PostgreSQL. Without it, the changes are lost on restart |
+| `REGISTRAR_DB_URL` | | PostgreSQL: the changes and the indexes of the status list. Necessary, except with `REGISTRAR_DEV_SIGNER=1` |
 | `OPERATOR_ISSUER`, `OPERATOR_JWKS_URL`, `OPERATOR_AUDIENCE`, `OPERATOR_GROUP` | | who may decide |
 | `REGISTRAR_DEV_SIGNER` | | `1` signs with a throw-away key when Fikua Sign is not configured. Local runs only; logs a warning |
 

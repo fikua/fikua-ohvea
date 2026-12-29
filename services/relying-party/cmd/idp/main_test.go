@@ -4,12 +4,17 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,5 +80,43 @@ func TestLoadVerifierFailsWhenKeyWithoutCertificate(t *testing.T) {
 	cfg := config.Config{CertsDir: dir, VerifierBaseURL: "https://verifier.example.test"}
 	if _, err := loadVerifier(cfg, session.NewStore()); err == nil {
 		t.Fatal("key without certificate accepted")
+	}
+}
+
+// A verifier with a registration is not open: only its clients create sessions,
+// and only for a use that the register has.
+func TestARegisteredVerifierIsNotOpen(t *testing.T) {
+	registrar := httptest.NewServer(http.NotFoundHandler())
+	defer registrar.Close()
+	dir := t.TempDir()
+	writeAccessFiles(t, dir, true)
+	clients := filepath.Join(dir, "clients.yaml")
+	if err := os.WriteFile(clients, []byte(fmt.Sprintf("api_clients: [{client_id: demo, secret_sha256: %x, intended_uses: [sign-in]}]", sha256.Sum256([]byte("s")))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		registration, secret, want string
+		status                     int
+	}{
+		"without credentials":      {"NTRES-RP/portal", "", "", http.StatusUnauthorized},
+		"a use without registry":   {"NTRES-RP/portal", "s", "not registered", http.StatusBadRequest},
+		"without any registration": {"", "", "", http.StatusCreated},
+	} {
+		cfg := config.Config{CertsDir: dir, VerifierBaseURL: "https://verifier.example.test", OIDCClientsPath: clients, RegistrarURL: registrar.URL, Registration: tc.registration}
+		service, err := loadVerifier(cfg, session.NewStore())
+		if err != nil {
+			t.Fatal(err)
+		}
+		mux := http.NewServeMux()
+		verifierRoutes(cfg, service, mux)
+		r := httptest.NewRequest(http.MethodPost, "/oid4vp/v1/session", strings.NewReader(`{"intended_use":"sign-in","credential_type":"urn:eudi:pid:1"}`))
+		if tc.secret != "" {
+			r.SetBasicAuth("demo", tc.secret)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
 	}
 }

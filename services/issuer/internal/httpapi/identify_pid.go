@@ -4,6 +4,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
@@ -19,6 +23,33 @@ import (
 type ByPID struct {
 	Login    *pidlogin.Login
 	Register *residents.Register
+	// Wallets are the origins of the redirect_uri of the wallets that can use
+	// it. The attestation of a wallet does not say its redirect_uri, so without
+	// this somebody could take the code of another person to their own page.
+	Wallets []string
+}
+
+func (b ByPID) wallet(redirectURI string) bool {
+	from := origin(redirectURI)
+	return from != "" && slices.ContainsFunc(b.Wallets, func(w string) bool { return origin(w) == from })
+}
+
+// origin is the origin of a URL as browsers write it. It is empty when there is
+// none, and for a host that is not ASCII: a browser and ToLower do not agree on
+// some letters, so two different hosts would look the same here.
+func origin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Hostname() == "" || strings.ContainsFunc(u.Host, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return ""
+	}
+	host := strings.ToLower(u.Host)
+	switch u.Scheme {
+	case "https":
+		host = strings.TrimSuffix(host, ":443")
+	case "http":
+		host = strings.TrimSuffix(host, ":80")
+	}
+	return u.Scheme + "://" + host
 }
 
 const (
@@ -75,6 +106,10 @@ func (h *Handler) identifyPID(w http.ResponseWriter, r *http.Request) {
 		writeAuthorizeError(w, oauth2.BadRequest(oauth2.InvalidRequest, "This session does not identify with a PID"))
 		return
 	}
+	if !method.wallet(h.authServer.PendingRedirect(session)) {
+		writeAuthorizeError(w, oauth2.BadRequest(oauth2.InvalidRequest, "This wallet cannot get the credential with the PID. Ask the issuer for an offer."))
+		return
+	}
 	redirect, state, err := method.Login.Start(session)
 	if err != nil {
 		writeAuthorizeError(w, oauth2.ServiceUnavailable(oauth2.InvalidRequest, "Try again in some minutes"))
@@ -88,13 +123,9 @@ func (h *Handler) identifyPID(w http.ResponseWriter, r *http.Request) {
 // identifyPIDCallback implements GET /identify/pid/callback, the way back with
 // the answer about the PID.
 func (h *Handler) identifyPIDCallback(w http.ResponseWriter, r *http.Request) {
-	cookie, _ := r.Cookie(pidCookie)
-	if cookie == nil {
-		cookie = &http.Cookie{}
-	}
 	http.SetCookie(w, &http.Cookie{Name: pidCookie, Path: pidCallbackPath, MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 	q := r.URL.Query()
-	session, person, method, err := h.finishPID(r, q.Get("state"), cookie.Value, q.Get("code"))
+	session, person, method, err := h.finishPID(r, q.Get("state"), cookieValue(r, pidCookie), q.Get("code"))
 	if errors.Is(err, pidlogin.ErrNotStarted) {
 		writeAuthorizeError(w, oauth2.BadRequest(oauth2.InvalidRequest, "This browser did not start this identification, or it is over. Start again from the wallet."))
 		return
@@ -118,6 +149,10 @@ func (h *Handler) finishPID(r *http.Request, state, cookie, code string) (string
 		session, person, err := method.Login.Finish(r.Context(), state, cookie, code)
 		if errors.Is(err, pidlogin.ErrNotStarted) {
 			continue
+		}
+		// The time of the session can end while the person is at the provider.
+		if h.authServer.CheckBrowser(session, cookieValue(r, browserCookie)) != nil {
+			return "", residents.Person{}, ByPID{}, pidlogin.ErrNotStarted
 		}
 		return session, person, method, err
 	}

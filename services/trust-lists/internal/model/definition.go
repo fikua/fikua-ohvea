@@ -2,6 +2,9 @@ package model
 
 import (
 	"crypto/x509"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -53,25 +56,159 @@ type EntityDef struct {
 	InformationURLs        []string // policies and additional information
 	LawReference           string   // OJ:... (public sector bodies only)
 	Services               []ServiceDef
-	Suspension             Suspension
+	StatusChanges          []StatusChange // in order
 }
 
-// Suspension says that an entity is not to be trusted now. The entity stays in
-// the definition for the record. In a list with service status its services are
-// withdrawn; in the others it is not published.
-type Suspension struct {
-	// Status is "suspended" or "withdrawn"; empty for an entity in good
-	// standing.
+// StatusChange says when an entity stopped being trusted, or is trusted again.
+// The changes stay in the definition for ever: a validator needs the status of
+// a date in the past. In a list with service status they are the history of its
+// services; from the others, an entity that is not trusted now is absent.
+type StatusChange struct {
 	Status string
 	Since  time.Time
 	Reason string
 }
 
-// Statuses of a Suspension.
+// Statuses of a StatusChange.
 const (
-	StatusSuspended = "suspended"
-	StatusWithdrawn = "withdrawn"
+	StatusSuspended  = "suspended"
+	StatusWithdrawn  = "withdrawn" // for good
+	StatusReinstated = "reinstated"
 )
+
+// Trusted says whether the entity is to be trusted now.
+func (e EntityDef) Trusted() bool {
+	return len(e.StatusChanges) == 0 || e.StatusChanges[len(e.StatusChanges)-1].Status == StatusReinstated
+}
+
+// StatusDates are when the lists published each change of status. A change
+// starts then, and not at its Since: a date before the issue of the list would
+// change what others validated already (TS 119 612, 5.5.5; TS 119 602, table H.3).
+type StatusDates map[string]time.Time
+
+func statusKey(id string, c StatusChange) string {
+	return id + " " + c.Status + " " + c.Since.UTC().Format(time.RFC3339)
+}
+
+// statusIDs name each entity in the keys: its identifier, or its name when it has
+// none. A withdrawn entity that is notified again is another entry with the same
+// identifier, after the first one: it gets a number.
+func statusIDs(entities []EntityDef) []string {
+	ids, seen := make([]string, len(entities)), map[string]int{}
+	for i, e := range entities {
+		id := e.OrganizationIdentifier
+		if id == "" {
+			id = e.Name
+		}
+		seen[id]++
+		ids[i] = numbered(id, seen[id])
+	}
+	return ids
+}
+
+func numbered(id string, n int) string {
+	if n == 1 {
+		return id
+	}
+	return fmt.Sprintf("%s #%d", id, n)
+}
+
+// Next returns d with the changes of entities that no version has: the version
+// issued at now publishes them. The first version of a list changes nothing
+// that others validated, and keeps their Since.
+//
+// It fails when a change of d is not in entities: someone deleted or edited a
+// line. What a list published stays, so the list waits for the right definition.
+func (d StatusDates) Next(entities []EntityDef, now time.Time, first bool) (StatusDates, error) {
+	next, moved := StatusDates{}, map[string]string{}
+	for key, at := range d {
+		if old, now, ok := strings.Cut(key, became); ok {
+			moved[old], next[key] = now, at
+		}
+	}
+	ids := statusIDs(entities)
+	for i, e := range entities {
+		for _, c := range e.StatusChanges {
+			key := statusKey(ids[i], c)
+			at, published := d[key]
+			if old := d.withoutIdentifier(e, c, ids, moved); !published && old != "" {
+				at, published = d[old], true
+				moved[old], next[old+became+key] = key, at
+			}
+			switch {
+			case published:
+			case first:
+				at = c.Since
+			default:
+				at = now
+			}
+			next[key] = at
+		}
+	}
+	for key := range d {
+		_, here := next[key]
+		if _, isMoved := next[moved[key]]; !here && !isMoved {
+			return nil, fmt.Errorf("model: the published change of status %q is not in the definition: put its line back as it was, under the same entity, and correct it with another line", key)
+		}
+	}
+	return next, nil
+}
+
+// became joins two keys of one change: that of before the entity had an
+// identifier, and the one of now. The entity can have another name later.
+const became = "\n=> "
+
+// withoutIdentifier is the key with which c was published when e had no
+// identifier, or empty. ids are those of the entities of now, and moved the keys
+// that another change has.
+func (d StatusDates) withoutIdentifier(e EntityDef, c StatusChange, ids []string, moved map[string]string) string {
+	if e.OrganizationIdentifier == "" {
+		return ""
+	}
+	for n := range ids {
+		id := numbered(e.Name, n+1)
+		key := statusKey(id, c)
+		_, published := d[key]
+		_, taken := moved[key]
+		if published && !taken && !slices.Contains(ids, id) {
+			return key
+		}
+	}
+	return ""
+}
+
+// Apply returns entities with the dates of d.
+func (d StatusDates) Apply(entities []EntityDef) []EntityDef {
+	out, ids := slices.Clone(entities), statusIDs(entities)
+	for i, e := range out {
+		out[i].StatusChanges = slices.Clone(e.StatusChanges)
+		for j, c := range e.StatusChanges {
+			if at, ok := d[statusKey(ids[i], c)]; ok {
+				out[i].StatusChanges[j].Since = at
+			}
+		}
+	}
+	return out
+}
+
+// Period is a time in which a service had the same status, trusted or not.
+type Period struct {
+	Trusted bool
+	Since   time.Time
+}
+
+// Periods are those of s, a service of e, from now to the past, as the lists
+// write them. There is one at least.
+func (e EntityDef) Periods(s ServiceDef) []Period {
+	periods := []Period{{Trusted: true, Since: s.StatusStartingTime}}
+	for _, c := range e.StatusChanges {
+		trusted := c.Status == StatusReinstated
+		if c.Since.After(s.StatusStartingTime) && trusted != periods[0].Trusted {
+			periods = append([]Period{{Trusted: trusted, Since: c.Since}}, periods...)
+		}
+	}
+	return periods
+}
 
 // NationalList is the Trusted List of a member state (TS 119 612): its
 // providers of qualified attestations.

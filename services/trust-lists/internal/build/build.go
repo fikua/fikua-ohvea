@@ -4,11 +4,13 @@
 package build
 
 import (
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/base64"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/model"
 	"github.com/fikua/fikua-ohvea/services/trust-lists/internal/profile"
@@ -116,7 +118,7 @@ func CheckEntity(p profile.Profile, e model.EntityDef) error {
 	if e.Name == "" {
 		return fmt.Errorf("entity %q: a name is required", e.Name)
 	}
-	if err := CheckSuspension(e); err != nil {
+	if err := CheckStatusChanges(e, time.Now()); err != nil {
 		return err
 	}
 	seen := map[model.ServiceKind]bool{}
@@ -141,22 +143,50 @@ func CheckEntity(p profile.Profile, e model.EntityDef) error {
 	return nil
 }
 
-// CheckSuspension checks that a suspended or withdrawn entity says when and why.
-func CheckSuspension(e model.EntityDef) error {
-	s := e.Suspension
-	switch s.Status {
-	case "":
-		if !s.Since.IsZero() || s.Reason != "" {
-			return fmt.Errorf("entity %q: status_since and status_reason need a status", e.Name)
+// CheckStatusChanges checks that the changes of e say when and why, that they
+// can follow each other, and that none is after now: a list says what is, not
+// what will be.
+func CheckStatusChanges(e model.EntityDef, now time.Time) error {
+	trusted := true
+	var last model.StatusChange
+	for _, c := range e.StatusChanges {
+		switch {
+		case c.Status != model.StatusSuspended && c.Status != model.StatusWithdrawn && c.Status != model.StatusReinstated:
+			return fmt.Errorf("entity %q: unknown status %q", e.Name, c.Status)
+		case c.Since.IsZero() || c.Reason == "":
+			return fmt.Errorf("entity %q: the status %q needs since and reason", e.Name, c.Status)
+		case c.Since.After(now):
+			return fmt.Errorf("entity %q: %q starts in the future", e.Name, c.Status)
+		case !c.Since.After(last.Since):
+			return fmt.Errorf("entity %q: %q is not after the status before it", e.Name, c.Status)
+		case last.Status == model.StatusWithdrawn:
+			return fmt.Errorf("entity %q: withdrawn is for good: a new notification is a new entity", e.Name)
+		case c.Status == last.Status || (trusted && c.Status == model.StatusReinstated):
+			return fmt.Errorf("entity %q: %q changes nothing", e.Name, c.Status)
 		}
-		return nil
-	case model.StatusSuspended, model.StatusWithdrawn:
-		if s.Since.IsZero() || s.Reason == "" {
-			return fmt.Errorf("entity %q: a %s entity needs status_since and status_reason", e.Name, s.Status)
+		for _, s := range e.Services {
+			// It started while the entity was not trusted.
+			if !trusted && !s.StatusStartingTime.Before(last.Since) && s.StatusStartingTime.Before(c.Since) {
+				return fmt.Errorf("entity %q, service %q: starts while the entity is %s", e.Name, s.Name, last.Status)
+			}
 		}
-		return nil
+		last, trusted = c, c.Status == model.StatusReinstated
 	}
-	return fmt.Errorf("entity %q: unknown status %q", e.Name, s.Status)
+	for _, s := range e.Services {
+		if !trusted && !s.StatusStartingTime.Before(last.Since) {
+			return fmt.Errorf("entity %q, service %q: starts while the entity is %s", e.Name, s.Name, last.Status)
+		}
+	}
+	return nil
+}
+
+// KeyIdentifier is the SubjectKeyIdentifier of c, or a hash of its key.
+func KeyIdentifier(c *x509.Certificate) []byte {
+	if len(c.SubjectKeyId) > 0 {
+		return c.SubjectKeyId
+	}
+	sum := sha256.Sum256(c.RawSubjectPublicKeyInfo)
+	return sum[:20]
 }
 
 func checkService(p profile.Profile, e model.EntityDef, s model.ServiceDef) error {
@@ -192,8 +222,9 @@ func OrganizationIdentifier(cert *x509.Certificate) string {
 	return ""
 }
 
-// Build returns the content of the list named name.
-func (b *Builder) Build(name string) (model.LoTE, error) {
+// Build returns the content of the list named name, with the dates of dates for
+// the changes of status that it has.
+func (b *Builder) Build(name string, dates model.StatusDates) (model.LoTE, error) {
 	def, ok := b.find(name)
 	if !ok {
 		return model.LoTE{}, fmt.Errorf("build: unknown list %q", name)
@@ -207,8 +238,8 @@ func (b *Builder) Build(name string) (model.LoTE, error) {
 		return model.LoTE{}, err
 	}
 	lote := model.LoTE{ListAndSchemeInformation: info}
-	for _, e := range def.Entities {
-		if e.Suspension.Status != "" && p.ServiceStatus == "" {
+	for _, e := range dates.Apply(def.Entities) {
+		if !e.Trusted() && p.ServiceStatus == "" {
 			continue
 		}
 		lote.TrustedEntitiesList = append(lote.TrustedEntitiesList, trustedEntity(p, e))
@@ -326,14 +357,24 @@ func trustedEntity(p profile.Profile, e model.EntityDef) model.TrustedEntity {
 			ServiceTypeIdentifier:  p.ServiceTypes[s.Kind],
 			ServiceStatus:          p.ServiceStatus,
 		}
+		entry := model.TrustedEntityService{ServiceInformation: svc}
 		if p.ServiceStatus != "" {
-			t := model.Time{Time: s.StatusStartingTime}
-			if e.Suspension.Status != "" {
-				svc.ServiceStatus, t = p.ServiceStatusWithdrawn, model.Time{Time: e.Suspension.Since}
+			for n, period := range e.Periods(s) {
+				at := svc
+				if !period.Trusted {
+					at.ServiceStatus = p.ServiceStatusWithdrawn
+				}
+				at.StatusStartingTime = &model.Time{Time: period.Since}
+				if n == 0 {
+					entry.ServiceInformation = at
+					continue
+				}
+				// TS 119 602, table H.3: the key identifier, and no certificate.
+				at.ServiceDigitalIdentity = model.ServiceDigitalIdentity{X509SKIs: []string{base64.StdEncoding.EncodeToString(KeyIdentifier(s.Certificate))}}
+				entry.ServiceHistory = append(entry.ServiceHistory, at)
 			}
-			svc.StatusStartingTime = &t
 		}
-		te.TrustedEntityServices = append(te.TrustedEntityServices, model.TrustedEntityService{ServiceInformation: svc})
+		te.TrustedEntityServices = append(te.TrustedEntityServices, entry)
 	}
 	return te
 }

@@ -17,6 +17,9 @@ import (
 	"fmt"
 )
 
+// ErrNoKey: the unit has no such key.
+var ErrNoKey = errors.New("wscd: the unit has no such key")
+
 // Device creates keys and signs with them. owner is the wallet unit: a key only
 // works for the unit it was made for.
 type Device interface {
@@ -24,6 +27,7 @@ type Device interface {
 	Create(owner string) (public *ecdsa.PublicKey, sealed []byte, err error)
 	// Sign returns the ES256 signature (r || s) of digest, a SHA-256 value. The
 	// device never sees what the person signs: it can name the verifier.
+	// ErrNoKey: the key was destroyed.
 	Sign(owner string, sealed, digest []byte) ([]byte, error)
 	// Destroy ends a key of the unit for ever; with a nil sealed, all of them. A
 	// key that is not there is not an error.

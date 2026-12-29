@@ -16,7 +16,7 @@ import { checkReceived } from './received';
 import { parseSdJwt, sdJwtClaims } from './sdjwt';
 import { getAllCredentials, getCredential, getGrant, logActivity, saveCredential, saveGrant } from './storage';
 import { knownStatus } from './status';
-import { findIssuer, NotListedError, UnknownListError } from './trust';
+import { findIssuer, NotListedError, REVOCATION_UNKNOWN, UnknownListError } from './trust';
 import type {
     Copy, CredentialConfiguration, CredentialIssuerMetadata, Grant, Provider, ReusePolicy, StoredCredential, TokenRequestOptions, TokenResponse,
 } from './types';
@@ -291,7 +291,9 @@ export async function renewAll(nameOf: (c: StoredCredential) => string, changed:
     for (const cred of await getAllCredentials()) {
         if (!needsRenewal(cred) || Date.now() - ((await getGrant(cred.grantId))?.triedAt ?? 0) < RETRY_MS) continue;
         try {
-            const claims = await renew(cred, nameOf(cred), false);
+            // The person accepted this issuer before. A list of revoked certificates that
+            // cannot be read now is no reason to use the last copy again and again.
+            const claims = await renew(cred, nameOf(cred), false, warnings => warnings.every(w => w === REVOCATION_UNKNOWN));
             if (claims.length > 0) changed(cred, claims);
         } catch (e) {
             console.warn('Not renewed:', e);

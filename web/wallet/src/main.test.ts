@@ -2,7 +2,7 @@
 // and the signature of the request replaced.
 import { readFileSync } from 'node:fs';
 import { compactDecrypt, CompactEncrypt, exportJWK, generateKeyPair, importJWK, jwtVerify, type JWK } from 'jose';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTH_FLOW_KEY, ISSUER_BASE, PENDING_OFFER_KEY, PENDING_PRESENTATION_KEY, PRE_AUTH_GRANT, SESSION_KEY } from './constants';
 import { exportPublicJwk } from './crypto';
 import { _resetDbForTest, getAllActivity, getAllCredentials, saveCredential } from './storage';
@@ -18,7 +18,10 @@ vi.mock('./protocol', async original => ({
     ...await original<object>(),
     fetchRequestObject: async () => ({ authReq: request, verifier }),
 }));
-vi.mock('./provider', async original => ({ ...await original<object>(), ...fake }));
+const account = { activate: vi.fn<() => Promise<{ revocationCode: string }>>(), login: vi.fn<() => Promise<void>>() };
+vi.mock('./provider', async original => ({
+    ...await original<object>(), ...fake, activate: () => account.activate(), login: () => account.login(),
+}));
 // What the register says of the verifier, and whether the issuer is in a list.
 let registration: unknown;
 vi.mock('./registration', async original => ({ ...await original<object>(), checkRegistration: async () => registration }));
@@ -55,6 +58,7 @@ beforeEach(async () => {
     } };
     _resetDbForTest();
     sessionStorage.clear();
+    localStorage.clear();
     localStorage.setItem('ohvea-lang', 'en');
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {} }));
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -240,6 +244,91 @@ describe('the lock', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe('the revocation code', () => {
+    const modal = () => $('revocation-modal') as HTMLDialogElement;
+    const code = () => vi.waitFor(() => expect($('revocation-code').textContent).toBe('code-1'));
+    // Until the page has chosen its first screen: before that, a test can pass by chance.
+    const start = async (first: string) => {
+        vi.resetModules();
+        for (const id of ['login-phase-start', 'login-phase-create', 'login-phase-install']) $(id).classList.add('hidden');
+        await import('./main');
+        await waitFor(first);
+    };
+    const activated = async () => {
+        account.activate.mockImplementationOnce(async () => { session(); return { revocationCode: 'code-1' }; });
+        account.login.mockImplementation(async () => session());
+        await start('login-phase-install');
+        $('btn-create-passkey').click();
+        await code();
+    };
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'Date'] });
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('is there again when the wallet locks before the person keeps it', async () => {
+        await activated();
+        const escape = new Event('cancel', { cancelable: true });
+        modal().dispatchEvent(escape);
+        expect(escape.defaultPrevented).toBe(true);
+
+        vi.advanceTimersByTime(6 * 60_000);
+        await waitFor('login-phase-start');
+        expect(modal().open).toBe(false);
+        expect($('revocation-code').textContent).toBe('');
+
+        $('btn-login').click();
+        await code();
+        $('btn-revocation-kept').click();
+        await waitFor('screen-wallet');
+        expect(Object.values(localStorage).join()).not.toContain('code-1');
+    });
+
+    it('goes to the start when the person keeps it after the session ended', async () => {
+        await activated();
+        vi.setSystemTime(Date.now() + 6 * 60_000); // before the wallet looks at the time
+        $('btn-revocation-kept').click();
+        await waitFor('login-phase-start');
+        expect(visible('login-phase-loading')).toBe(false);
+        expect(visible('screen-login')).toBe(true);
+    });
+
+    it('is there again when the page is loaded again in the same session', async () => {
+        localStorage.setItem('fikua_revocation_code', 'code-1');
+        session();
+        vi.resetModules();
+        await import('./main');
+        await code();
+        expect(visible('screen-wallet')).toBe(false);
+        $('btn-revocation-kept').click();
+        await waitFor('screen-wallet');
+    });
+
+    it('stays, and no new wallet is offered, when the person confirms with an old passkey', async () => {
+        localStorage.setItem('fikua_passkey', '{}');
+        localStorage.setItem('fikua_revocation_code', 'code-1');
+        const { ProviderError } = await import('./provider');
+        await start('login-phase-start');
+        account.login.mockRejectedValueOnce(new ProviderError('another_wallet', 'This passkey is of another wallet. Use the passkey of this one.'));
+        $('btn-login').click();
+        await vi.waitFor(() => expect($('login-message').textContent).not.toBe(''));
+        await waitFor('login-phase-start');
+        expect(visible('login-phase-create')).toBe(false);
+        // Only when the provider has lost the wallet of this browser.
+        account.login.mockRejectedValueOnce(new ProviderError('account_unknown', 'This wallet is not active. Activate it with a new passkey.'));
+        $('btn-login').click();
+        await waitFor('login-phase-create');
+        expect(localStorage.getItem('fikua_revocation_code')).toBe('code-1');
+        // The new wallet has to wait, and the button stays.
+        account.activate.mockRejectedValueOnce(new ProviderError('too_many_wallets', 'Too many wallets were activated from this network today. Try again tomorrow.'));
+        $('login-message').textContent = '';
+        $('btn-create-passkey').click();
+        await vi.waitFor(() => expect($('login-message').textContent).toContain('tomorrow'));
+        await waitFor('login-phase-create');
+        expect(visible('login-phase-start')).toBe(false);
     });
 });
 

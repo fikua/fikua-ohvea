@@ -25,10 +25,27 @@ const (
 	retryAfter   = time.Minute
 )
 
-// Text is a text in one language.
+// Text is a text in one language, as a registration certificate has it (TS 119
+// 475 §5.2).
 type Text struct {
 	Lang  string `json:"lang"`
 	Value string `json:"value"`
+}
+
+// DatasetText is the same text in a registrar_dataset, where the member has
+// another name (MultiLangString, TS 119 475 §B.2.6).
+type DatasetText struct {
+	Lang    string `json:"lang"`
+	Content string `json:"content"`
+}
+
+// Dataset converts texts of a certificate for a registrar_dataset.
+func Dataset(texts []Text) []DatasetText {
+	out := make([]DatasetText, len(texts))
+	for i, t := range texts {
+		out[i] = DatasetText{Lang: t.Lang, Content: t.Value}
+	}
+	return out
 }
 
 // Credential is what a service issues or asks for.

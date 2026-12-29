@@ -13,7 +13,6 @@ import (
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/internal/sign"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/catalogue"
-	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/mdoc"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/model"
 	"github.com/fikua/fikua-ohvea/services/attestation-registry/internal/sdjwtvc"
 )
@@ -167,30 +166,12 @@ func (h *Handler) toDTO(def model.Definition) definitionDTO {
 	}
 }
 
-// document builds the format-native schema document of one version of a scheme
-// and the last segment of its address.
-func document(def model.Definition, format model.CredentialFormat) (body any, name string, err error) {
-	if format == model.FormatMDoc {
-		body, err = mdoc.FromScheme(def)
-		return body, "doctype", err
-	}
-	body, err = sdjwtvc.FromScheme(def)
-	return body, "type-metadata", err
-}
-
 // formatDocumentURI is the absolute, version-addressed URL of the
 // format-native schema document for one (scheme, format) pair, with its
 // "#integrity" suffix.
 func (h *Handler) formatDocumentURI(def model.Definition, format model.CredentialFormat) string {
-	body, name, err := document(def, format)
-	if err != nil {
-		return ""
-	}
-	integrity, err := sdjwtvc.Integrity(body)
-	if err != nil {
-		return ""
-	}
-	return h.baseURL + "/api/v1/schemes/" + def.Scheme.ID + "/" + def.Scheme.Version + "/" + name + "#integrity=" + integrity
+	return h.baseURL + "/api/v1/schemes/" + def.Scheme.ID + "/" + def.Scheme.Version + "/" + catalogue.DocumentNames[format] +
+		"#integrity=" + sdjwtvc.Integrity(def.Documents[format])
 }
 
 // getDocument serves the document of one format at the exact version named in
@@ -202,12 +183,13 @@ func (h *Handler) getDocument(format model.CredentialFormat) http.HandlerFunc {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
-		body, _, err := document(definition, format)
-		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		body, ok := definition.Documents[format]
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "this version has no " + string(format) + " format"})
 			return
 		}
-		writeJSON(w, http.StatusOK, body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
 	}
 }
 

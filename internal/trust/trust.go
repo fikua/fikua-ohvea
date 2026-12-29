@@ -9,6 +9,7 @@ package trust
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/x509"
 	_ "embed"
 	"encoding/json"
@@ -57,6 +58,56 @@ func (p Provider) ForTests() bool { return p.forTests }
 func (p Provider) CheckStatusSigner(chain []*x509.Certificate) error {
 	if !anchored(chain, p.revocation, time.Now()) {
 		return fmt.Errorf("the signer of the status list is not a revocation service of %q", p.Name)
+	}
+	return nil
+}
+
+// MdocStatusSigner checks who signed the list of an mdoc whose MSO was signed
+// by msoChain (leaf first), which is of this provider. It accepts:
+//   - a Revocation service of the provider in the trusted list, as
+//     CheckStatusSigner does;
+//   - a chain that ends in certificate, which the MSO has for its list
+//     (CIR (EU) 2024/2979, EAA-6.2.10.1-06.1.1);
+//   - without it, a certificate signed by the one that signed the signer of the
+//     MSO (EAA-6.2.10.1-06.2.1). The signer of the MSO itself is one of them.
+func (p Provider) MdocStatusSigner(msoChain []*x509.Certificate, certificate *x509.Certificate) func(chain []*x509.Certificate) error {
+	return func(chain []*x509.Certificate) error {
+		listed := p.CheckStatusSigner(chain)
+		if listed == nil {
+			return nil
+		}
+		now := time.Now()
+		var anchors []*x509.Certificate
+		if certificate != nil {
+			anchors = append(anchors, certificate)
+		} else {
+			// x5chain is not signed: only what a verified path has counts.
+			for _, path := range verifiedPaths(msoChain, p.issuance, now) {
+				if len(path) == 1 {
+					path = append(path, signerOf(path[0], msoChain[1:])...)
+				}
+				anchors = append(anchors, path[:min(2, len(path))]...)
+			}
+		}
+		if anchored(chain, anchors, now) {
+			return nil
+		}
+		return listed
+	}
+}
+
+// signerOf returns the certificate of chain that signed leaf, when the trusted
+// list names the leaf itself and says nothing of its CA. The signature of the
+// leaf proves its key: with ECDSA nobody can make a key pair of their own that
+// fits a signature that exists. With RSA they can, so an RSA certificate does
+// not count. Nothing proves the rest of that certificate, its dates and its
+// limits, because x5chain is not signed: who has the key of an expired CA can
+// say that it is valid. Only a CA in the trusted list closes that.
+func signerOf(leaf *x509.Certificate, chain []*x509.Certificate) []*x509.Certificate {
+	for _, c := range chain {
+		if _, ok := c.PublicKey.(*ecdsa.PublicKey); ok && !c.Equal(leaf) && leaf.CheckSignatureFrom(c) == nil {
+			return []*x509.Certificate{c}
+		}
 	}
 	return nil
 }

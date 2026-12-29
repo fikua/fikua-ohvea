@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -17,25 +16,42 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jws"
 
+	"github.com/fikua/fikua-ohvea/internal/pgtest"
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
 	"github.com/fikua/fikua-ohvea/internal/platform/operatorauth"
 	"github.com/fikua/fikua-ohvea/internal/sign"
 	"github.com/fikua/fikua-ohvea/services/registrar/data"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/changes"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/httpapi"
+	"github.com/fikua/fikua-ohvea/services/registrar/internal/model"
+	"github.com/fikua/fikua-ohvea/services/registrar/internal/regcert"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/register"
 )
 
 type registrar struct {
 	*httptest.Server
 	provider *sign.Seal
-	store    changes.Store
+	store    stored
 }
 
+// stored is what the registrar keeps in its database.
+type stored struct {
+	changes.Store
+	ledger regcert.Ledger
+}
+
+func memory() stored { return stored{&changes.Memory{}, &regcert.Memory{}} }
+
 // newRegistrar is the whole service. The token "op" is the one of an operator.
-func newRegistrar(t *testing.T, store changes.Store) registrar {
+func newRegistrar(t *testing.T, store stored) registrar {
 	t.Helper()
-	reg, err := register.Load(data.Register, base)
+	return withFile(t, store, string(data.Register))
+}
+
+// withFile is the service with another register.yaml.
+func withFile(t *testing.T, store stored, file string) registrar {
+	t.Helper()
+	reg, err := register.Load([]byte(file), base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,10 +65,6 @@ func newRegistrar(t *testing.T, store changes.Store) registrar {
 	}
 	clock := func() time.Time { return now }
 	live := register.NewLive(reg)
-	desk, err := changes.Open(context.Background(), store, live, clock)
-	if err != nil {
-		t.Fatal(err)
-	}
 	guard := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "Bearer op" {
@@ -63,7 +75,12 @@ func newRegistrar(t *testing.T, store changes.Store) registrar {
 		}
 	}
 	mux := http.NewServeMux()
-	httpapi.New(live, seal, nil, base, "https://explorer.example/", clock).WithCertificates(provider).Routes(mux, health.Handler("", nil))
+	api := httpapi.New(live, seal, nil, base, "https://explorer.example/", clock).WithCertificates(provider, store.ledger)
+	api.Routes(mux, health.Handler("", nil))
+	desk, err := changes.Open(t.Context(), store, live, clock, api.Certify)
+	if err != nil {
+		t.Fatal(err)
+	}
 	httpapi.NewDesk(desk, clock).Routes(mux, guard)
 	srv := httptest.NewServer(httpapi.WithCORS(mux))
 	t.Cleanup(srv.Close)
@@ -157,7 +174,7 @@ func (s registrar) status(t *testing.T, c certificate) byte {
 }
 
 func TestAnOperatorSuspendsAService(t *testing.T) {
-	s := newRegistrar(t, &changes.Memory{})
+	s := newRegistrar(t, memory())
 	c := s.certificate(t)
 	if s.status(t, c) != 0 {
 		t.Fatal("the certificate is not valid")
@@ -189,6 +206,13 @@ func TestAnOperatorSuspendsAService(t *testing.T) {
 	if resp, _ := get(t, again.URL+certificatePath); resp.StatusCode != http.StatusNotFound {
 		t.Error("the restart lost the suspension")
 	}
+	// Active again, with another index: a revoked certificate stays so.
+	if code, out := again.post(t, "op", path, `{"status":"active","reason":"it asks for less"}`); code != http.StatusNoContent {
+		t.Fatalf("%d %s", code, out)
+	}
+	if fresh := again.certificate(t); again.status(t, fresh) != 0 || again.status(t, c) != 1 {
+		t.Error("after the suspension, the old certificate has to be revoked and the new one valid")
+	}
 	if code, out := again.post(t, "op", path, `{"status":"revoked","reason":"confirmed"}`); code != http.StatusNoContent {
 		t.Fatalf("%d %s", code, out)
 	}
@@ -219,14 +243,14 @@ func apply(t *testing.T, s registrar, body string) string {
 }
 
 func TestTheOnlineRegistration(t *testing.T) {
-	stores := map[string]changes.Store{"memory": &changes.Memory{}}
-	if url := os.Getenv("TEST_DATABASE_URL"); url != "" {
-		pg, err := changes.OpenPostgres(context.Background(), schemaOf(t, url))
+	stores := map[string]stored{"memory": memory()}
+	if url := pgtest.URL(t); url != "" {
+		pg, err := changes.OpenPostgres(context.Background(), url)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(pg.Close)
-		stores["postgres"] = pg
+		stores["postgres"] = stored{pg, pg}
 	}
 	for name, store := range stores {
 		t.Run(name, func(t *testing.T) {
@@ -268,8 +292,139 @@ func TestTheOnlineRegistration(t *testing.T) {
 	}
 }
 
+// approve sends an application and approves it.
+func approve(t *testing.T, s registrar, id string) (int, string) {
+	t.Helper()
+	return s.post(t, "op", "/operator/applications/"+id, `{"approve":true,"reason":"ok"}`)
+}
+
+const libraryStatus = "/operator/wrp/NTRES-SANDBOXLIB/services/library/status"
+
+func library(t *testing.T, s registrar) model.WalletRelyingParty {
+	t.Helper()
+	var p model.WalletRelyingParty
+	if err := json.Unmarshal(signed(t, s.Server, "/wrp/NTRES-SANDBOXLIB").Data, &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// The registrar sets the status and the dates, whatever the applicant writes.
+func TestAnApplicantDoesNotChooseTheStatus(t *testing.T) {
+	s := newRegistrar(t, memory())
+	early := strings.ReplaceAll(newcomer, "2027-01-01", "2020-01-01")
+	if code, out := approve(t, s, apply(t, s, early)); code != http.StatusNoContent {
+		t.Fatalf("%d %s", code, out)
+	}
+	p := library(t, s)
+	if !p.CreatedAt.Equal(now) || !p.Services[0].CreatedAt.Equal(now) || !p.Services[0].IntendedUses[0].CreatedAt.Equal(now) {
+		t.Errorf("the dates are of the applicant: %v", p.CreatedAt)
+	}
+	if code, _ := s.post(t, "op", libraryStatus, `{"status":"suspended","reason":"signs of misuse"}`); code != http.StatusNoContent {
+		t.Fatal("not suspended")
+	}
+	// Another text, and "status":"active" in the application.
+	if code, out := approve(t, s, apply(t, s, strings.Replace(newcomer, "Lends books.", "Lends films.", 1))); code != http.StatusNoContent {
+		t.Fatalf("%d %s", code, out)
+	}
+	if got := library(t, s).Services[0]; got.Status != model.StatusSuspended || got.SrvDescription[0].Content != "Lends films." {
+		t.Errorf("an application lifted a suspension: %+v", got)
+	}
+	// The one end that an applicant asks for.
+	ends := strings.Replace(newcomer, `"intendedUseIdentifier":"library-card",`, `"intendedUseIdentifier":"library-card","revokedAt":"2020-01-01T00:00:00Z",`, 1)
+	if code, out := approve(t, s, apply(t, s, ends)); code != http.StatusNoContent {
+		t.Fatalf("%d %s", code, out)
+	}
+	if code, out := approve(t, s, apply(t, s, newcomer)); code != http.StatusNoContent {
+		t.Fatalf("%d %s", code, out)
+	}
+	if use := library(t, s).Services[0].IntendedUses[0]; use.RevokedAt == nil || !use.RevokedAt.Equal(now) {
+		t.Errorf("a revoked use came back: %v", use.RevokedAt)
+	}
+}
+
+func TestAnOldApplicationIsNotApproved(t *testing.T) {
+	s := newRegistrar(t, memory())
+	if code, _ := approve(t, s, apply(t, s, newcomer)); code != http.StatusNoContent {
+		t.Fatal("not approved")
+	}
+	old := apply(t, s, newcomer)
+	if code, _ := s.post(t, "op", libraryStatus, `{"status":"revoked","reason":"confirmed"}`); code != http.StatusNoContent {
+		t.Fatal("not revoked")
+	}
+	if code, out := approve(t, s, old); code != http.StatusConflict {
+		t.Errorf("%d %s", code, out)
+	}
+	if got := library(t, s).Services[0].Status; got != model.StatusRevoked {
+		t.Errorf("the service is %s", got)
+	}
+}
+
+// register.yaml has the data of its entities. The log keeps their statuses.
+func TestAPullRequestAfterAChange(t *testing.T) {
+	store := memory()
+	s := newRegistrar(t, store)
+	if code, _ := s.post(t, "op", "/operator/wrp/NTRES-SANDBOXRP/services/demo-portal/status", `{"status":"suspended","reason":"r"}`); code != http.StatusNoContent {
+		t.Fatal("not suspended")
+	}
+	if code, _ := approve(t, s, apply(t, s, newcomer)); code != http.StatusNoContent {
+		t.Fatal("not approved")
+	}
+	raw := string(data.Register)
+	const purpose = "Sign in to the demo portal with the PID."
+	if !strings.Contains(raw, purpose) {
+		t.Fatal("register.yaml changed")
+	}
+	after := withFile(t, store, strings.Replace(raw, purpose, "Another purpose.", 1))
+	_, body := get(t, after.URL+"/wrp/NTRES-SANDBOXRP")
+	msg, err := jws.Parse(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(msg.Payload()), "Another purpose.") || !strings.Contains(string(msg.Payload()), `"suspended"`) {
+		t.Errorf("the pull request or the suspension is lost: %s", msg.Payload())
+	}
+	if library(t, after).ID() != "NTRES-SANDBOXLIB" {
+		t.Error("the entity of the online registration is lost")
+	}
+	if code, _ := after.post(t, "", "/applications", strings.Replace(newcomer, "NTRES-SANDBOXLIB", "NTRES-SANDBOXRP", 1)); code != http.StatusBadRequest {
+		t.Errorf("an application for an entity of the file: %d", code)
+	}
+}
+
+// An entity of the online registration goes to the file: the file wins, with
+// the statuses of the log.
+func TestTheFileTakesAnEntity(t *testing.T) {
+	store := memory()
+	s := newRegistrar(t, store)
+	if code, _ := approve(t, s, apply(t, s, newcomer)); code != http.StatusNoContent {
+		t.Fatal("not approved")
+	}
+	if code, _ := s.post(t, "op", libraryStatus, `{"status":"revoked","reason":"r"}`); code != http.StatusNoContent {
+		t.Fatal("not revoked")
+	}
+	moved := strings.ReplaceAll(strings.Replace(newcomer, "Lends books.", "Lends maps.", 1), "\n", " ")
+	after := withFile(t, store, strings.TrimRight(string(data.Register), "\n")+"\n  - "+moved+"\n")
+	got := library(t, after).Services[0]
+	if got.SrvDescription[0].Content != "Lends maps." || got.Status != model.StatusRevoked {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestOnlyOperators(t *testing.T) {
+	s := newRegistrar(t, memory())
+	if resp, _ := get(t, s.URL+"/operator/changes"); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("the log is public: %d", resp.StatusCode)
+	}
+	for _, path := range []string{"/operator/applications/x", libraryStatus} {
+		if code, _ := s.post(t, "", path, `{"approve":true,"status":"active","reason":"r"}`); code != http.StatusUnauthorized {
+			t.Errorf("%s: %d", path, code)
+		}
+	}
+}
+
 func TestAnApplicationIsRefused(t *testing.T) {
-	s := newRegistrar(t, &changes.Memory{})
+	s := newRegistrar(t, memory())
 	for name, body := range map[string]string{
 		"not JSON":          `hello`,
 		"unknown member":    strings.Replace(newcomer, `"country"`, `"x":1,"country"`, 1),
@@ -290,7 +445,7 @@ func TestAnApplicationIsRefused(t *testing.T) {
 }
 
 func TestThePolicyIsPublic(t *testing.T) {
-	s := newRegistrar(t, &changes.Memory{})
+	s := newRegistrar(t, memory())
 	resp, body := get(t, s.URL+"/policy")
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "0.4.0.19475.3.1") {
 		t.Errorf("%d", resp.StatusCode)

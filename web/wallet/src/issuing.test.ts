@@ -117,6 +117,18 @@ describe('renewing', () => {
         await expect(renew(cred, 'PID', true, () => true)).resolves.toEqual([]);
     });
 
+    it('renews without the person when only the list of revoked certificates cannot be read', async () => {
+        const cred = await held();
+        const unknown = 'The wallet could not check that the certificate of this service is still valid.';
+        checkedIssuer = { ...checkedIssuer, warnings: [unknown, 'The identity of this issuer could not be verified.'] };
+        await renewAll(() => 'PID', () => {});
+        expect(requests).toEqual([]);
+        await saveGrant({ ...(await getGrant('g'))!, triedAt: 0 });
+        checkedIssuer = { ...checkedIssuer, warnings: [unknown] };
+        await renewAll(() => 'PID', () => {});
+        expect((await getCredential(cred.id))!.spare).toHaveLength(3);
+    });
+
     it('does not bring back a credential that the person deleted meanwhile', async () => {
         const cred = await held();
         const { deleteCredentialById } = await import('./storage');

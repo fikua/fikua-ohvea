@@ -45,13 +45,13 @@ func (p *Postgres) Close() { p.pool.Close() }
 // Ping checks the connection, for the health check.
 func (p *Postgres) Ping(ctx context.Context) error { return p.pool.Ping(ctx) }
 
-const unitColumns = `id, handle, passkey, code_hash, created_at, last_seen, revoked_at, revoke_reason`
+const unitColumns = `id, handle, passkey, code_hash, created_at, last_seen, revoked_at, revoke_reason, network`
 
 func scanUnit(row pgx.CollectableRow) (Unit, error) {
 	var u Unit
 	var passkey []byte
 	var revoked *time.Time
-	if err := row.Scan(&u.ID, &u.Handle, &passkey, &u.CodeHash, &u.CreatedAt, &u.LastSeen, &revoked, &u.RevokeReason); err != nil {
+	if err := row.Scan(&u.ID, &u.Handle, &passkey, &u.CodeHash, &u.CreatedAt, &u.LastSeen, &revoked, &u.RevokeReason, &u.Network); err != nil {
 		return Unit{}, err
 	}
 	if revoked != nil {
@@ -78,8 +78,8 @@ func (p *Postgres) CreateUnit(ctx context.Context, u Unit) error {
 	if err != nil {
 		return err
 	}
-	_, err = p.pool.Exec(ctx, `INSERT INTO units (id, handle, passkey, code_hash, created_at, last_seen) VALUES ($1,$2,$3,$4,$5,$6)`,
-		u.ID, u.Handle, passkey, u.CodeHash, u.CreatedAt, u.LastSeen)
+	_, err = p.pool.Exec(ctx, `INSERT INTO units (id, handle, passkey, code_hash, created_at, last_seen, network) VALUES ($1,$2,$3,$4,$5,$6,coalesce($7::bytea, ''))`,
+		u.ID, u.Handle, passkey, u.CodeHash, u.CreatedAt, u.LastSeen, u.Network)
 	return err
 }
 
@@ -121,7 +121,7 @@ func (p *Postgres) Seen(ctx context.Context, id string, passkey webauthn.Credent
 // being added at the same time waits and sees it revoked.
 func (p *Postgres) Revoke(ctx context.Context, id, reason string, at time.Time) error {
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE units SET revoked_at = coalesce(revoked_at, $2),
+		tag, err := tx.Exec(ctx, `UPDATE units SET network = '', revoked_at = coalesce(revoked_at, $2),
 			revoke_reason = CASE WHEN revoked_at IS NULL THEN $3 ELSE revoke_reason END WHERE id = $1`, id, at, reason)
 		if err != nil {
 			return err
@@ -137,11 +137,49 @@ func (p *Postgres) Revoke(ctx context.Context, id, reason string, at time.Time) 
 	})
 }
 
-// AddKeys implements Store.
-func (p *Postgres) AddKeys(ctx context.Context, keys []Key) error {
-	_, err := p.pool.CopyFrom(ctx, pgx.Identifier{"unit_keys"}, []string{"id", "unit_id", "sealed"},
-		pgx.CopyFromSlice(len(keys), func(i int) ([]any, error) { return []any{keys[i].ID, keys[i].UnitID, keys[i].Sealed}, nil }))
-	return err
+// addKeysLock makes the additions of keys one after the other: the limit of all
+// the units needs a count that nobody changes.
+const addKeysLock = 0x6f68766561 // "ohvea"
+
+// AddKeys implements Store. The lock of the unit makes a revocation wait, and
+// then it finds these keys too.
+func (p *Postgres) AddKeys(ctx context.Context, unitID string, keys []Key, limits Limits) error {
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(addKeysLock)); err != nil {
+			return err
+		}
+		var revoked bool
+		err := tx.QueryRow(ctx, `SELECT revoked_at IS NOT NULL FROM units WHERE id = $1 FOR UPDATE`, unitID).Scan(&revoked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if revoked {
+			return ErrRevoked
+		}
+		counts, err := count(ctx, tx, unitID, limits.Since)
+		if err != nil {
+			return err
+		}
+		if limits.Pass(counts, len(keys)) {
+			return ErrFull
+		}
+		_, err = tx.CopyFrom(ctx, pgx.Identifier{"unit_keys"}, []string{"id", "unit_id", "sealed"},
+			pgx.CopyFromSlice(len(keys), func(i int) ([]any, error) { return []any{keys[i].ID, unitID, keys[i].Sealed}, nil }))
+		return err
+	})
+}
+
+func count(ctx context.Context, db interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, unitID string, since time.Time) (Counts, error) {
+	var c Counts
+	err := db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE k.unit_id = $1), count(*), count(*) FILTER (WHERE u.created_at > $2),
+		count(*) FILTER (WHERE u.network <> '' AND u.network = (SELECT network FROM units WHERE id = $1))
+		FROM unit_keys k JOIN units u ON u.id = k.unit_id`, unitID, since).Scan(&c.Unit, &c.All, &c.New, &c.Network)
+	return c, err
 }
 
 // Keys implements Store.
@@ -170,16 +208,39 @@ func (p *Postgres) Keys(ctx context.Context, unitID string, ids []string) ([]Key
 }
 
 // CountKeys implements Store.
-func (p *Postgres) CountKeys(ctx context.Context, unitID string) (int, error) {
+func (p *Postgres) CountKeys(ctx context.Context, unitID string, since time.Time) (Counts, error) {
+	return count(ctx, p.pool, unitID, since)
+}
+
+// KeysByUnit implements Store.
+func (p *Postgres) KeysByUnit(ctx context.Context) (map[string]int, error) {
+	rows, err := p.pool.Query(ctx, `SELECT unit_id, count(*) FROM unit_keys GROUP BY unit_id`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	var id string
 	var n int
-	err := p.pool.QueryRow(ctx, `SELECT count(*) FROM unit_keys WHERE unit_id = $1`, unitID).Scan(&n)
-	return n, err
+	_, err = pgx.ForEachRow(rows, []any{&id, &n}, func() error { out[id] = n; return nil })
+	return out, err
 }
 
 // DeleteKeys implements Store.
-func (p *Postgres) DeleteKeys(ctx context.Context, unitID string, ids []string) error {
-	_, err := p.pool.Exec(ctx, `DELETE FROM unit_keys WHERE unit_id = $1 AND id = ANY($2)`, unitID, ids)
-	return err
+func (p *Postgres) DeleteKeys(ctx context.Context, unitID string, ids []string) ([]Key, error) {
+	rows, err := p.pool.Query(ctx, `DELETE FROM unit_keys WHERE unit_id = $1 AND id = ANY($2) RETURNING id, unit_id, sealed`, unitID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Key])
+}
+
+// UnusedKeys implements Store.
+func (p *Postgres) UnusedKeys(ctx context.Context, before time.Time) ([]Key, error) {
+	rows, err := p.pool.Query(ctx, `SELECT k.id, k.unit_id, k.sealed FROM unit_keys k JOIN units u ON u.id = k.unit_id WHERE u.last_seen < $1`, before)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Key])
 }
 
 // AddAttestation implements Store.

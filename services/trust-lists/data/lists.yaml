@@ -22,10 +22,11 @@ scheme_operator:
     European digital identity ecosystem. It has no legal value and none of its
     entities is real. Do not rely on it.
 
-# An entity that is not to be trusted now keeps its entry, with:
-#   status: suspended | withdrawn
-#   status_since: 2027-01-31T00:00:00Z
-#   status_reason: why, for the record (it is not published)
+# An entity that is not to be trusted now keeps its entry, with one more line in:
+#   status_changes:
+#     - {status: suspended, since: 2027-01-31T00:00:00Z, reason: "why, for the record (it is not published)"}
+# The status is suspended, withdrawn or reinstated. No line is changed or
+# deleted: the lists publish them as the history of the service.
 # It leaves its list, or its services are "withdrawn" in the lists that have
 # service status. The rules are in README.md, "Suspension and withdrawal".
 

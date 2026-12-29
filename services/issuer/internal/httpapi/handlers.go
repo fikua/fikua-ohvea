@@ -107,11 +107,11 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	// rendered on the server, so it sits at /identify/ rather than under
 	// the /oid4vci/v1 prefix the wallet-facing OAuth2 endpoints use. Its
 	// form posts back to the same origin.
-	mux.HandleFunc("GET /identify/", h.identifyPage)
-	mux.HandleFunc("POST /identify/complete", h.identifyComplete)
-	mux.HandleFunc("POST /identify/accept", h.offerAccept)
-	mux.HandleFunc("POST /identify/reject", h.identifyReject)
-	mux.HandleFunc("POST /identify/pid", h.identifyPID)
+	mux.HandleFunc("GET /identify/", h.sameBrowser(h.identifyPage))
+	mux.HandleFunc("POST /identify/complete", h.sameBrowser(h.identifyComplete))
+	mux.HandleFunc("POST /identify/accept", h.sameBrowser(h.offerAccept))
+	mux.HandleFunc("POST /identify/reject", h.sameBrowser(h.identifyReject))
+	mux.HandleFunc("POST /identify/pid", h.sameBrowser(h.identifyPID))
 	mux.HandleFunc("GET /wallets", h.acceptedWallets)
 	mux.HandleFunc("GET "+disclosure.PathPrefix+"{name}", h.disclosurePolicy)
 	mux.HandleFunc("GET "+pidCallbackPath, h.identifyPIDCallback)

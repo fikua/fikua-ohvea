@@ -20,7 +20,7 @@ func TestLoad(t *testing.T) {
 
 	signed := map[string]string{
 		"FIKUA_DSS_URL": "https://dss.example", "FIKUA_DSS_CLIENT_ID": "a", "FIKUA_DSS_CLIENT_SECRET": "b",
-		"FIKUA_DSS_CREDENTIAL_PASSWORD": "c", "REGISTRAR_DEV_SIGNER": "1",
+		"FIKUA_DSS_CREDENTIAL_PASSWORD": "c", "REGISTRAR_DEV_SIGNER": "1", "REGISTRAR_DB_URL": "postgres://x",
 		"WRPRC_DSS_CLIENT_ID": "d", "WRPRC_DSS_CLIENT_SECRET": "e", "WRPRC_DSS_CREDENTIAL_PASSWORD": "f",
 	}
 	c, err = config.Load(env(signed))
@@ -40,6 +40,8 @@ func TestLoadRefuses(t *testing.T) {
 		"no Fikua Sign configured": {},
 		"FIKUA_DSS_CLIENT_ID, FIKUA_DSS_CLIENT_SECRET, FIKUA_DSS_CREDENTIAL_PASSWORD": {"FIKUA_DSS_URL": "https://dss.example"},
 		"WRPRC_DSS_CLIENT_ID, WRPRC_DSS_CLIENT_SECRET":                                {"FIKUA_DSS_URL": "https://dss.example", "FIKUA_DSS_CLIENT_ID": "a", "FIKUA_DSS_CLIENT_SECRET": "b", "FIKUA_DSS_CREDENTIAL_PASSWORD": "c"},
+		"REGISTRAR_DB_URL": {"FIKUA_DSS_URL": "https://dss.example", "FIKUA_DSS_CLIENT_ID": "a", "FIKUA_DSS_CLIENT_SECRET": "b", "FIKUA_DSS_CREDENTIAL_PASSWORD": "c",
+			"WRPRC_DSS_CLIENT_ID": "d", "WRPRC_DSS_CLIENT_SECRET": "e", "WRPRC_DSS_CREDENTIAL_PASSWORD": "f"},
 		"OPERATOR_JWKS_URL":  {"REGISTRAR_DEV_SIGNER": "1", "OPERATOR_ISSUER": "https://idp.example"},
 		"REGISTRAR_BASE_URL": {"REGISTRAR_DEV_SIGNER": "1", "REGISTRAR_BASE_URL": "example"},
 		"REGISTRAR_INFO_URL": {"REGISTRAR_DEV_SIGNER": "1", "REGISTRAR_INFO_URL": "example"},

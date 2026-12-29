@@ -277,7 +277,7 @@ func TestTheLinkAndTheQRCodeHaveTheirOwnRequest(t *testing.T) {
 		t.Errorf("the QR code does not have the request of another device (%v)", err)
 	}
 
-	if code := b.sessions.UpdateVerificationResult(phone, "verified",
+	if code, _ := b.sessions.UpdateVerificationResult(phone, "verified",
 		map[string]map[string]any{requestedCredentialID: {}}, retentionSubject, ""); code != "" {
 		t.Error("the phone is sent to a browser that did not start the login")
 	}
