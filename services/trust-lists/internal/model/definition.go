@@ -2,6 +2,7 @@ package model
 
 import (
 	"crypto/x509"
+	"fmt"
 	"slices"
 	"time"
 )
@@ -85,13 +86,20 @@ func (e EntityDef) Trusted() bool {
 type StatusDates map[string]time.Time
 
 func statusKey(e EntityDef, c StatusChange) string {
-	return e.OrganizationIdentifier + " " + e.Name + " " + c.Status + " " + c.Since.UTC().Format(time.RFC3339)
+	id := e.OrganizationIdentifier
+	if id == "" {
+		id = e.Name
+	}
+	return id + " " + c.Status + " " + c.Since.UTC().Format(time.RFC3339)
 }
 
 // Next returns d with the changes of entities that no version has: the version
 // issued at now publishes them. The first version of a list changes nothing
 // that others validated, and keeps their Since.
-func (d StatusDates) Next(entities []EntityDef, now time.Time, first bool) StatusDates {
+//
+// It fails when a change of d is not in entities: someone deleted or edited a
+// line. What a list published stays, so the list waits for the right definition.
+func (d StatusDates) Next(entities []EntityDef, now time.Time, first bool) (StatusDates, error) {
 	next := StatusDates{}
 	for _, e := range entities {
 		for _, c := range e.StatusChanges {
@@ -106,7 +114,12 @@ func (d StatusDates) Next(entities []EntityDef, now time.Time, first bool) Statu
 			next[statusKey(e, c)] = at
 		}
 	}
-	return next
+	for key := range d {
+		if _, ok := next[key]; !ok {
+			return nil, fmt.Errorf("model: the published change of status %q is not in the definition: put its line back as it was, and correct it with another line", key)
+		}
+	}
+	return next, nil
 }
 
 // Apply returns entities with the dates of d.

@@ -46,6 +46,24 @@ type Store interface {
 	Ping(ctx context.Context) error
 }
 
+// StatusDates are the dates of every version of a list, the first of each
+// change. A version of a program that did not keep them has none.
+func StatusDates(ctx context.Context, s Store, list string) (map[string]time.Time, error) {
+	versions, err := s.History(ctx, list)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	dates := map[string]time.Time{}
+	for _, v := range versions {
+		for change, at := range v.StatusDates {
+			if _, ok := dates[change]; !ok {
+				dates[change] = at
+			}
+		}
+	}
+	return dates, nil
+}
+
 // Memory is a Store in memory, for tests and local runs: it is lost on exit.
 type Memory struct {
 	mu       sync.Mutex

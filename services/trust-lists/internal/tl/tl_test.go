@@ -214,3 +214,13 @@ func TestTheHistoryHasNoCertificate(t *testing.T) {
 		t.Error("the current status has no certificate")
 	}
 }
+
+// The first version of a list changes nothing that others validated.
+func TestTheFirstVersionKeepsTheDates(t *testing.T) {
+	p := publisher(t)
+	since := time.Now().UTC().Truncate(time.Second).Add(-72 * time.Hour)
+	p.National.Providers[0].StatusChanges = []model.StatusChange{{Status: model.StatusSuspended, Since: since, Reason: "breach"}}
+	if got := starts(t, latest(t, p, "tl-es")); len(got) != 2 || got[0] != since.Format(time.RFC3339) {
+		t.Errorf("%v", got)
+	}
+}

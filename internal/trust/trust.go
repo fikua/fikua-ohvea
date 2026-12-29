@@ -98,8 +98,11 @@ func (p Provider) MdocStatusSigner(msoChain []*x509.Certificate, certificate *x5
 
 // signerOf returns the certificate of chain that signed leaf, when the trusted
 // list names the leaf itself and says nothing of its CA. The signature of the
-// leaf proves it: with ECDSA nobody can choose another key for a signature that
-// exists. With RSA they can, so an RSA certificate does not count.
+// leaf proves its key: with ECDSA nobody can make a key pair of their own that
+// fits a signature that exists. With RSA they can, so an RSA certificate does
+// not count. Nothing proves the rest of that certificate, its dates and its
+// limits, because x5chain is not signed: who has the key of an expired CA can
+// say that it is valid. Only a CA in the trusted list closes that.
 func signerOf(leaf *x509.Certificate, chain []*x509.Certificate) []*x509.Certificate {
 	for _, c := range chain {
 		if _, ok := c.PublicKey.(*ecdsa.PublicKey); ok && !c.Equal(leaf) && leaf.CheckSignatureFrom(c) == nil {

@@ -160,7 +160,13 @@ func (p *Publisher) issue(ctx context.Context, name string, signer Signer, provi
 	default:
 		next.sequence = latest.Sequence + 1
 	}
-	next.dates = model.StatusDates(latest.StatusDates).Next(providers, now, next.sequence == 1)
+	published, err := store.StatusDates(ctx, p.Store, name)
+	if err != nil {
+		return err
+	}
+	if next.dates, err = model.StatusDates(published).Next(providers, now, next.sequence == 1); err != nil {
+		return fmt.Errorf("list %q: %w", name, err)
+	}
 
 	unsigned, err := write(build(next))
 	if err != nil {

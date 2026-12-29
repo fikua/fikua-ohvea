@@ -157,7 +157,14 @@ func (i *Issuer) Check(ctx context.Context, name string) (Result, error) {
 		sequence = latest.Sequence + 1
 	}
 
-	dates := model.StatusDates(latest.StatusDates).Next(def.Entities, now, sequence == 1)
+	published, err := store.StatusDates(ctx, i.Store, name)
+	if err != nil {
+		return Result{}, err
+	}
+	dates, err := model.StatusDates(published).Next(def.Entities, now, sequence == 1)
+	if err != nil {
+		return Result{}, err
+	}
 	if content, err = i.Builder.Build(name, dates); err != nil {
 		return Result{}, err
 	}

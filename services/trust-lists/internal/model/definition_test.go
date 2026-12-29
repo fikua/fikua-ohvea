@@ -1,6 +1,7 @@
 package model
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -20,17 +21,53 @@ func TestTheHistoryStartsWithTheService(t *testing.T) {
 
 func TestStatusDates(t *testing.T) {
 	entities := []EntityDef{{Name: "A", StatusChanges: []StatusChange{{Status: StatusSuspended, Since: at(5)}}}}
-	first := StatusDates(nil).Next(entities, at(8), true)
-	if got := first.Apply(entities)[0].StatusChanges[0].Since; !got.Equal(at(5)) {
+	next := func(d StatusDates, day int, first bool) StatusDates {
+		t.Helper()
+		out, err := d.Next(entities, at(day), first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	since := func(d StatusDates) (days []int) {
+		for _, c := range d.Apply(entities)[0].StatusChanges {
+			days = append(days, c.Since.Day())
+		}
+		return days
+	}
+	add := func(status string, day int) {
+		entities[0].StatusChanges = append(entities[0].StatusChanges, StatusChange{Status: status, Since: at(day)})
+	}
+	first := next(nil, 8, true)
+	if got := since(first); !slices.Equal(got, []int{5}) {
 		t.Errorf("the first version of a list: %v", got)
 	}
-	entities[0].StatusChanges = append(entities[0].StatusChanges, StatusChange{Status: StatusReinstated, Since: at(9)})
-	second := first.Next(entities, at(10), false)
-	changes := second.Next(entities, at(20), false).Apply(entities)[0].StatusChanges
-	if !changes[0].Since.Equal(at(5)) || !changes[1].Since.Equal(at(10)) {
-		t.Errorf("%+v", changes)
+	add(StatusReinstated, 9)
+	second := next(first, 10, false)
+	add(StatusSuspended, 11) // the second one is not the first one
+	third := next(second, 12, false)
+	if got := since(next(third, 20, false)); !slices.Equal(got, []int{5, 10, 12}) {
+		t.Errorf("%v", got)
 	}
 	if !entities[0].StatusChanges[1].Since.Equal(at(9)) {
 		t.Error("the definition changed")
+	}
+
+	entities[0].StatusChanges[1].Since = at(10)
+	if _, err := third.Next(entities, at(20), false); err == nil {
+		t.Error("the date of a published change was edited")
+	}
+	entities[0].StatusChanges = entities[0].StatusChanges[:1]
+	if _, err := third.Next(entities, at(20), false); err == nil {
+		t.Error("a published change was deleted")
+	}
+	entities[0].OrganizationIdentifier = "VATES-1"
+	named, err := StatusDates(nil).Next(entities, at(20), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entities[0].Name = "A, with another name"
+	if _, err := named.Next(entities, at(21), false); err != nil {
+		t.Error(err)
 	}
 }

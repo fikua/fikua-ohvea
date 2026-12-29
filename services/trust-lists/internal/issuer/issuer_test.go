@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -267,5 +268,37 @@ func TestAStatusStartsWithItsVersion(t *testing.T) {
 	f.now = f.now.AddDate(0, 5, 10)
 	if seq, since := pass(); seq != 3 || !since.Equal(issued) {
 		t.Errorf("a renewal: version %d, since %v", seq, since)
+	}
+
+	// A program that did not keep the dates wrote a version (a rollback).
+	v, err := f.store.Latest(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Sequence, v.StatusDates = v.Sequence+1, nil
+	if err := f.store.Add(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.AddDate(0, 5, 10)
+	if seq, since := pass(); seq != 5 || !since.Equal(issued) {
+		t.Errorf("after a rollback: version %d, since %v", seq, since)
+	}
+
+	// Somebody deletes the line: that list waits, and the others go on.
+	for i, l := range f.cat.Lists {
+		if l.Name == name {
+			f.cat.Lists[i].Entities[0].StatusChanges = nil
+		}
+	}
+	f.now = f.now.AddDate(0, 5, 10)
+	f.rebuild(t)
+	if _, err := f.iss.Once(ctx); err == nil || !strings.Contains(err.Error(), "put its line back") {
+		t.Errorf("a deleted change: %v", err)
+	}
+	if v, err := f.store.Latest(ctx, name); err != nil || v.Sequence != 5 {
+		t.Errorf("version %d without the change, %v", v.Sequence, err)
+	}
+	if v, err := f.store.Latest(ctx, "pid-providers"); err != nil || !v.IssuedAt.Equal(f.now.Truncate(time.Second)) {
+		t.Errorf("the other lists wait too: %v, %v", v.IssuedAt, err)
 	}
 }
