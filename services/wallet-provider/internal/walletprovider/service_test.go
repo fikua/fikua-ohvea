@@ -797,10 +797,13 @@ func TestTheCodeOfANetwork(t *testing.T) {
 		}
 		return string(s.network(address))
 	}
-	if code("a", "x") != code("a", "x") {
+	first, restarted := code("a", "x"), code("a", "x")
+	if first != restarted {
 		t.Error("a restart changes the codes")
 	}
-	if code("a", "x") == code("a", "y") || code("a", "x") == code("b", "x") || code("", "x") == code("", "x") {
+	// Without a secret, each process has its own.
+	local, another := code("", "x"), code("", "x")
+	if first == code("a", "y") || first == code("b", "x") || local == another {
 		t.Error("two codes are the same")
 	}
 	if u, err := f.store.Unit(t.Context(), f.account.UnitID); err != nil || string(u.Network) != string(f.network("net")) {
