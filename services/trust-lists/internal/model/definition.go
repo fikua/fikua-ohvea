@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -99,12 +100,17 @@ func statusIDs(entities []EntityDef) []string {
 		if id == "" {
 			id = e.Name
 		}
-		if ids[i] = id; seen[id] > 0 {
-			ids[i] = fmt.Sprintf("%s #%d", id, seen[id]+1)
-		}
 		seen[id]++
+		ids[i] = numbered(id, seen[id])
 	}
 	return ids
+}
+
+func numbered(id string, n int) string {
+	if n == 1 {
+		return id
+	}
+	return fmt.Sprintf("%s #%d", id, n)
 }
 
 // Next returns d with the changes of entities that no version has: the version
@@ -114,35 +120,61 @@ func statusIDs(entities []EntityDef) []string {
 // It fails when a change of d is not in entities: someone deleted or edited a
 // line. What a list published stays, so the list waits for the right definition.
 func (d StatusDates) Next(entities []EntityDef, now time.Time, first bool) (StatusDates, error) {
-	next, known := StatusDates{}, map[string]bool{}
+	next, moved := StatusDates{}, map[string]string{}
+	for key, at := range d {
+		if old, now, ok := strings.Cut(key, became); ok {
+			moved[old], next[key] = now, at
+		}
+	}
 	ids := statusIDs(entities)
 	for i, e := range entities {
 		for _, c := range e.StatusChanges {
-			key, byName := statusKey(ids[i], c), statusKey(e.Name, c)
-			at, ok := d[key]
-			// The entity had no identifier when a list published the change.
-			if before, was := d[byName]; was && !known[byName] && !slices.Contains(ids, e.Name) {
-				known[byName] = true
-				if !ok || before.Before(at) {
-					at, ok = before, true
-				}
+			key := statusKey(ids[i], c)
+			at, published := d[key]
+			if old := d.withoutIdentifier(e, c, ids, moved); !published && old != "" {
+				at, published = d[old], true
+				moved[old], next[old+became+key] = key, at
 			}
 			switch {
-			case ok:
+			case published:
 			case first:
 				at = c.Since
 			default:
 				at = now
 			}
-			next[key], known[key] = at, true
+			next[key] = at
 		}
 	}
 	for key := range d {
-		if !known[key] {
+		_, here := next[key]
+		if _, isMoved := next[moved[key]]; !here && !isMoved {
 			return nil, fmt.Errorf("model: the published change of status %q is not in the definition: put its line back as it was, under the same entity, and correct it with another line", key)
 		}
 	}
 	return next, nil
+}
+
+// became joins two keys of one change: that of before the entity had an
+// identifier, and the one of now. The entity can have another name later.
+const became = "\n=> "
+
+// withoutIdentifier is the key with which c was published when e had no
+// identifier, or empty. ids are those of the entities of now, and moved the keys
+// that another change has.
+func (d StatusDates) withoutIdentifier(e EntityDef, c StatusChange, ids []string, moved map[string]string) string {
+	if e.OrganizationIdentifier == "" {
+		return ""
+	}
+	for n := range ids {
+		id := numbered(e.Name, n+1)
+		key := statusKey(id, c)
+		_, published := d[key]
+		_, taken := moved[key]
+		if published && !taken && !slices.Contains(ids, id) {
+			return key
+		}
+	}
+	return ""
 }
 
 // Apply returns entities with the dates of d.

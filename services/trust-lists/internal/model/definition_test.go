@@ -92,6 +92,11 @@ func TestAnEntityGetsAnIdentifier(t *testing.T) {
 	if again, err := next.Next(entities, at(21), false); err != nil || !again.Apply(entities)[0].StatusChanges[0].Since.Equal(at(8)) {
 		t.Errorf("%v, %v", again, err)
 	}
+	// Then it can have another name.
+	entities[0].Name = "B"
+	if again, err := next.Next(entities, at(21), false); err != nil || !again.Apply(entities)[0].StatusChanges[0].Since.Equal(at(8)) {
+		t.Errorf("a new name: %v, %v", again, err)
+	}
 	entities[0].StatusChanges = nil
 	if _, err := next.Next(entities, at(22), false); err == nil {
 		t.Error("a published change was deleted")
@@ -104,6 +109,39 @@ func TestAnEntityGetsAnIdentifier(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := dates.Apply(two); !got[0].StatusChanges[0].Since.Equal(at(20)) || !got[1].StatusChanges[0].Since.Equal(at(8)) {
+		t.Errorf("%+v", got)
+	}
+}
+
+// Two entries with one name and the same line: neither takes the date of the other.
+func TestTwoEntriesWithTheSameName(t *testing.T) {
+	line := []StatusChange{{Status: StatusSuspended, Since: at(5)}}
+	plain, named := EntityDef{Name: "A", StatusChanges: line}, EntityDef{Name: "A", OrganizationIdentifier: "VATES-2", StatusChanges: line}
+	published, err := StatusDates(nil).Next([]EntityDef{plain}, at(8), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if published, err = published.Next([]EntityDef{plain, named}, at(20), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := published.Next([]EntityDef{named}, at(21), false); err == nil {
+		t.Error("the first entry was deleted")
+	}
+
+	// The second entry without identifier gets one.
+	both := []EntityDef{plain, plain}
+	if published, err = StatusDates(nil).Next(both[:1], at(8), false); err != nil {
+		t.Fatal(err)
+	}
+	if published, err = published.Next(both, at(20), false); err != nil {
+		t.Fatal(err)
+	}
+	both[1] = named
+	next, err := published.Next(both, at(21), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := next.Apply(both); !got[0].StatusChanges[0].Since.Equal(at(8)) || !got[1].StatusChanges[0].Since.Equal(at(20)) {
 		t.Errorf("%+v", got)
 	}
 }
