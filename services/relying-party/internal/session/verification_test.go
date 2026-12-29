@@ -78,10 +78,10 @@ func TestResponseCode(t *testing.T) {
 		t.Error("a return before the presentation")
 	}
 	store.StoreVerification(VerificationSession{SessionID: "refused", RedirectURI: "https://client.example/"})
-	if code := store.UpdateVerificationResult("refused", "failed", nil, "", "bad signature"); code != "" {
+	if code, _ := store.UpdateVerificationResult("refused", "failed", nil, "", "bad signature"); code != "" {
 		t.Errorf("a refused presentation has the code %q", code)
 	}
-	first := store.UpdateVerificationResult("s", "verified", nil, "x", "")
+	first, _ := store.UpdateVerificationResult("s", "verified", nil, "x", "")
 	if first == "" || store.ConfirmReturn("s", "wrong") || store.RefuseReturn("s", "wrong") || !store.ConfirmReturn("s", first) {
 		t.Fatal("only the code of the session confirms the return")
 	}
@@ -93,12 +93,12 @@ func TestResponseCode(t *testing.T) {
 	}
 	// Each presentation has its own code: whoever knows one cannot end another.
 	store.StoreVerification(VerificationSession{SessionID: "other", RedirectURI: "https://client.example/"})
-	other := store.UpdateVerificationResult("other", "verified", nil, "x", "")
+	other, _ := store.UpdateVerificationResult("other", "verified", nil, "x", "")
 	if other == first || len(other) < 43 || store.ConfirmReturn("other", first) {
 		t.Errorf("the codes %q and %q must be different and random", first, other)
 	}
 	store.StoreVerification(VerificationSession{SessionID: "qr"})
-	if code := store.UpdateVerificationResult("qr", "verified", nil, "x", ""); code != "" {
+	if code, _ := store.UpdateVerificationResult("qr", "verified", nil, "x", ""); code != "" {
 		t.Error("a code for a session that nobody comes back to")
 	}
 }

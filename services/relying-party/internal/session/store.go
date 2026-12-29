@@ -25,6 +25,9 @@ type Store struct {
 	verificationIDByEncKID map[string]string
 }
 
+// HasOutcome tells whether the session has received its one response.
+func (v VerificationSession) HasOutcome() bool { return v.Status == "verified" || v.Status == "failed" }
+
 // VerificationSession is one OID4VP verification: the Authorization
 // Request sent to a wallet, and whatever came back. Ported from the Java
 // verifier's SessionStore.VerificationSession record, with two shape
@@ -302,12 +305,13 @@ func (v VerificationSession) AwaitsReturn() bool {
 
 // UpdateVerificationStatus advances a live session's status (pending →
 // request_sent). A no-op for an unknown or expired session: the status is
-// telemetry for the polling frontend, never a gate on anything, so there is
-// nothing for a caller to handle.
+// telemetry for the polling frontend, so there is nothing for a caller to
+// handle. A session that already has an outcome keeps it: the address of the
+// request is in the QR code, and anyone can ask for it again.
 func (s *Store) UpdateVerificationStatus(sessionID, status string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if v, ok := s.findVerificationPointerLocked(sessionID); ok {
+	if v, ok := s.findVerificationPointerLocked(sessionID); ok && !v.HasOutcome() {
 		v.Status = status
 	}
 }
@@ -320,20 +324,25 @@ func (s *Store) UpdateVerificationStatus(sessionID, status string) {
 // VerificationSession.SubjectID's doc comment.
 // It returns the response code of this presentation, when the person has to
 // come back with one.
-func (s *Store) UpdateVerificationResult(sessionID, status string, claims map[string]map[string]any, subjectID, verifyErr string) (responseCode string) {
+//
+// Only the first outcome counts: counted is false, and nothing changes, when
+// the session has one already or is gone.
+func (s *Store) UpdateVerificationResult(sessionID, status string, claims map[string]map[string]any, subjectID, verifyErr string) (responseCode string, counted bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if v, ok := s.findVerificationPointerLocked(sessionID); ok {
-		v.Status = status
-		v.VerifiedClaims = claims
-		v.SubjectID = subjectID
-		v.Error = verifyErr
-		if status == "verified" && v.RedirectURI != "" {
-			responseCode = RandomToken(32)
-		}
-		v.ResponseCode, v.Returned = responseCode, false
+	v, ok := s.findVerificationPointerLocked(sessionID)
+	if !ok || v.HasOutcome() {
+		return "", false
 	}
-	return responseCode
+	v.Status = status
+	v.VerifiedClaims = claims
+	v.SubjectID = subjectID
+	v.Error = verifyErr
+	if status == "verified" && v.RedirectURI != "" {
+		responseCode = RandomToken(32)
+	}
+	v.ResponseCode, v.Returned = responseCode, false
+	return responseCode, true
 }
 
 // findVerificationPointerLocked returns the stored session itself (not a
