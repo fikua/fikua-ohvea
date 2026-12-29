@@ -2,7 +2,7 @@
 // one, and delete it (ARF 3.0, DASH_09, ISSU_23b, topic 34 and WIAM_13).
 import { version } from '../package.json';
 import { entryOf, exportWallet, openMigration, type CredentialInfo } from './backup';
-import { PASSKEY_KEY, PID_PROVIDER, RESTORE_KEY, REVOCATION_CODE_KEY, SESSION_KEY, WALLET_PROVIDER_BASE } from './constants';
+import { PASSKEY_KEY, PID_PROVIDER, RESTORE_KEY, REVOCATION_CODE_KEY, SESSION_KEY, UNIT_KEY, WALLET_PROVIDER_BASE } from './constants';
 import { $, askPassword, button, download, element } from './dom';
 import { t, tr } from './i18n';
 import { revokeWallet } from './provider';
@@ -119,6 +119,7 @@ export async function wipe(): Promise<void> {
     localStorage.removeItem(PASSKEY_KEY);
     localStorage.removeItem(RESTORE_KEY);
     localStorage.removeItem(REVOCATION_CODE_KEY);
+    localStorage.removeItem(UNIT_KEY);
     sessionStorage.removeItem(SESSION_KEY);
     sessionStorage.clear();
 }

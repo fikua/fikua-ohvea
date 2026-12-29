@@ -187,16 +187,13 @@ async function enter(waiting: Msg, ceremony: () => Promise<{ revocationCode: str
         localStorage.setItem(PASSKEY_KEY, JSON.stringify({ created: Date.now(), type: 'webauthn' }));
         if (account) localStorage.setItem(REVOCATION_CODE_KEY, account.revocationCode);
         await showRevocationCode();
-        if (!hasSession()) return; // it locked while the person was writing the code
+        if (!hasSession()) { lock(); return; } // the session ended while the person was writing the code
         await onSessionStart();
     } catch (err) {
         console.error('Not signed in:', err);
         const { code, reason } = err instanceof ProviderError ? err : { code: '', reason: '' };
+        // The person can confirm with an old passkey: what this browser knows of its wallet stays.
         const known = code !== 'account_unknown' && hasPasskey();
-        if (code === 'account_unknown') {
-            localStorage.removeItem(PASSKEY_KEY);
-            localStorage.removeItem(REVOCATION_CODE_KEY);
-        }
         showScreen('login');
         showLoginPhase(known ? 'start' : 'create');
         $('login-message').textContent = tr((err as Error).message) + (code !== 'wallet_revoked' ? '' : ' ' + t(reason === 'user'
@@ -251,7 +248,7 @@ $('btn-login-lost').addEventListener('click', async () => {
 // Without use for a while, the wallet locks (ARF 3.0, WIAM_16a).
 for (const event of ['pointerdown', 'keydown']) document.addEventListener(event, touchSession, { passive: true });
 setInterval(() => {
-    if (!hasSession() && screenLogin.classList.contains('hidden')) lock();
+    if (!hasSession() && (screenLogin.classList.contains('hidden') || ($('revocation-modal') as HTMLDialogElement).open)) lock();
 }, IDLE_MS / 30);
 
 // =========================================================================
@@ -1342,6 +1339,8 @@ async function init(): Promise<void> {
         redraw: async () => { await renderCredentials(); await renderActivity(); },
     });
     applyPrivacy();
+    // The page was loaded again before the person kept the code.
+    if (hasSession()) await showRevocationCode();
 
     const params = new URLSearchParams(window.location.search);
 

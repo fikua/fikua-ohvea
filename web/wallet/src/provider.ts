@@ -2,7 +2,7 @@
 // the keys of its credentials, which never leave the provider (services/
 // wallet-provider). The person confirms each use of a key with the passkey.
 import { version } from '../package.json';
-import { IDLE_MS, SESSION_KEY, WALLET_PROVIDER_BASE } from './constants';
+import { IDLE_MS, SESSION_KEY, UNIT_KEY, WALLET_PROVIDER_BASE } from './constants';
 import { sha256 } from './crypto';
 import type { Msg } from './i18n';
 import { base64urlDecode, base64urlEncode } from './utils';
@@ -23,11 +23,14 @@ const MESSAGES: Record<string, Msg> = {
     wallet_version_refused: 'This version of the wallet can no longer be used. Close it and open it again to update it.',
     key_unknown: 'The key of this credential no longer exists. Ask for the credential again.',
     code_not_valid: 'The code is not correct.',
+    another_wallet: 'This passkey is of another wallet. Use the passkey of this one.',
+    too_many_keys: 'There is no room for more credentials now. Delete one that you do not use, or try again tomorrow.',
 };
 
 // --- Session ---
 
 interface Session { token: string; last: number }
+interface Account { session: string; unit_id: string }
 
 function session(): Session | null {
     try {
@@ -46,7 +49,8 @@ export function touchSession(): void {
     if (s) sessionStorage.setItem(SESSION_KEY, JSON.stringify({ ...s, last: Date.now() }));
 }
 
-function startSession(token: string): void {
+function startSession({ session: token, unit_id }: Account): void {
+    localStorage.setItem(UNIT_KEY, unit_id);
     sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token, last: Date.now() }));
 }
 
@@ -139,22 +143,22 @@ async function passkey({ options: { publicKey } }: Ceremony): Promise<Json> {
 /** Activates this wallet. The code revokes it without the wallet, and is given only now. */
 export async function activate(): Promise<{ revocationCode: string }> {
     const ceremony = await post<Ceremony>('account/begin', {});
-    const account = await post<{ session: string; revocation_code: string }>(
+    const account = await post<Account & { revocation_code: string }>(
         'account/finish', { id: ceremony.id, credential: await passkey(ceremony) });
-    startSession(account.session);
+    startSession(account);
     return { revocationCode: account.revocation_code };
 }
 
-/** Opens a session. A revoked wallet throws wallet_revoked, with the reason. */
+/** Opens a session, only of the wallet of this browser. A revoked one throws wallet_revoked, with the reason. */
 export async function login(): Promise<void> {
     const ceremony = await post<Ceremony>('login/begin', {});
-    const account = await post<{ session: string }>('login/finish', { id: ceremony.id, credential: await passkey(ceremony) });
-    startSession(account.session);
+    const unit = localStorage.getItem(UNIT_KEY);
+    startSession(await post<Account>('login/finish', { id: ceremony.id, credential: await passkey(ceremony), ...(unit ? { unit_id: unit } : {}) }));
 }
 
 /** Revokes this wallet for ever, with all its keys. */
 export async function revokeWallet(): Promise<void> {
-    await call('revoke', {});
+    await call('revoke', { unit_id: localStorage.getItem(UNIT_KEY) });
     sessionStorage.removeItem(SESSION_KEY);
 }
 

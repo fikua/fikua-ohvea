@@ -56,6 +56,8 @@ export const STORE_GRANTS = 'grants';
 export const PASSKEY_KEY = 'fikua_passkey';
 /** The revocation code, until the person says that they have kept it. */
 export const REVOCATION_CODE_KEY = 'fikua_revocation_code';
+/** The identifier of this wallet in the provider: a person can have the passkeys of two. */
+export const UNIT_KEY = 'fikua_unit';
 export const SESSION_KEY = 'fikua_session';
 export const PRIVACY_KEY = 'fikua_privacy';
 export const AUTH_FLOW_KEY = 'fikua_auth_flow';
