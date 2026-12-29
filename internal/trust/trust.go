@@ -55,6 +55,31 @@ func (p Provider) CheckStatusSigner(chain []*x509.Certificate) error {
 	return nil
 }
 
+// AuthorityKeyIDs returns the Authority Key Identifiers of the certificates
+// between the leaf of chain and this provider. A certificate that chain brings
+// and that signs nothing of that path does not count: anyone can add one.
+func (p Provider) AuthorityKeyIDs(chain []*x509.Certificate) [][]byte {
+	var ids [][]byte
+	for _, path := range p.issuancePaths(chain, time.Now()) {
+		for _, certificate := range path {
+			if len(certificate.AuthorityKeyId) > 0 {
+				ids = append(ids, certificate.AuthorityKeyId)
+			}
+		}
+	}
+	return ids
+}
+
+// issuancePaths returns the verified paths of chain to this provider.
+func (p Provider) issuancePaths(chain []*x509.Certificate, now time.Time) [][]*x509.Certificate {
+	if len(p.issuance) == 0 && len(chain) > 0 {
+		// A provider without anchors was not found in a list (Lists always
+		// gives them): only the leaf is known.
+		return [][]*x509.Certificate{chain[:1]}
+	}
+	return verifiedPaths(chain, p.issuance, now)
+}
+
 // Config says where the trust information comes from.
 type Config struct {
 	// RegistryURL is the base URL of the catalogue of attestations. Only

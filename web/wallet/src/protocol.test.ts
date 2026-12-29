@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { PRE_AUTH_GRANT } from './constants';
 import {
     presentationRequestFromUrl,
+    isPresentationRequest,
     parseCredentialOfferFromUrl,
     analyzeGrant,
     getPreAuthCode,
@@ -194,5 +195,14 @@ describe('presentationRequestFromUrl', () => {
 
     it('returns null when the URL carries no request', () => {
         expect(presentationRequestFromUrl(new URLSearchParams('?credential_offer_uri=x'))).toBeNull();
+    });
+});
+
+describe('isPresentationRequest', () => {
+    it.each(['openid4vp://?x=1', 'eu-eaap://?x=1', 'EU-EAAP://?x=1'])('takes %s', (uri) => {
+        expect(isPresentationRequest(uri)).toBe(true);
+    });
+    it.each(['openid-credential-offer://?x=1', 'https://eu-eaap://', 'eu-eaapx://?x=1', ''])('does not take %s', (uri) => {
+        expect(isPresentationRequest(uri)).toBe(false);
     });
 });

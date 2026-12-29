@@ -115,6 +115,15 @@ type DCQLCredentialQuery struct {
 	Format string           `json:"format"`
 	Meta   *DCQLMeta        `json:"meta,omitempty"`
 	Claims []DCQLClaimQuery `json:"claims,omitempty"`
+	// TrustedAuthorities: the credential must come from one of them (OID4VP
+	// §6.1.1). Omitted: any issuer that this Verifier trusts.
+	TrustedAuthorities []DCQLTrustedAuthority `json:"trusted_authorities,omitempty"`
+}
+
+// DCQLTrustedAuthority is one Trusted Authorities Query (OID4VP §6.1.1).
+type DCQLTrustedAuthority struct {
+	Type   string   `json:"type"`
+	Values []string `json:"values"`
 }
 
 // DCQLMeta is format-specific credential filtering (OID4VP §6.1): SD-JWT VC
