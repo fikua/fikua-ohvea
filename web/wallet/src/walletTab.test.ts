@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { exportWallet } from './backup';
+import * as constants from './constants';
 import { RESTORE_KEY } from './constants';
-import { _resetDbForTest, getAllActivity, saveCredential } from './storage';
+import { _resetDbForTest, getAllActivity, getAllCredentials, saveCredential } from './storage';
 import { sdJwt } from './test/credentials';
 import { dialogs } from './test/provider';
-import { moveIn, renderToRestore, restored } from './walletTab';
+import { moveIn, renderToRestore, restored, wipe } from './walletTab';
 import type { ActivityEntry } from './types';
 
 const PASSWORD = 'correct horse battery';
@@ -62,4 +63,17 @@ it('changes nothing with a wrong password', async () => {
     expect(await bring(await exportWallet([old], [pid], PASSWORD), 'another password')).toContain('not correct');
     expect(await getAllActivity()).toHaveLength(0);
     expect(localStorage.getItem(RESTORE_KEY)).toBeNull();
+});
+
+it('leaves nothing of the wallet in the browser, and keeps the language', async () => {
+    const keys = Object.entries(constants).filter(([name]) => /^(PASSKEY|RESTORE|REVOCATION_CODE|UNIT)_KEY$/.test(name)).map(([, key]) => key as string);
+    expect(keys).toHaveLength(4);
+    keys.forEach(key => localStorage.setItem(key, 'x'));
+    localStorage.setItem('ohvea-lang', 'ca');
+    sessionStorage.setItem(constants.SESSION_KEY, 'x');
+    await saveCredential(pid);
+    await wipe();
+    expect(Object.keys(localStorage)).toEqual(['ohvea-lang']);
+    expect(sessionStorage).toHaveLength(0);
+    expect(await getAllCredentials()).toEqual([]);
 });

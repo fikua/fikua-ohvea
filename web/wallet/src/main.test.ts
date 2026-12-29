@@ -307,11 +307,17 @@ describe('the revocation code', () => {
         await waitFor('screen-wallet');
     });
 
-    it('stays when the person confirms with an old passkey', async () => {
+    it('stays, and no new wallet is offered, when the person confirms with an old passkey', async () => {
         localStorage.setItem('fikua_passkey', '{}');
         localStorage.setItem('fikua_revocation_code', 'code-1');
         const { ProviderError } = await import('./provider');
         await start('login-phase-start');
+        account.login.mockRejectedValueOnce(new ProviderError('another_wallet', 'This passkey is of another wallet. Use the passkey of this one.'));
+        $('btn-login').click();
+        await vi.waitFor(() => expect($('login-message').textContent).not.toBe(''));
+        await waitFor('login-phase-start');
+        expect(visible('login-phase-create')).toBe(false);
+        // Only when the provider has lost the wallet of this browser.
         account.login.mockRejectedValueOnce(new ProviderError('account_unknown', 'This wallet is not active. Activate it with a new passkey.'));
         $('btn-login').click();
         await waitFor('login-phase-create');

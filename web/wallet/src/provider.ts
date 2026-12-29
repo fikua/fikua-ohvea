@@ -24,7 +24,10 @@ const MESSAGES: Record<string, Msg> = {
     key_unknown: 'The key of this credential no longer exists. Ask for the credential again.',
     code_not_valid: 'The code is not correct.',
     another_wallet: 'This passkey is of another wallet. Use the passkey of this one.',
-    too_many_keys: 'There is no room for more credentials now. Delete one that you do not use, or try again tomorrow.',
+    too_many_keys: 'This wallet has no room for more credentials. Delete one that you do not use, and try again.',
+    too_many_keys_today: 'A wallet can have only a few credentials on its first day. Try again tomorrow.',
+    no_room: 'The wallet provider has no room for more credentials. Write to hola@fikua.com.',
+    too_many_wallets: 'Too many wallets were activated from this network today. Try again tomorrow.',
 };
 
 // --- Session ---
