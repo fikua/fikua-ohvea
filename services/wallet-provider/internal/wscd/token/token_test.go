@@ -29,7 +29,7 @@ func first(paths ...string) string {
 
 // open makes a SoftHSM2 token. The library reads its configuration once, so
 // only one test of this process can call it.
-func open(t *testing.T) *Device {
+func open(t *testing.T) (d *Device, again func()) {
 	t.Helper()
 	library := first("/usr/lib/softhsm/libsofthsm2.so", "/opt/homebrew/lib/softhsm/libsofthsm2.so", "/usr/local/lib/softhsm/libsofthsm2.so")
 	util, err := exec.LookPath("softhsm2-util")
@@ -54,7 +54,7 @@ func open(t *testing.T) *Device {
 	if _, err := Open(library, "units", "0000"); err == nil {
 		t.Error("a wrong PIN")
 	}
-	d, err := Open(library, "units", pin)
+	d, err = Open(library, "units", pin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,11 +63,20 @@ func open(t *testing.T) *Device {
 			t.Error(err)
 		}
 	})
-	return d
+	return d, func() {
+		if err := d.Close(); err != nil {
+			t.Fatal(err)
+		}
+		restarted, err := Open(library, "units", pin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.ctx, d.session, d.handles = restarted.ctx, restarted.session, restarted.handles
+	}
 }
 
 func TestDevice(t *testing.T) {
-	d := open(t)
+	d, restart := open(t)
 	digest := sha256.Sum256([]byte("what the person signs"))
 	public, id, err := d.Create("unit-a")
 	if err != nil {
@@ -106,8 +115,8 @@ func TestDevice(t *testing.T) {
 		t.Errorf("the private key can leave the token: %v %v", attributes, err)
 	}
 	// The keys that were made before this process.
-	if err := d.load(); err != nil || len(d.handles["unit-a"]) != 2 || len(d.handles["unit-b"]) != 1 {
-		t.Fatalf("%v, %v", err, d.handles)
+	if restart(); len(d.handles["unit-a"]) != 2 || len(d.handles["unit-b"]) != 1 {
+		t.Fatal(d.handles)
 	}
 	if _, err := d.Sign("unit-a", id, digest[:]); err != nil {
 		t.Error(err)

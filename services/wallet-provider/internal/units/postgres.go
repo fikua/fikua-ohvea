@@ -233,6 +233,16 @@ func (p *Postgres) DeleteKeys(ctx context.Context, unitID string, ids []string) 
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Key])
 }
 
+// ReclaimKeys implements Store.
+func (p *Postgres) ReclaimKeys(ctx context.Context, before time.Time) ([]Key, error) {
+	rows, err := p.pool.Query(ctx, `DELETE FROM unit_keys k USING units u WHERE u.id = k.unit_id AND u.last_seen < $1
+		RETURNING k.id, k.unit_id, k.sealed`, before)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Key])
+}
+
 // AddAttestation implements Store.
 func (p *Postgres) AddAttestation(ctx context.Context, a Attestation) error {
 	tag, err := p.pool.Exec(ctx, `INSERT INTO attestations (list, idx, unit_id, at, until, revoked)

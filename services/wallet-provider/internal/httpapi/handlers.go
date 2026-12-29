@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
@@ -40,9 +42,11 @@ func NewHandler(service *walletprovider.Service, guard func(http.HandlerFunc) ht
 // Routes registers the endpoints on mux.
 func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /health", health.Handler("", h.checks))
-	handle(mux, "account/begin", "wallet_unit.activate", func(*http.Request, struct{}) (any, error) { return h.service.BeginAccount() })
+	handle(mux, "account/begin", "wallet_unit.activate", func(r *http.Request, _ struct{}) (any, error) {
+		return h.service.BeginAccount(network(r))
+	})
 	handle(mux, "account/finish", "wallet_unit.activate", func(r *http.Request, a answer) (any, error) {
-		account, err := h.service.FinishAccount(r.Context(), a.ID, a.Credential)
+		account, err := h.service.FinishAccount(r.Context(), network(r), a.ID, a.Credential)
 		if err == nil {
 			audit.UnitActivated(r.Context(), account.UnitID)
 		}
@@ -148,6 +152,26 @@ func bearer(r *http.Request) string {
 	return token
 }
 
+// network is who calls, to limit the new wallets: an IPv4 address, or the /56 of
+// an IPv6 one, which is what a home gets. Cloudflare writes the header and
+// replaces that of the client. The service has no other way in. Without the
+// header, everybody behind the proxy is one network.
+func network(r *http.Request) string {
+	raw := r.Header.Get("Cf-Connecting-Ip")
+	if raw == "" {
+		raw, _, _ = net.SplitHostPort(r.RemoteAddr)
+	}
+	address, err := netip.ParseAddr(raw)
+	if err != nil {
+		return ""
+	}
+	if address = address.Unmap().WithZone(""); address.Is4() {
+		return address.String()
+	}
+	prefix, _ := address.Prefix(56) // an IPv6 address always has it
+	return prefix.String()
+}
+
 func classify(err error) (string, bool) {
 	var refused *walletprovider.RequestError
 	if errors.As(err, &refused) {
@@ -168,6 +192,8 @@ func reply(w http.ResponseWriter, r *http.Request, operation string, out any, er
 			status = http.StatusUnauthorized
 		case "wallet_revoked", "wallet_version_refused", "another_wallet":
 			status = http.StatusForbidden
+		case "too_many_wallets":
+			status = http.StatusTooManyRequests
 		case "unit_unknown", "list_unknown":
 			status = http.StatusNotFound
 		}

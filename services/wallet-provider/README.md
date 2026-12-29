@@ -32,8 +32,8 @@ All paths start with `/wallet-provider`. A passkey ceremony has two calls:
 
 | Route | Who | What |
 | --- | --- | --- |
-| `POST /account/{begin,finish}` | anybody | activates a wallet unit; returns the session and the revocation code, once |
-| `POST /login/{begin,finish}` | the person | opens a session: five minutes without use at most. With `unit_id` in `finish`, the passkey of another unit gets `another_wallet` |
+| `POST /account/{begin,finish}` | anybody | activates a wallet unit; returns the session and the revocation code, once. `too_many_wallets` (429) after the limit of the network |
+| `POST /login/{begin,finish}` | the person | opens a session: five minutes without use at most. With `unit_id` in `finish`, the passkey of another unit, or of none, gets `another_wallet` |
 | `POST /logout` | session | ends it |
 | `POST /issue-wia` | session | `{client_id, jwk, wallet_version, status_period?}` → `{wia, expires_in}` |
 | `POST /keys` | session | `{count, nonce, status_period?}` → `{keys: [{id, jwk}], key_attestation}` |
@@ -58,7 +58,8 @@ All paths start with `/wallet-provider`. A passkey ceremony has two calls:
 | `WALLET_PROVIDER_DB_URL` | *(empty)* | PostgreSQL, required |
 | `WSCD_PIN` | *(empty)* | secret, the user PIN of the token with the credential keys; required |
 | `WALLET_PROVIDER_LOCAL` | *(empty)* | `1` starts without a database and a PIN, for a local run: a restart loses the wallets, their keys and their revocations |
-| `WALLET_PROVIDER_MAX_KEYS` | `3000` | credential keys of all the wallets together. SoftHSM2 keeps them in memory, about 8 MB for each 1000: give the container 128 MB. A wallet has 200 keys at most. In its first day it has 60, and all the new wallets together have half of the room. The log has `wscd.nearly_full` over 80 %, and `wscd.full` when a wallet gets no keys: `GET /units` says who has them |
+| `WALLET_PROVIDER_MAX_KEYS` | `3000` | credential keys of all the wallets together. SoftHSM2 keeps them in memory, about 8 MB for each 1000: give the container 128 MB. A wallet has 200 keys at most. In its first day it has 60, and all the new wallets together have half of the room. The keys of a wallet that nobody opens for 90 days are destroyed. The log has `wscd.nearly_full` over 80 %, and `wscd.full` when the room of all the wallets, or that of the new ones, ends: `GET /units` says who has the keys |
+| `WALLET_PROVIDER_MAX_NEW_WALLETS` | `5` | wallets that one network can activate in 24 hours: an IPv4 address or an IPv6 /56, from `Cf-Connecting-Ip`. The count is in memory only. More for a demonstration where many people share one network |
 | `WSCD_LABEL` | `ohvea-wallet-units` | label of the token |
 | `WSCD_LIBRARY` | `/usr/lib/softhsm/libsofthsm2.so` | PKCS#11 library. An HSM is another library |
 | `OPERATOR_ISSUER`, `OPERATOR_JWKS_URL`, `OPERATOR_AUDIENCE`, `OPERATOR_GROUP` | *(empty)* | who may revoke a unit; empty: nobody |

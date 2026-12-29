@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -101,15 +102,15 @@ func newFixture(t *testing.T, store units.Store) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, device: &countingDevice{Device: software, keys: map[string]string{}}, clock: time.Now(), passkey: passkeytest.New(walletURL, "wallet.example")}
-	if f.Service, err = NewService(Config{BaseURL: "https://wp.example", WalletURL: walletURL, WalletName: "W", MaxKeys: 1 << 30}, key, store, f.device); err != nil {
+	if f.Service, err = NewService(Config{BaseURL: "https://wp.example", WalletURL: walletURL, WalletName: "W", MaxKeys: 1 << 30, MaxNewUnits: 100}, key, store, f.device); err != nil {
 		t.Fatal(err)
 	}
 	f.now = func() time.Time { return f.clock }
-	begun, err := f.BeginAccount()
+	begun, err := f.BeginAccount("net")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.account, err = f.FinishAccount(t.Context(), begun.ID, f.passkey.Create(raw(begun.Options))); err != nil {
+	if f.account, err = f.FinishAccount(t.Context(), "net", begun.ID, f.passkey.Create(raw(begun.Options))); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -263,7 +264,7 @@ func TestTheDeviceHasALimitForAllTheUnits(t *testing.T) {
 	_, err := f.make(3)
 	want(t, "up to the limit", err, "")
 	_, err = f.make(1)
-	want(t, "over it", err, "too_many_keys")
+	want(t, "over it", err, "no_room")
 }
 
 func TestDeletedKeysLeaveTheDevice(t *testing.T) {
@@ -293,7 +294,7 @@ func (f *fixture) parallel(sessions []string, each int) int {
 		wg.Go(func() {
 			keys, err := f.CreateKeys(f.t.Context(), sessions[i%len(sessions)], KeysRequest{Count: each, Nonce: "n"})
 			var refusal *RequestError
-			if err != nil && (!errors.As(err, &refusal) || refusal.Code != "too_many_keys") {
+			if err != nil && (!errors.As(err, &refusal) || !strings.HasPrefix(refusal.Code, "too_many_keys") && refusal.Code != "no_room") {
 				f.t.Error(err)
 			}
 			got[i] = len(keys.Keys)
@@ -324,11 +325,11 @@ func (f *fixture) newUnits(n int) []string {
 	f.t.Helper()
 	out := make([]string, n)
 	for i := range out {
-		begun, err := f.BeginAccount()
+		begun, err := f.BeginAccount("net")
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		account, err := f.FinishAccount(f.t.Context(), begun.ID, passkeytest.New(walletURL, "wallet.example").Create(raw(begun.Options)))
+		account, err := f.FinishAccount(f.t.Context(), "net", begun.ID, passkeytest.New(walletURL, "wallet.example").Create(raw(begun.Options)))
 		if err != nil {
 			f.t.Fatal(err)
 		}
@@ -366,7 +367,7 @@ func TestANewWalletGetsFewerKeys(t *testing.T) {
 	_, err := f.make(maxBatch)
 	want(t, "the first", err, "")
 	_, err = f.make(maxNewUnitKeys - maxBatch + 1)
-	want(t, "over the limit of the first day", err, "too_many_keys")
+	want(t, "over the limit of the first day", err, "too_many_keys_today")
 	f.aDayLater()
 	_, err = f.make(maxBatch)
 	want(t, "the next day", err, "")
@@ -467,10 +468,132 @@ func TestThePasskeyOfAnotherWallet(t *testing.T) {
 	}
 	want(t, "the own unit", login(f.account.UnitID), "")
 	want(t, "a browser that does not know", login(""), "")
-	want(t, "another unit", login("another"), "another_wallet")
+	other := f.newUnit("net", passkeytest.New(walletURL, "wallet.example"))
+	want(t, "another unit", login(other.UnitID), "another_wallet")
+	own := f.passkey
+	f.passkey = passkeytest.New(walletURL, "wallet.example")
+	f.passkey.Create(raw(must(f.BeginAccount("net")).Options)) // a passkey of no unit
+	want(t, "a passkey of nobody, in a browser with a wallet", login(f.account.UnitID), "another_wallet")
+	want(t, "a passkey of nobody, and the provider lost the wallet", login("lost"), "account_unknown")
+	want(t, "a passkey of nobody, in a new browser", login(""), "account_unknown")
+	f.passkey = own
+	want(t, "the own unit after that", login(f.account.UnitID), "")
 	if err := f.Revoke(t.Context(), f.account.UnitID, ReasonOperator); err != nil {
 		t.Fatal(err)
 	}
-	want(t, "another unit, that is revoked", login("another"), "another_wallet")
+	want(t, "another unit, that is revoked", login(other.UnitID), "another_wallet")
 	want(t, "the own unit, that is revoked", login(f.account.UnitID), "wallet_revoked")
+}
+
+func must(c Ceremony, err error) Ceremony {
+	if err != nil {
+		panic(err)
+	}
+	return c
+}
+
+func (f *fixture) newUnit(address string, passkey *passkeytest.Passkey) Account {
+	f.t.Helper()
+	begun := must(f.BeginAccount(address))
+	account, err := f.FinishAccount(f.t.Context(), address, begun.ID, passkey.Create(raw(begun.Options)))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return account
+}
+
+func TestANetworkActivatesOnlySomeWallets(t *testing.T) {
+	f := newFixture(t, units.NewMemory()) // the first of "net"
+	f.cfg.MaxNewUnits = 3
+	// All of them begin before any ends.
+	var begun []Ceremony
+	for range 6 {
+		begun = append(begun, must(f.BeginAccount("net")))
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	done := 0
+	for _, c := range begun {
+		wg.Go(func() {
+			_, err := f.FinishAccount(t.Context(), "net", c.ID, passkeytest.New(walletURL, "wallet.example").Create(raw(c.Options)))
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				done++
+				return
+			}
+			want(t, "over the limit", err, "too_many_wallets")
+		})
+	}
+	wg.Wait()
+	if done != 2 {
+		t.Errorf("%d more wallets", done)
+	}
+	_, err := f.BeginAccount("net")
+	want(t, "before the passkey", err, "too_many_wallets")
+	f.newUnit("another network", passkeytest.New(walletURL, "wallet.example"))
+	f.clock = f.clock.Add(newUnit + time.Second)
+	f.newUnit("net", passkeytest.New(walletURL, "wallet.example"))
+	if len(f.activated) != 1 {
+		t.Errorf("it keeps old addresses: %v", f.activated)
+	}
+}
+
+func TestTheKeysOfAnUnusedWalletGo(t *testing.T) {
+	eachStore(t, func(t *testing.T, f *fixture) {
+		unused := f.newUnit("net", passkeytest.New(walletURL, "wallet.example"))
+		if _, err := f.CreateKeys(t.Context(), unused.Session, KeysRequest{Count: 4, Nonce: "n"}); err != nil {
+			t.Fatal(err)
+		}
+		mine, err := f.make(3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.clock = f.clock.Add(unusedKeys - newUnit)
+		if n, err := f.Reclaim(t.Context()); n != 0 || err != nil {
+			t.Errorf("too early: %d, %v", n, err)
+		}
+		f.aDayLater() // the person opens this one
+		if n, err := f.Reclaim(t.Context()); n != 4 || err != nil || len(f.device.keys) != 3 {
+			t.Errorf("%d keys, %v, and %d in the device", n, err, len(f.device.keys))
+		}
+		want(t, "the wallet in use signs", f.sign(mine.Keys[0].ID), "")
+	})
+}
+
+// lostAnswer keeps the keys, and says that it failed.
+type lostAnswer struct{ units.Store }
+
+func (l lostAnswer) AddKeys(ctx context.Context, unit string, keys []units.Key, limits units.Limits) error {
+	return errors.Join(l.Store.AddKeys(ctx, unit, keys, limits), errors.New("connection lost"))
+}
+
+func TestALostAnswerLeavesNoKeys(t *testing.T) {
+	eachStore(t, func(t *testing.T, f *fixture) {
+		store := f.store
+		f.Service.store = lostAnswer{store}
+		if _, err := f.make(5); err == nil {
+			t.Fatal("no error")
+		}
+		n, err := store.CountKeys(t.Context(), f.account.UnitID, time.Time{})
+		if err != nil || n.Unit != 0 || len(f.device.keys) != 0 {
+			t.Errorf("%+v, %v, %d in the device", n, err, len(f.device.keys))
+		}
+	})
+}
+
+func TestOnlyTheNewKeysCountAsNew(t *testing.T) {
+	eachStore(t, func(t *testing.T, f *fixture) {
+		if _, err := f.make(3); err != nil {
+			t.Fatal(err)
+		}
+		f.aDayLater()
+		young := f.newUnit("net", passkeytest.New(walletURL, "wallet.example"))
+		if _, err := f.CreateKeys(t.Context(), young.Session, KeysRequest{Count: 2, Nonce: "n"}); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := f.store.CountKeys(t.Context(), young.UnitID, f.clock.Add(-newUnit)); err != nil || n != (units.Counts{Unit: 2, All: 5, New: 2}) {
+			t.Errorf("%+v, %v", n, err)
+		}
+	})
 }

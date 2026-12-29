@@ -64,7 +64,7 @@ func newProvider(t *testing.T) *provider {
 		t.Cleanup(pg.Close)
 		store = pg
 	}
-	service, err := walletprovider.NewService(walletprovider.Config{MaxKeys: 100, BaseURL: "https://wp.example", WalletURL: wallet, WalletName: "W", RefusedVersions: []string{"0.1"}}, key, store, device)
+	service, err := walletprovider.NewService(walletprovider.Config{MaxKeys: 100, MaxNewUnits: 20, BaseURL: "https://wp.example", WalletURL: wallet, WalletName: "W", RefusedVersions: []string{"0.1"}}, key, store, device)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,5 +385,35 @@ func TestOnlyTheWalletCallsFromABrowser(t *testing.T) {
 		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != want {
 			t.Errorf("%s: %q", origin, got)
 		}
+	}
+}
+
+func TestNetwork(t *testing.T) {
+	for _, c := range []struct{ header, remote, want string }{
+		{"203.0.113.7", "10.0.0.2:99", "203.0.113.7"},
+		{"::ffff:203.0.113.7", "10.0.0.2:99", "203.0.113.7"},
+		{"2001:db8:1:2ff::1", "10.0.0.2:99", "2001:db8:1:200::/56"},
+		{"2001:db8:1:201:9::7", "10.0.0.2:99", "2001:db8:1:200::/56"},
+		{"", "10.0.0.2:99", "10.0.0.2"},
+		{"not an address", "10.0.0.2:99", ""},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r.RemoteAddr = c.remote
+		if c.header != "" {
+			r.Header.Set("Cf-Connecting-Ip", c.header)
+		}
+		if got := network(r); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+}
+
+func TestTooManyWalletsOfOneNetwork(t *testing.T) {
+	p := newProvider(t)
+	for range 20 {
+		p.activate()
+	}
+	if status, body := p.call("account/begin", "", nil); status != http.StatusTooManyRequests || text(body["error"]) != "too_many_wallets" {
+		t.Errorf("%d %v", status, body)
 	}
 }

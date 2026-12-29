@@ -41,4 +41,4 @@ Not collected: name, address or e-mail of the person; issuers and verifiers they
 
 ## Data of the person
 
-A wallet unit is a random identifier, a passkey public key and its credential keys, in a SoftHSM2 token. A unit has at most 200 keys. The provider does not know who the person is. To sign, the wallet sends only a SHA-256 digest: the provider learns when a key is used, not for which verifier nor with which data.
+A wallet unit is a random identifier, a passkey public key and its credential keys, in a SoftHSM2 token. A unit has at most 200 keys. When nobody opens the wallet for 90 days, its keys are destroyed: the wallet stays, and the person asks for the credentials again. The network address of a new wallet counts for 24 hours in memory, to limit how many it activates, and is not written anywhere. The provider does not know who the person is. To sign, the wallet sends only a SHA-256 digest: the provider learns when a key is used, not for which verifier nor with which data.

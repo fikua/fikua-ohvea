@@ -106,6 +106,9 @@ type Store interface {
 	// DeleteKeys returns the keys that it deleted. An unknown one is not an error.
 	DeleteKeys(ctx context.Context, unitID string, ids []string) ([]Key, error)
 
+	// ReclaimKeys deletes the keys of the units last seen before a time, and returns them.
+	ReclaimKeys(ctx context.Context, before time.Time) ([]Key, error)
+
 	// AddAttestation returns ErrTaken when the list has the index.
 	AddAttestation(ctx context.Context, a Attestation) error
 	Attestations(ctx context.Context, unitID string) ([]Attestation, error)
@@ -268,6 +271,20 @@ func (m *Memory) DeleteKeys(_ context.Context, unitID string, ids []string) ([]K
 	var deleted []Key
 	for _, id := range ids {
 		if k, ok := m.keys[id]; ok && k.UnitID == unitID {
+			deleted = append(deleted, k)
+			delete(m.keys, id)
+		}
+	}
+	return deleted, nil
+}
+
+// ReclaimKeys implements Store.
+func (m *Memory) ReclaimKeys(_ context.Context, before time.Time) ([]Key, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var deleted []Key
+	for id, k := range m.keys {
+		if m.units[k.UnitID].LastSeen.Before(before) {
 			deleted = append(deleted, k)
 			delete(m.keys, id)
 		}
