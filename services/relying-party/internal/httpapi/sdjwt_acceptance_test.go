@@ -232,7 +232,12 @@ type sdjwtAccAPI struct {
 
 func newSDJWTAccAPI(t *testing.T) sdjwtAccAPI {
 	t.Helper()
-	service := verifier.NewService(testBaseURL, accesscert.NewTestKey(t), session.NewStore(), verifier.ResponseModeDirectPost, sdjwtAccTrustAll{})
+	return newAPIWith(t, sdjwtAccTrustAll{})
+}
+
+func newAPIWith(t *testing.T, issuers verifier.IssuerFinder) sdjwtAccAPI {
+	t.Helper()
+	service := verifier.NewService(testBaseURL, accesscert.NewTestKey(t), session.NewStore(), verifier.ResponseModeDirectPost, issuers)
 	mux := http.NewServeMux()
 	httpapi.NewHandler(service).Routes(mux)
 	return sdjwtAccAPI{mux: mux, service: service}

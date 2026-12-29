@@ -10,12 +10,15 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +31,7 @@ import (
 	"github.com/fikua/fikua-ohvea/internal/accesscert"
 	"github.com/fikua/fikua-ohvea/internal/statuslist"
 	"github.com/fikua/fikua-ohvea/internal/statuslistcheck"
+	"github.com/fikua/fikua-ohvea/internal/trust"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/verifier"
@@ -187,7 +191,11 @@ func (c mdocCard) presentation(t *testing.T, request sdjwtAccRequest, responseUR
 // returns the answer to the wallet and what the client reads.
 func presentMdoc(t *testing.T, ask sdjwtAccObject, card mdocCard) (code int, wallet string, claims map[string]any) {
 	t.Helper()
-	api := newSDJWTAccAPI(t)
+	return presentMdocTo(t, newSDJWTAccAPI(t), ask, card)
+}
+
+func presentMdocTo(t *testing.T, api sdjwtAccAPI, ask sdjwtAccObject, card mdocCard) (code int, wallet string, claims map[string]any) {
+	t.Helper()
 	if ask["format"] == nil {
 		ask["format"] = "mso_mdoc"
 	}
@@ -365,12 +373,7 @@ func TestTheStatusOfAnMdocIsRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	statuslistcheck.UseTestClient(t, &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.URL.String() != uri {
-			return nil, errors.New("another address")
-		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(list)), Header: http.Header{}}, nil
-	})})
+	serveList(t, uri, list)
 	for name, c := range map[string]struct {
 		idx         int
 		certificate []byte
@@ -384,6 +387,51 @@ func TestTheStatusOfAnMdocIsRead(t *testing.T) {
 		card.mso = map[string]any{"status": map[string]any{"status_list": map[string]any{"idx": c.idx, "uri": uri, "certificate": c.certificate}}}
 		code, wallet, _ := presentMdoc(t, sdjwtAccObject{"claims": []string{"given_name"}, "credential_type": pidDocType}, card)
 		if (code == http.StatusOK) != (c.reason == "") || !strings.Contains(wallet, c.reason) {
+			t.Errorf("%s: %d %s", name, code, wallet)
+		}
+	}
+}
+
+func serveList(t *testing.T, uri string, list []byte) {
+	t.Helper()
+	statuslistcheck.UseTestClient(t, &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != uri {
+			return nil, errors.New("another address")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(list)), Header: http.Header{}}, nil
+	})})
+}
+
+// CIR (EU) 2024/2979, EAA-6.2.10.1-06.2.1: the MSO has no certificate for its
+// list. The CA of the signer of the MSO signs for it, also when the trusted
+// list names only the signer.
+func TestTheCAOfTheMSOSignsForItsList(t *testing.T) {
+	const uri = "https://issuer.example/list"
+	pki, other := newSDJWTAccPKI(t), newSDJWTAccPKI(t)
+	issuer := pki.issuer(t, true)
+	pki.publish(t, pki.ca, time.Now().Add(time.Hour))
+	listed := filepath.Join(t.TempDir(), "issuer.pem")
+	if err := os.WriteFile(listed, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer.chain[0].Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lists, err := trust.New(trust.Config{TestProvidersFile: listed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		signer sdjwtAccIssuer
+		code   int
+	}{"the same CA": {pki.issuer(t, false), http.StatusOK}, "another CA": {other.issuer(t, false), http.StatusBadRequest}} {
+		list, err := statuslist.BuildCWT(map[int64]uint8{7: 1}, 100, uri, listKey{c.signer})
+		if err != nil {
+			t.Fatal(err)
+		}
+		serveList(t, uri, list)
+		card := newMdocCard(t)
+		card.issuer = issuer
+		card.mso = map[string]any{"status": map[string]any{"status_list": map[string]any{"idx": 3, "uri": uri}}}
+		code, wallet, _ := presentMdocTo(t, newAPIWith(t, lists), sdjwtAccObject{"claims": []string{"given_name"}, "credential_type": pidDocType}, card)
+		if code != c.code {
 			t.Errorf("%s: %d %s", name, code, wallet)
 		}
 	}

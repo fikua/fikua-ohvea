@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -291,6 +292,34 @@ func TestOnlyUsableServicesAreAnchors(t *testing.T) {
 	}
 }
 
+// rsaIdentities are an RSA CA and two certificates that it signed.
+func rsaIdentities(t *testing.T) (ca, leaf *x509.Certificate, other identity) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := func(name string, isCA bool, parent *x509.Certificate, public any) *x509.Certificate {
+		template := &x509.Certificate{SerialNumber: big.NewInt(9), Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour),
+			NotAfter: time.Now().Add(time.Hour), BasicConstraintsValid: true, IsCA: isCA}
+		if parent == nil {
+			parent = template
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, parent, public, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cert
+	}
+	ca = issue("rsa ca", true, nil, &key.PublicKey)
+	a, b := newIdentity(t, "a", false, nil), newIdentity(t, "b", false, nil)
+	return ca, issue("a", false, ca, &a.key.PublicKey), identity{issue("b", false, ca, &b.key.PublicKey), b.key}
+}
+
 // CIR (EU) 2024/2979, EAA-6.2.10.1-06: who signs the list of an mdoc.
 func TestTheSignerOfTheListOfAnMdoc(t *testing.T) {
 	ca, stranger := newIdentity(t, "ca", true, nil), newIdentity(t, "stranger", true, nil)
@@ -298,6 +327,14 @@ func TestTheSignerOfTheListOfAnMdoc(t *testing.T) {
 	mso, listed := newIdentity(t, "mso", false, &ca), newIdentity(t, "listed", false, nil)
 	sameCA, ofListCA := newIdentity(t, "same", false, &ca), newIdentity(t, "of list ca", false, &listCA)
 	ofStranger := newIdentity(t, "of stranger", false, &stranger)
+
+	// The intermediate CA signs for it, and not the root of the list.
+	root := newIdentity(t, "root", true, nil)
+	sub := newIdentity(t, "sub", true, &root)
+	deep, ofRoot := newIdentity(t, "deep", false, &sub), newIdentity(t, "of root", false, &root)
+	withRoot := Provider{Name: "C", issuance: []*x509.Certificate{root.cert}}
+	rsaCA, ofRSA, underRSA := rsaIdentities(t)
+	withRSA := Provider{Name: "D", issuance: []*x509.Certificate{ofRSA}}
 
 	withCA := Provider{Name: "A", issuance: []*x509.Certificate{ca.cert}, revocation: []*x509.Certificate{listed.cert}}
 	withLeaf := Provider{Name: "B", issuance: []*x509.Certificate{mso.cert}}
@@ -314,9 +351,17 @@ func TestTheSignerOfTheListOfAnMdoc(t *testing.T) {
 		"the MSO signer, a leaf in the list": {withLeaf, []*x509.Certificate{mso.cert}, nil, mso, true},
 		"under another CA":                   {withCA, []*x509.Certificate{mso.cert}, nil, ofStranger, false},
 		// Anyone can add a certificate to the x5chain: it is not signed.
-		"under a CA that the wallet added":     {withCA, []*x509.Certificate{mso.cert, stranger.cert}, nil, ofStranger, false},
-		"under the certificate of the MSO":     {withCA, []*x509.Certificate{mso.cert}, listCA.cert, ofListCA, true},
-		"not under the certificate of the MSO": {withCA, []*x509.Certificate{mso.cert}, listCA.cert, sameCA, false},
+		"under a CA that the wallet added": {withCA, []*x509.Certificate{mso.cert, stranger.cert}, nil, ofStranger, false},
+		// The list names the MSO signer itself. Its CA is only in the x5chain.
+		"under the CA of a leaf in the list":            {withLeaf, []*x509.Certificate{mso.cert, ca.cert}, nil, sameCA, true},
+		"the same, with another certificate before":     {withLeaf, []*x509.Certificate{mso.cert, stranger.cert, ca.cert}, nil, sameCA, true},
+		"a leaf in the list, a CA that did not sign it": {withLeaf, []*x509.Certificate{mso.cert, stranger.cert}, nil, ofStranger, false},
+		"a leaf in the list, and no CA":                 {withLeaf, []*x509.Certificate{mso.cert}, nil, sameCA, false},
+		"an RSA CA that signed the leaf in the list":    {withRSA, []*x509.Certificate{ofRSA, rsaCA}, nil, underRSA, false},
+		"an MSO signer that is not in the list":         {withLeaf, []*x509.Certificate{sameCA.cert, ca.cert}, nil, sameCA, false},
+		"over the CA of the MSO signer":                 {withRoot, []*x509.Certificate{deep.cert, sub.cert}, nil, ofRoot, false},
+		"under the certificate of the MSO":              {withCA, []*x509.Certificate{mso.cert}, listCA.cert, ofListCA, true},
+		"not under the certificate of the MSO":          {withCA, []*x509.Certificate{mso.cert}, listCA.cert, sameCA, false},
 	} {
 		if err := c.provider.MdocStatusSigner(c.mso, c.certificate)([]*x509.Certificate{c.signer.cert}); (err == nil) != c.ok {
 			t.Errorf("%s: %v", name, err)

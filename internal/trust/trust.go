@@ -9,6 +9,7 @@ package trust
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/x509"
 	_ "embed"
 	"encoding/json"
@@ -82,6 +83,9 @@ func (p Provider) MdocStatusSigner(msoChain []*x509.Certificate, certificate *x5
 		} else {
 			// x5chain is not signed: only what a verified path has counts.
 			for _, path := range verifiedPaths(msoChain, p.issuance, now) {
+				if len(path) == 1 {
+					path = append(path, signerOf(path[0], msoChain[1:])...)
+				}
 				anchors = append(anchors, path[:min(2, len(path))]...)
 			}
 		}
@@ -90,6 +94,19 @@ func (p Provider) MdocStatusSigner(msoChain []*x509.Certificate, certificate *x5
 		}
 		return listed
 	}
+}
+
+// signerOf returns the certificate of chain that signed leaf, when the trusted
+// list names the leaf itself and says nothing of its CA. The signature of the
+// leaf proves it: with ECDSA nobody can choose another key for a signature that
+// exists. With RSA they can, so an RSA certificate does not count.
+func signerOf(leaf *x509.Certificate, chain []*x509.Certificate) []*x509.Certificate {
+	for _, c := range chain {
+		if _, ok := c.PublicKey.(*ecdsa.PublicKey); ok && !c.Equal(leaf) && leaf.CheckSignatureFrom(c) == nil {
+			return []*x509.Certificate{c}
+		}
+	}
+	return nil
 }
 
 // AuthorityKeyIDs returns the Authority Key Identifiers of the certificates
