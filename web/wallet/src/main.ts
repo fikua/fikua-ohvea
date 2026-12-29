@@ -11,7 +11,7 @@ import {
     generateHolderKeyPair, generateExtractableKeyPair, generatePkce,
     exportKeyPair, importKeyPair,
 } from './crypto';
-import { openDb, saveCredential, getCredential, getAllCredentials, deleteCredentialById, logActivity, getAllActivity } from './storage';
+import { openDb, saveCredential, getCredential, getAllCredentials, removeCredential, forgetIssuanceTokens, logActivity, getAllActivity } from './storage';
 import { getPrfWiaKeyPair } from './prf';
 import { parseSdJwt } from './sdjwt';
 import { parseMdoc } from './mdoc';
@@ -21,7 +21,7 @@ import {
     parseCredentialOfferFromUrl, presentationRequestFromUrl, fetchCredentialOffer,
     fetchIssuerMetadata, fetchAuthServerMetadata, resolveAuthServerUrl,
     analyzeGrant, requestToken, requestNonce,
-    buildProofJwt, requestCredential, sendNotification,
+    buildProofJwt, requestCredential, notifyIssuer,
     buildDpopProof, obtainWia, generateWiaPop,
     pushAuthorizationRequest, getPreAuthCode, getPreAuthTxCode,
     fetchRequestObject, buildVpToken, submitPresentation,
@@ -452,15 +452,7 @@ async function deleteCredential(credId: string): Promise<void> {
     const cred = await getCredential(credId);
     if (!cred) return;
 
-    if (cred.metadata?.notificationId && cred.metadata?.notificationEndpoint) {
-        await sendNotification(
-            cred.metadata.notificationEndpoint, cred.accessToken, cred.tokenType,
-            cred.metadata.notificationId, 'credential_deleted', 'User deleted the credential from wallet',
-        );
-    }
-
-    await deleteCredentialById(credId);
-    await logActivity('Credential deleted', getCredentialDisplayName(cred), cred.issuerName || cred.issuer, 'deleted');
+    await removeCredential(cred, getCredentialDisplayName(cred));
     await renderCredentials();
     await renderActivity();
     showScreen('wallet');
@@ -841,34 +833,19 @@ async function processCredentialResponse(
                 alg,
                 issuedAt,
                 expiresAt,
-                notificationId: credResponse.notification_id ?? null,
-                notificationEndpoint: issuerMeta.notification_endpoint ?? null,
             },
-            accessToken: tokenResponse.access_token,
-            tokenType: tokenResponse.token_type,
             holderKey: holderKeyPair,
             issuedAt: Date.now(),
         });
 
-        if (credResponse.notification_id && issuerMeta.notification_endpoint) {
-            await sendNotification(
-                issuerMeta.notification_endpoint, tokenResponse.access_token,
-                tokenResponse.token_type, credResponse.notification_id, 'credential_accepted',
-            );
-        }
+        await notifyIssuer('credential_accepted', issuerMeta, tokenResponse, credResponse.notification_id);
 
         await logActivity('Credential received', credName, issuerDisplay, 'issued');
         await renderCredentials();
         await renderActivity();
         showScreen('wallet');
     } else {
-        if (credResponse.notification_id && issuerMeta.notification_endpoint) {
-            await sendNotification(
-                issuerMeta.notification_endpoint, tokenResponse.access_token,
-                tokenResponse.token_type, credResponse.notification_id,
-                'credential_failure', 'User declined the credential',
-            );
-        }
+        await notifyIssuer('credential_deleted', issuerMeta, tokenResponse, credResponse.notification_id);
         showScreen('wallet');
     }
 }
@@ -1351,6 +1328,8 @@ async function onSessionStart(): Promise<void> {
 
 async function init(): Promise<void> {
     await openDb();
+    // The wallet opens also when this clean-up fails: it tries again next time.
+    await forgetIssuanceTokens().catch(err => console.warn('Clean-up failed:', err));
     applyPrivacy();
 
     const params = new URLSearchParams(window.location.search);
