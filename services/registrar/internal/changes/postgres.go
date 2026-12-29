@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"time"
 
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
@@ -16,7 +17,12 @@ import (
 var schemaSQL string
 
 // Postgres is a Store and a regcert.Ledger in PostgreSQL, in the role's own schema (search_path).
-type Postgres struct{ pool *pgxpool.Pool }
+type Postgres struct {
+	pool *pgxpool.Pool
+	// wait is the longest that an operation takes. The changes go one after the
+	// other, so one that waits for ever stops the suspensions too.
+	wait time.Duration
+}
 
 // OpenPostgres connects to url and applies the schema.
 func OpenPostgres(ctx context.Context, url string) (*Postgres, error) {
@@ -34,7 +40,7 @@ func OpenPostgres(ctx context.Context, url string) (*Postgres, error) {
 		pool.Close()
 		return nil, fmt.Errorf("changes: applying the schema: %w", err)
 	}
-	return &Postgres{pool: pool}, nil
+	return &Postgres{pool: pool, wait: 10 * time.Second}, nil
 }
 
 // Close releases the connections.
@@ -42,6 +48,8 @@ func (p *Postgres) Close() { p.pool.Close() }
 
 // Append implements Store.
 func (p *Postgres) Append(ctx context.Context, e Entry) (Entry, error) {
+	ctx, cancel := context.WithTimeout(ctx, p.wait)
+	defer cancel()
 	err := p.pool.QueryRow(ctx, `INSERT INTO changes (at, kind, application, actor, reason, identifier, entity, service, status, lifts)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
 		e.At, e.Kind, e.Application, e.Actor, e.Reason, e.Identifier, e.Entity, e.Service, e.Status, e.Lifts).Scan(&e.ID)
@@ -53,6 +61,8 @@ func (p *Postgres) Append(ctx context.Context, e Entry) (Entry, error) {
 
 // Sync implements regcert.Ledger.
 func (p *Postgres) Sync(ctx context.Context, ids []string) (map[string]int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, p.wait)
+	defer cancel()
 	ids = append([]string{}, ids...) // never nil: NULL in SQL compares with nothing
 	indexes := make(map[string]int64, len(ids))
 	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
@@ -89,6 +99,8 @@ func (p *Postgres) Sync(ctx context.Context, ids []string) (map[string]int64, er
 
 // All implements Store.
 func (p *Postgres) All(ctx context.Context) ([]Entry, error) {
+	ctx, cancel := context.WithTimeout(ctx, p.wait)
+	defer cancel()
 	rows, err := p.pool.Query(ctx, `SELECT id, at, kind, application, actor, reason, identifier, entity, service, status, lifts FROM changes ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrStore, err)

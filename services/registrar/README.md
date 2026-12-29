@@ -49,6 +49,7 @@ An answer is a compact JWS (ES256, `application/jwt`) with `iss`, `iat` and `dat
 The changes are in PostgreSQL, in order, and are never deleted.
 
 - The data of an entity of `register.yaml` change only with a PR. The online registration is for the entities that are not in the file. If a PR adds one of them to the file, the file wins. An online entity that repeats an identifier of the file is not published, and the service writes an error.
+- An entity with a change that is not used, or with a service that an operator ended and that is not in the register any more, cannot apply again: the answer is 409. A PR that takes the conflict away, or that adds the entity to the file, solves it.
 - A status that an operator sets applies to every entity, also after a new version of the file. What is revoked online does not come back. What only the file revokes comes back if a PR takes the revocation out of the file.
 - An operator can activate a service that the file suspends. If a PR suspends it again with another `suspendedAt`, it is suspended.
 - The registrar sets the status and the dates. Those that the applicant writes are not used, except that `revokedAt` in an intended use asks to end it.

@@ -65,10 +65,6 @@ func withFile(t *testing.T, store stored, file string) registrar {
 	}
 	clock := func() time.Time { return now }
 	live := register.NewLive(reg)
-	desk, err := changes.Open(context.Background(), store, live, clock)
-	if err != nil {
-		t.Fatal(err)
-	}
 	guard := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "Bearer op" {
@@ -81,7 +77,10 @@ func withFile(t *testing.T, store stored, file string) registrar {
 	mux := http.NewServeMux()
 	api := httpapi.New(live, seal, nil, base, "https://explorer.example/", clock).WithCertificates(provider, store.ledger)
 	api.Routes(mux, health.Handler("", nil))
-	desk.Certify(t.Context(), api.Certify)
+	desk, err := changes.Open(t.Context(), store, live, clock, api.Certify)
+	if err != nil {
+		t.Fatal(err)
+	}
 	httpapi.NewDesk(desk, clock).Routes(mux, guard)
 	srv := httptest.NewServer(httpapi.WithCORS(mux))
 	t.Cleanup(srv.Close)

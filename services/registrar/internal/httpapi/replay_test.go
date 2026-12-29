@@ -7,9 +7,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/fikua/fikua-ohvea/internal/sign"
 	"github.com/fikua/fikua-ohvea/services/registrar/data"
+	"github.com/fikua/fikua-ohvea/services/registrar/internal/changes"
+	"github.com/fikua/fikua-ohvea/services/registrar/internal/httpapi"
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/model"
+	"github.com/fikua/fikua-ohvea/services/registrar/internal/regcert"
+	"github.com/fikua/fikua-ohvea/services/registrar/internal/register"
 )
 
 const portalStatus = "/operator/wrp/NTRES-SANDBOXRP/services/demo-portal/status"
@@ -147,6 +153,12 @@ func TestTheFileDoesNotBringBackAnIntendedUse(t *testing.T) {
 			t.Errorf("%s: the intended use came back", name)
 		}
 	}
+	// The file ends it too, but later: the first end counts.
+	online := library(t, newRegistrar(t, store)).Services[0].IntendedUses[0].RevokedAt
+	later := strings.Replace(newcomer, `"intendedUseIdentifier":"library-card",`, `"intendedUseIdentifier":"library-card","revokedAt":"2031-01-01T00:00:00Z",`, 1)
+	if use := library(t, withFile(t, store, with(later))).Services[0].IntendedUses[0]; online == nil || use.RevokedAt == nil || !use.RevokedAt.Equal(*online) {
+		t.Errorf("the end is %v, and it was %v", use.RevokedAt, online)
+	}
 }
 
 // The entry ends a use and adds one whose identifier the file takes later: it is
@@ -256,5 +268,114 @@ func TestOneDecisionForEachApplication(t *testing.T) {
 	}
 	if done != 1 {
 		t.Errorf("%d decisions", done)
+	}
+}
+
+// What an operator ended does not come back with a new application, when the
+// register does not have it any more.
+func TestWhatIsNotInTheRegisterHoldsTheEntity(t *testing.T) {
+	again := strings.ReplaceAll(newcomer, "library-card", "another-card")
+	held := func(t *testing.T, s registrar, id, body string) {
+		t.Helper()
+		if code, out := approve(t, s, id); code != http.StatusConflict {
+			t.Errorf("an application of before is approved: %d %s", code, out)
+		}
+		if code, out := s.post(t, "", "/applications", body); code != http.StatusConflict {
+			t.Errorf("a new application: %d %s", code, out)
+		}
+	}
+	t.Run("the file takes the intended use of a revoked service", func(t *testing.T) {
+		store := memory()
+		s := newRegistrar(t, store)
+		if code, _ := approve(t, s, apply(t, s, newcomer)); code != http.StatusNoContent {
+			t.Fatal("not approved")
+		}
+		must(t, s, libraryStatus, `{"status":"revoked","reason":"r"}`)
+		after := withFile(t, store, with(strings.ReplaceAll(newcomer, "NTRES-SANDBOXLIB", "NTRES-OTHERLIB")))
+		if code, out := after.post(t, "", "/applications", again); code != http.StatusConflict {
+			t.Errorf("a new application: %d %s", code, out)
+		}
+		// Without the conflict the entity is what it was: revoked.
+		if got := library(t, newRegistrar(t, store)).Services[0].Status; got != model.StatusRevoked {
+			t.Errorf("the service is %s", got)
+		}
+	})
+	for status, code := range map[string]int{model.StatusRevoked: http.StatusConflict, model.StatusSuspended: http.StatusConflict, model.StatusActive: http.StatusAccepted} {
+		t.Run("the file had the entity: "+status, func(t *testing.T) {
+			store := memory()
+			s := withFile(t, store, with(newcomer))
+			must(t, s, libraryStatus, `{"status":"suspended","reason":"r"}`)
+			if status != model.StatusSuspended {
+				must(t, s, libraryStatus, `{"status":"`+status+`","reason":"r"}`)
+			}
+			if got, out := newRegistrar(t, store).post(t, "", "/applications", newcomer); got != code {
+				t.Errorf("%d %s", got, out)
+			}
+		})
+	}
+	t.Run("a version that is not used now", func(t *testing.T) {
+		store := memory()
+		s := newRegistrar(t, store)
+		from := strings.Index(newcomer, `{"intendedUseIdentifier"`)
+		films := strings.Replace(strings.TrimSuffix(newcomer[from:], "]}]}"), "library-card", "films", 1)
+		for _, body := range []string{newcomer, strings.TrimSuffix(newcomer, "]}]}") + "," + films + "]}]}"} {
+			if code, out := approve(t, s, apply(t, s, body)); code != http.StatusNoContent {
+				t.Fatalf("%d %s", code, out)
+			}
+		}
+		waiting := apply(t, s, strings.TrimSuffix(newcomer, "]}]}")+","+films+"]}]}")
+		held(t, withFile(t, store, with(strings.NewReplacer("NTRES-SANDBOXLIB", "NTRES-OTHERLIB", "library-card", "films").Replace(newcomer))), waiting, newcomer)
+	})
+}
+
+// recorded is a ledger that tells the certificates in force and the state of its context.
+type recorded struct {
+	regcert.Ledger
+	last    []string
+	stopped bool
+}
+
+func (r *recorded) Sync(ctx context.Context, ids []string) (map[string]int64, error) {
+	r.last, r.stopped = ids, ctx.Err() != nil
+	return r.Ledger.Sync(ctx, ids)
+}
+
+// The person who asks can go away when the change is kept.
+type goneAfter struct {
+	changes.Store
+	cancel context.CancelFunc
+}
+
+func (g goneAfter) Append(ctx context.Context, e changes.Entry) (changes.Entry, error) {
+	defer g.cancel()
+	return g.Store.Append(ctx, e)
+}
+
+func TestASuspensionRevokesAtOnce(t *testing.T) {
+	reg, err := register.Load(data.Register, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := sign.NewDev(reg.CertificateProvider.Name, reg.CertificateProvider.Identifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := func() time.Time { return now }
+	live, ledger := register.NewLive(reg), &recorded{Ledger: &regcert.Memory{}}
+	api := httpapi.New(live, provider, nil, base, "https://explorer.example/", clock).WithCertificates(provider, ledger)
+	ctx, cancel := context.WithCancel(t.Context())
+	desk, err := changes.Open(ctx, goneAfter{&changes.Memory{}, cancel}, live, clock, api.Certify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(ledger.last)
+	if before == 0 {
+		t.Fatal("the start gives no indexes")
+	}
+	if err := desk.SetStatus(ctx, "NTRES-SANDBOXRP", "demo-portal", model.StatusSuspended, "op", "r"); err != nil {
+		t.Fatal(err)
+	}
+	if len(ledger.last) >= before || ledger.stopped {
+		t.Errorf("%d certificates in force, %d before; stopped: %v", len(ledger.last), before, ledger.stopped)
 	}
 }

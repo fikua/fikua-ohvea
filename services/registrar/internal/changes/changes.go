@@ -65,6 +65,7 @@ var (
 	ErrDecided  = errors.New("changes: the application has its decision")
 	ErrStale    = errors.New("changes: the entity changed after this application, which has to be sent again")
 	ErrFile     = errors.New("changes: this entity is in register.yaml: its data change with a pull request")
+	ErrHeld     = errors.New("changes: an earlier change of this entity does not fit register.yaml and is not used: an operator has to solve it with a pull request first")
 	ErrStore    = errors.New("changes: the log is not available")
 )
 
@@ -75,8 +76,14 @@ type Desk struct {
 	file  *register.Register // the register at start, before the changes
 	live  *register.Live
 	now   func() time.Time
-	// certify gives the certificates of the register of now their indexes.
+	// certify gives the certificates of the register of now their indexes. It is
+	// called after each change, so that a certificate that ends is revoked also
+	// when nobody asks for the certificates meanwhile.
 	certify func(context.Context) error
+	// held are the entities with something in the log that is not in the register,
+	// by service ("" for their data): what ended, or a version that comes back
+	// when the file changes. A new application would hide it.
+	held map[string]map[string]bool
 }
 
 // Open applies the changes of store to the register of live, which is that of
@@ -86,17 +93,18 @@ type Desk struct {
 // An entry that does not fit the file is not used, and is an error in the
 // service log. It never stops the start: the log cannot be corrected, and the
 // status list has to be available.
-func Open(ctx context.Context, store Store, live *register.Live, now func() time.Time) (*Desk, error) {
+func Open(ctx context.Context, store Store, live *register.Live, now func() time.Time, certify func(context.Context) error) (*Desk, error) {
 	entries, err := store.All(ctx)
 	if err != nil {
 		return nil, err
 	}
-	d := &Desk{store: store, file: live.Now(), live: live, now: now, certify: func(context.Context) error { return nil }}
+	d := &Desk{store: store, file: live.Now(), live: live, now: now, certify: certify, held: map[string]map[string]bool{}}
 	reg := d.file
 	for _, e := range entries {
 		next, err := d.replay(reg, e)
 		if err != nil {
 			slog.Error("an entry of the log does not fit register.yaml and is not used", "entry", e.ID, "kind", e.Kind, "identifier", e.Identifier, "service", e.Service, "error", err)
+			d.hold(e)
 			// What it ended is still ended.
 			if e.Entity == nil {
 				continue
@@ -108,7 +116,16 @@ func Open(ctx context.Context, store Store, live *register.Live, now func() time
 		reg = next
 	}
 	live.Set(reg)
+	d.certified(ctx)
 	return d, nil
+}
+
+// hold notes that e is not used. A service that the log leaves active holds nothing.
+func (d *Desk) hold(e Entry) {
+	if d.held[e.Identifier] == nil {
+		d.held[e.Identifier] = map[string]bool{}
+	}
+	d.held[e.Identifier][e.Service] = e.Status != model.StatusActive
 }
 
 // replay returns reg after e.
@@ -144,15 +161,6 @@ func (d *Desk) suspendedInFile(identifier, service string) *time.Time {
 	return p.Services[0].SuspendedAt
 }
 
-// Certify makes d call certify now and after each change, so that a certificate
-// that ends is revoked also when nobody asks for the certificates meanwhile.
-func (d *Desk) Certify(ctx context.Context, certify func(context.Context) error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.certify = certify
-	d.certified(ctx)
-}
-
 func (d *Desk) certified(ctx context.Context) {
 	if err := d.certify(ctx); err != nil {
 		slog.Error("the certificates do not follow the register yet", "error", err)
@@ -174,6 +182,11 @@ func (d *Desk) applied(entity Entity) (Entity, *register.Register, error) {
 	for _, id := range entity.Identifier {
 		if _, ok := d.file.Party(id.Identifier); ok {
 			return Entity{}, nil, ErrFile
+		}
+		for _, held := range d.held[id.Identifier] {
+			if held {
+				return Entity{}, nil, ErrHeld
+			}
 		}
 	}
 	now := d.live.Now()
@@ -277,7 +290,7 @@ func (d *Desk) SetStatus(ctx context.Context, identifier, service, status, actor
 }
 
 // ready makes sure that what ended before is revoked, before a change that can
-// bring back a certificate with the same content. A suspension never waits for it.
+// bring back a certificate with the same content. A suspension goes on without it.
 func (d *Desk) ready(ctx context.Context) error {
 	if err := d.certify(ctx); err != nil {
 		return fmt.Errorf("%w: %w", ErrStore, err)

@@ -72,10 +72,6 @@ func run() error {
 		return err
 	}
 	live := register.NewLive(reg)
-	desk, err := changes.Open(ctx, store, live, time.Now)
-	if err != nil {
-		return err
-	}
 	guard := operatorauth.Closed
 	if cfg.Operators.Issuer != "" {
 		cfg.Operators.HTTPClient = telemetry.HTTPClient(10 * time.Second)
@@ -85,7 +81,10 @@ func run() error {
 	mux := http.NewServeMux()
 	api := httpapi.New(live, seal, telemetry.NewOperations(), cfg.BaseURL, cfg.InfoURL, time.Now).WithCertificates(provider, ledger)
 	api.Routes(mux, health.Handler("", nil))
-	desk.Certify(ctx, api.Certify)
+	desk, err := changes.Open(ctx, store, live, time.Now, api.Certify)
+	if err != nil {
+		return err
+	}
 	httpapi.NewDesk(desk, time.Now).Routes(mux, guard)
 	slog.Info("registrar listening", "addr", cfg.Addr, "base_url", cfg.BaseURL, "relying_parties", live.Now().Len())
 	return httpserver.Run(ctx, cfg.Addr, httpapi.WithCORS(mux))
