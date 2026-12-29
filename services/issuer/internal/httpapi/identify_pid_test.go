@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -54,6 +55,10 @@ func TestIdentificationWithThePID(t *testing.T) {
 		"the PID is not given":              {"1992-03-14", "", false, "https://wallet.test", 502, "could not be checked"},
 		"a page that is not a known wallet": {"1992-03-14", "good", false, "https://other.test", 400, ""},
 		"from another browser":              {"1992-03-14", "good", true, "https://wallet.test", 400, "did not start"},
+		"the wallet without https":          {"1992-03-14", "good", false, "http://wallet.test", 400, ""},
+		"another port of the wallet":        {"1992-03-14", "good", false, "https://wallet.test:8443", 400, ""},
+		"the wallet, written another way":   {"1992-03-14", "good", false, "https://Wallet.test:443/", 303, ""},
+		"no wallet":                         {"1992-03-14", "good", false, "", 400, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			records := &capturingRecords{}
@@ -70,7 +75,7 @@ func TestIdentificationWithThePID(t *testing.T) {
 			html(t, e.postForm(t, "/identify/complete", identifyForm(session, map[string]string{"given_name": "Eve"}), nil), 400)
 
 			start := e.postForm(t, "/identify/pid", identifyForm(session, nil), nil)
-			if tc.wallet != "https://wallet.test" {
+			if tc.status == 400 && !tc.noCookie {
 				html(t, start, 400)
 				return
 			}
@@ -79,7 +84,11 @@ func TestIdentificationWithThePID(t *testing.T) {
 			}
 			u, _ := url.Parse(start.header.Get("Location"))
 			challenge, claims["nonce"] = u.Query().Get("code_challenge"), u.Query().Get("nonce")
-			cookie, _, _ := strings.Cut(start.header.Get("Set-Cookie"), ";")
+			set := (&http.Response{Header: start.header}).Cookies()[0]
+			if !set.HttpOnly || !set.Secure || set.SameSite != http.SameSiteLaxMode || set.Path != pidCallbackPath || set.MaxAge != 600 {
+				t.Errorf("cookie %+v", set)
+			}
+			cookie := set.Name + "=" + set.Value
 			if tc.noCookie {
 				cookie = ""
 			}
@@ -124,5 +133,37 @@ func TestTheIdentificationGoesOnInTheBrowserThatStartedIt(t *testing.T) {
 	}
 	if r := e.postForm(t, "/identify/accept", accept, nil); r.status != http.StatusSeeOther {
 		t.Errorf("own browser: %d %s", r.status, r.body)
+	}
+}
+
+// The session ends, or is of another browser, while the person is at the provider.
+func TestTheWayBackFromThePIDChecksTheSession(t *testing.T) {
+	e := newEnv(t, pidRegistry{}, &capturingRecords{})
+	var challenge string
+	claims := map[string]any{"aud": "issuer", "exp": time.Now().Add(time.Minute).Unix(), "sub": "s",
+		"given_name": "Laia", "family_name": "Puig Serra", "birthdate": "1992-03-14"}
+	register, err := residents.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.h.Identification(map[string]ByPID{"urn:eudi:pid:1": {Login: pidlogintest.Provider(t, &challenge, claims), Register: register, Wallets: []string{"https://wallet.test"}}}, true)
+	_, session := e.identify(t, newWallet(t, "wallet-1"))
+	start := e.postForm(t, "/identify/pid", identifyForm(session, nil), nil)
+	u, _ := url.Parse(start.header.Get("Location"))
+	challenge, claims["nonce"] = u.Query().Get("code_challenge"), u.Query().Get("nonce")
+	cookie, _, _ := strings.Cut(start.header.Get("Set-Cookie"), ";")
+	e.browser = "other"
+	back := e.get(t, pidCallbackPath+"?"+url.Values{"state": {u.Query().Get("state")}, "code": {"good"}}.Encode(), cookie)
+	if back.status != http.StatusBadRequest || !strings.Contains(back.body, "did not start") {
+		t.Errorf("%d %s", back.status, back.body)
+	}
+}
+
+func TestTheCookieOfTheBrowser(t *testing.T) {
+	w := httptest.NewRecorder()
+	secret := browserSecret(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	c := w.Result().Cookies()[0]
+	if c.Name != "__Host-identify" || c.Value != secret || len(secret) < 26 || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" {
+		t.Errorf("%+v", c)
 	}
 }

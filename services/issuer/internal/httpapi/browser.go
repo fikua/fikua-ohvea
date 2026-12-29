@@ -15,13 +15,21 @@ const browserCookie = "__Host-identify"
 // browserSecret returns the secret of the browser, and gives it one the first
 // time. All its sessions share it, so two tabs work.
 func browserSecret(w http.ResponseWriter, r *http.Request) string {
-	if c, err := r.Cookie(browserCookie); err == nil && c.Value != "" {
-		return c.Value
+	if own := cookieValue(r, browserCookie); own != "" {
+		return own
 	}
 	secret := rand.Text()
 	// Lax: the wallet, another site, sends the browser here.
 	http.SetCookie(w, &http.Cookie{Name: browserCookie, Value: secret, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 	return secret
+}
+
+func cookieValue(r *http.Request, name string) string {
+	c, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	return c.Value
 }
 
 // sameBrowser protects a page or a form of an identification session.
@@ -35,11 +43,7 @@ func (h *Handler) sameBrowser(next http.HandlerFunc) http.HandlerFunc {
 		if r.Method == http.MethodGet {
 			session = r.URL.Query().Get("session")
 		}
-		var secret string
-		if c, err := r.Cookie(browserCookie); err == nil {
-			secret = c.Value
-		}
-		if err := h.authServer.CheckBrowser(session, secret); err != nil {
+		if err := h.authServer.CheckBrowser(session, cookieValue(r, browserCookie)); err != nil {
 			writeAuthorizeError(w, err)
 			return
 		}

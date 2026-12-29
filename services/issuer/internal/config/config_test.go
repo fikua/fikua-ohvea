@@ -98,3 +98,16 @@ func TestOperatorSessionsAllOrNone(t *testing.T) {
 		t.Errorf("full: %v", err)
 	}
 }
+
+// The answer about the PID goes only to these wallets.
+func TestTheWalletsOfThePID(t *testing.T) {
+	for value, want := range map[string][]string{
+		"":                                     {"https://ohvea-wallet.fikua.com"},
+		"https://a.example, https://b.example": {"https://a.example", "https://b.example"},
+	} {
+		t.Setenv("FIKUA_PID_LOGIN_WALLETS", value)
+		if got := Load().PIDLoginWallets; !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: %v", value, got)
+		}
+	}
+}

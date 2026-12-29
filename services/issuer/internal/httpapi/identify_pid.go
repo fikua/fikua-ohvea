@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/audit"
 	"github.com/fikua/fikua-ohvea/services/issuer/internal/claimset"
@@ -28,8 +29,24 @@ type ByPID struct {
 }
 
 func (b ByPID) wallet(redirectURI string) bool {
-	u, err := url.Parse(redirectURI)
-	return err == nil && slices.Contains(b.Wallets, u.Scheme+"://"+u.Host)
+	from := origin(redirectURI)
+	return from != "" && slices.ContainsFunc(b.Wallets, func(w string) bool { return origin(w) == from })
+}
+
+// origin is the origin of a URL as browsers write it. It is empty when there is none.
+func origin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
+		return ""
+	}
+	host := strings.ToLower(u.Host)
+	switch u.Scheme {
+	case "https":
+		host = strings.TrimSuffix(host, ":443")
+	case "http":
+		host = strings.TrimSuffix(host, ":80")
+	}
+	return u.Scheme + "://" + host
 }
 
 const (
@@ -103,13 +120,9 @@ func (h *Handler) identifyPID(w http.ResponseWriter, r *http.Request) {
 // identifyPIDCallback implements GET /identify/pid/callback, the way back with
 // the answer about the PID.
 func (h *Handler) identifyPIDCallback(w http.ResponseWriter, r *http.Request) {
-	cookie, _ := r.Cookie(pidCookie)
-	if cookie == nil {
-		cookie = &http.Cookie{}
-	}
 	http.SetCookie(w, &http.Cookie{Name: pidCookie, Path: pidCallbackPath, MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 	q := r.URL.Query()
-	session, person, method, err := h.finishPID(r, q.Get("state"), cookie.Value, q.Get("code"))
+	session, person, method, err := h.finishPID(r, q.Get("state"), cookieValue(r, pidCookie), q.Get("code"))
 	if errors.Is(err, pidlogin.ErrNotStarted) {
 		writeAuthorizeError(w, oauth2.BadRequest(oauth2.InvalidRequest, "This browser did not start this identification, or it is over. Start again from the wallet."))
 		return
@@ -133,6 +146,10 @@ func (h *Handler) finishPID(r *http.Request, state, cookie, code string) (string
 		session, person, err := method.Login.Finish(r.Context(), state, cookie, code)
 		if errors.Is(err, pidlogin.ErrNotStarted) {
 			continue
+		}
+		// The time of the session can end while the person is at the provider.
+		if h.authServer.CheckBrowser(session, cookieValue(r, browserCookie)) != nil {
+			return "", residents.Person{}, ByPID{}, pidlogin.ErrNotStarted
 		}
 		return session, person, method, err
 	}
