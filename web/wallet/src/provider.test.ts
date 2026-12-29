@@ -117,9 +117,14 @@ describe('two wallets of one person', () => {
         expect(hasSession()).toBe(false);
     });
 
+    it('says that the network has too many new wallets', async () => {
+        answers['account/begin'] = () => refusal('too_many_wallets');
+        await expect(activate()).rejects.toMatchObject({ code: 'too_many_wallets', message: expect.stringContaining('from this network today') });
+    });
+
     it('says that there is no room for more keys', async () => {
         await login();
-        for (const [code, message] of [['too_many_keys', 'Delete one'], ['too_many_keys_today', 'tomorrow'], ['no_room', 'hola@fikua.com']]) {
+        for (const [code, message] of [['too_many_keys', 'Delete one'], ['too_many_keys_today', 'tomorrow'], ['too_many_keys_network', 'your network'], ['no_room', 'hola@fikua.com']]) {
             answers.keys = () => refusal(code);
             await expect(createKeys(1, 'n')).rejects.toMatchObject({ code, message: expect.stringContaining(message) });
         }

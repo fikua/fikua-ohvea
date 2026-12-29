@@ -322,6 +322,13 @@ describe('the revocation code', () => {
         $('btn-login').click();
         await waitFor('login-phase-create');
         expect(localStorage.getItem('fikua_revocation_code')).toBe('code-1');
+        // The new wallet has to wait, and the button stays.
+        account.activate.mockRejectedValueOnce(new ProviderError('too_many_wallets', 'Too many wallets were activated from this network today. Try again tomorrow.'));
+        $('login-message').textContent = '';
+        $('btn-create-passkey').click();
+        await vi.waitFor(() => expect($('login-message').textContent).toContain('tomorrow'));
+        await waitFor('login-phase-create');
+        expect(visible('login-phase-start')).toBe(false);
     });
 });
 

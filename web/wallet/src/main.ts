@@ -193,7 +193,8 @@ async function enter(waiting: Msg, ceremony: () => Promise<{ revocationCode: str
         console.error('Not signed in:', err);
         const { code, reason } = err instanceof ProviderError ? err : { code: '', reason: '' };
         // The person can confirm with an old passkey: what this browser knows of its wallet stays.
-        const known = code !== 'account_unknown' && hasPasskey();
+        // Only who had no wallet here can hear too_many_wallets: they try again tomorrow.
+        const known = code !== 'account_unknown' && code !== 'too_many_wallets' && hasPasskey();
         showScreen('login');
         showLoginPhase(known ? 'start' : 'create');
         $('login-message').textContent = tr((err as Error).message) + (code !== 'wallet_revoked' ? '' : ' ' + t(reason === 'user'
