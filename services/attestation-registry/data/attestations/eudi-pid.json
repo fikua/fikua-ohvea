@@ -39,8 +39,8 @@
           { "dataIdentifier": "birth_place", "path": ["place_of_birth"], "dataType": "object {country?, region?, locality?}", "valueType": "place", "presence": "mandatory", "disclosability": "MUST" },
           { "dataIdentifier": "nationality", "path": ["nationalities"], "dataType": "array of string (ISO 3166-1 alpha-2)", "valueType": "countries", "presence": "mandatory", "disclosability": "MUST" },
           { "dataIdentifier": "portrait", "path": ["picture"], "dataType": "string (data URL, base64 JPEG)", "valueType": "image", "optOut": true, "presence": "mandatory", "disclosability": "MUST" },
-          { "dataIdentifier": "issuing_authority", "path": ["issuing_authority"], "dataType": "string", "valueType": "string", "source": "issuer", "presence": "mandatory", "disclosability": "MUST NOT" },
-          { "dataIdentifier": "issuing_country", "path": ["issuing_country"], "dataType": "string (ISO 3166-1 alpha-2)", "valueType": "country", "source": "issuer", "presence": "mandatory", "disclosability": "MUST NOT" },
+          { "dataIdentifier": "issuing_authority", "path": ["issuing_authority"], "dataType": "string", "valueType": "string", "source": "issuer", "presence": "mandatory", "disclosability": "MUST" },
+          { "dataIdentifier": "issuing_country", "path": ["issuing_country"], "dataType": "string (ISO 3166-1 alpha-2)", "valueType": "country", "source": "issuer", "presence": "mandatory", "disclosability": "MUST" },
           { "dataIdentifier": "resident_address", "path": ["address", "formatted"], "dataType": "string", "valueType": "string", "presence": "optional", "disclosability": "MUST" },
           { "dataIdentifier": "resident_country", "path": ["address", "country"], "dataType": "string (ISO 3166-1 alpha-2)", "valueType": "country", "presence": "optional", "disclosability": "MUST" },
           { "dataIdentifier": "resident_state", "path": ["address", "region"], "dataType": "string", "valueType": "string", "presence": "optional", "disclosability": "MUST" },
@@ -53,12 +53,12 @@
           { "dataIdentifier": "email_address", "path": ["email"], "dataType": "string (RFC 5322)", "valueType": "string", "presence": "optional", "disclosability": "MUST" },
           { "dataIdentifier": "mobile_phone_number", "path": ["phone_number"], "dataType": "string", "valueType": "string", "presence": "optional", "disclosability": "MUST" },
           { "dataIdentifier": "personal_administrative_number", "path": ["personal_administrative_number"], "dataType": "string", "valueType": "string", "presence": "optional", "disclosability": "MUST" },
-          { "dataIdentifier": "expiry_date", "path": ["date_of_expiry"], "dataType": "string (ISO 8601-1 YYYY-MM-DD)", "valueType": "date", "source": "issuer", "presence": "optional", "disclosability": "MUST NOT" },
-          { "dataIdentifier": "issuance_date", "path": ["date_of_issuance"], "dataType": "string (ISO 8601-1 YYYY-MM-DD)", "valueType": "date", "source": "issuer", "presence": "optional", "disclosability": "MUST NOT" },
+          { "dataIdentifier": "expiry_date", "path": ["date_of_expiry"], "dataType": "string (ISO 8601-1 YYYY-MM-DD)", "valueType": "date", "source": "issuer", "presence": "optional", "disclosability": "MUST" },
+          { "dataIdentifier": "issuance_date", "path": ["date_of_issuance"], "dataType": "string (ISO 8601-1 YYYY-MM-DD)", "valueType": "date", "source": "issuer", "presence": "optional", "disclosability": "MUST" },
           { "dataIdentifier": "document_number", "path": ["document_number"], "dataType": "string", "valueType": "string", "source": "issuer", "presence": "optional", "disclosability": "MUST" },
           { "dataIdentifier": "issuing_jurisdiction", "path": ["issuing_jurisdiction"], "dataType": "string", "valueType": "string", "source": "issuer", "presence": "optional", "disclosability": "MUST" },
-          { "dataIdentifier": "trust_anchor", "path": ["trust_anchor"], "dataType": "string (URI)", "valueType": "string", "source": "issuer", "presence": "optional", "disclosability": "MUST NOT" },
-          { "dataIdentifier": "attestation_legal_category", "path": ["attestation_legal_category"], "dataType": "string", "valueType": "string", "source": "issuer", "value": "PID", "presence": "optional", "disclosability": "MUST NOT", "enum": ["PID"] }
+          { "dataIdentifier": "trust_anchor", "path": ["trust_anchor"], "dataType": "string (URI)", "valueType": "string", "source": "issuer", "presence": "optional", "disclosability": "MUST" },
+          { "dataIdentifier": "attestation_legal_category", "path": ["attestation_legal_category"], "dataType": "string", "valueType": "string", "source": "issuer", "value": "PID", "presence": "optional", "disclosability": "MUST", "enum": ["PID"] }
         ]
       },
       {

@@ -59,7 +59,7 @@ and browsable in the Ohvea explorer (`ohvea-explorer.fikua.com`).
 - `POST /oid4vp/v1/response` — the wallet's `direct_post` / `direct_post.jwt` response.
 - `GET /oid4vp/v1/result/{id}` — verification result, polled by the verification frontend. The session id is in the QR code, so the claims come only with `Authorization: Bearer <result_token>` (the token from the session creation); without it the result has the status only.
 - A session takes one response. A second response for a completed session is refused, and the first outcome stays.
-- **Retention.** The presented credential is never stored. The session, with the verified claims, is deleted from memory 5 minutes after it starts, also when nobody reads the result. A login request of the OpenID Connect bridge, with the claims a `release_claims` client receives, is deleted when the client gets its token, or after 5 minutes. A code lasts 1 minute, and a refresh token (it holds only the pseudonym) 30 minutes. This cannot be switched off: the privacy policy publishes it.
+- **Retention.** The presented credential is never stored. The session, with the verified claims, is deleted from memory 5 minutes after it starts, also when nobody reads the result. The session of a login is deleted as soon as the login has its claims. A login request of the OpenID Connect bridge, with the claims a `release_claims` client receives, is deleted when the client gets its token, or after 5 minutes. A code lasts 1 minute, and a refresh token (it holds only the random `sub`) 30 minutes. This cannot be switched off: the privacy policy publishes it.
 
 ### Checks on an SD-JWT VC
 
@@ -67,7 +67,10 @@ and browsable in the Ohvea explorer (`ohvea-explorer.fikua.com`).
 - **Structure (RFC 9901 §7.1).** Refused: a disclosure that the issuer did not sign, a claim or a digest that repeats, a reserved name (`_sd`, `...`), a claim that must always be visible (such as `exp` or `status`) in a disclosure, a `typ` other than `dc+sd-jwt` or `kb+jwt`, and an `_sd_alg` other than `sha-256`.
 - **Issuer certificate.** Refused when its CA revoked it, or when its revocation list cannot be consulted. See [`docs/issuer-trust-validation.md`](docs/issuer-trust-validation.md).
 - **Validity period.** A credential with a past `exp` or a future `nbf` is refused. The clock skew is 5 minutes, the same as for an mdoc. Both claims are optional.
-- **Status list.** The Verifier downloads the status list that the credential names, also when the presentation is not valid (HAIP §7), and refuses a status that is not `VALID`. The download has these limits:
+- **Status list.** The Verifier checks the status list that the credential names, also when the presentation is not valid (HAIP §7), and refuses a status that is not `VALID`.
+  - **How long a revoked credential is still accepted: 5 minutes at most.** The Verifier keeps a verified list in memory until its `ttl`, its `exp` or 5 minutes, what comes first (ARF 3.0 VCR_15). It keeps 16 lists of up to 1 MiB; a longer list is downloaded each time. For the issuers of `FIKUA_TEST_ISSUERS_FILE` it downloads the list each time.
+  - **Without reliable status (ARF 3.0 VCR_13, VCR_14).** Accepted: a credential with no status that is valid for 24 hours or less, because it expires before a revocation would arrive. Refused: one with no status that is valid for longer, a list that cannot be downloaded or checked, and any mechanism that is not a status list. The risk: while the list of an issuer is not available, its credentials are refused. It is preferred to accepting a revoked one.
+- **Status list download.** It has these limits:
   - The URI must be `https`, and the host must have a public address. The Verifier checks the address when it connects, and again on each redirect (3 at most). A status list on `localhost` or on a private network is refused, so a conformance suite that runs locally does not work with this check.
   - The response can have 4 MiB, and the decompressed list 16 MiB.
 
@@ -111,15 +114,39 @@ Decidim installation asking for a Barcelona padró for one participatory
 process and a Girona padró for another, with no separate client
 registration per credential or locality. A credential scope's
 `claims: []` (the intended Decidim configuration) means the ID Token's
-`sub` is the only thing that login ever learns: a stable, non-reversible
-pseudonym derived from the presented credential's holder-binding key,
-never anything disclosed by the credential itself. See
+`sub` is the only thing that login ever learns: a random value, new for
+each login. It cannot be used to know the person again, or to compare
+people between clients (ARF 3.0 OIA_16). A client that needs to know the
+person again asks for a claim that identifies them, with
+`release_claims: true`. See
 `oidcclients.yaml.example` for the registry format.
 
 A bridge login's verification session is *internal*: its session id is in
 the QR code, so `GET /oid4vp/v1/result/{id}` answers its status only, never
-the claims, and the response to the wallet carries no `redirect_uri` (the
-login continues on the page that shows the QR code, maybe on another device).
+the claims.
+
+**Same device and another device.** The login page has two requests, because a
+wallet cannot tell a link from a QR code:
+
+| | Links of the page | QR code |
+|---|---|---|
+| Wallet | on this device | on another one |
+| Answer to the wallet | `redirect_uri` to the login page, with a single-use `response_code` | nothing: the page continues by itself |
+| It counts when | the person comes back to the browser that started the login (a cookie) with that code (HAIP §5.1, OpenID4VP §14.2) | it arrives |
+| Somebody sends you their link or code | refused, and the presentation is deleted | **not detected**, also when the content of the code comes as a link |
+
+Only the browser that starts the login (`/authorize`, which gives it a cookie)
+can see the login page and get the authorization code. In another browser, the
+address of the page answers 403. Browsers keep this cookie only over `https`, or
+on `http://localhost` (not Safari): with any other `http` address, every login
+answers 403.
+
+What limits the last case: the request expires in 5 minutes, the wallet shows
+who asks and for what, and the page warns about it. `same_device_only: true`
+takes the QR code out for a client.
+
+An API client does the same with `redirect_uri` in `POST /oid4vp/v1/session`:
+see the OpenAPI document. Without it, the result counts when it arrives.
 
 By default no client receives a disclosed claim, whatever the scope lists:
 the ID Token carries only `sub`. A client registered with

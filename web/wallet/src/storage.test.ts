@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { DB_NAME } from './constants';
 import {
     openDb, saveCredential, getCredential, getAllCredentials,
-    deleteCredentialById, logActivity, getAllActivity,
+    deleteCredentialById, removeCredential, forgetIssuanceTokens, logActivity, getAllActivity,
     _resetDbForTest,
 } from './storage';
 import type { StoredCredential } from './types';
@@ -21,11 +21,7 @@ function makeCredential(overrides?: Partial<StoredCredential>): StoredCredential
             alg: 'ES256',
             issuedAt: '2024-06-15T12:00:00Z',
             expiresAt: null,
-            notificationId: null,
-            notificationEndpoint: null,
         },
-        accessToken: 'token-123',
-        tokenType: 'Bearer',
         holderKey: {} as CryptoKeyPair,
         issuedAt: Date.now(),
         ...overrides,
@@ -135,5 +131,50 @@ describe('activity logging', () => {
         expect(all[0].id).toBeDefined();
         expect(all[1].id).toBeDefined();
         expect(all[0].id).not.toBe(all[1].id);
+    });
+});
+
+describe('what the issuer learns after the issuance (#102)', () => {
+    it('tells nobody when the person deletes a credential', async () => {
+        const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
+        // As an earlier version stored it, with all it needs to notify.
+        const cred = {
+            ...makeCredential({ id: 'old' }), accessToken: 'secret', tokenType: 'DPoP',
+            metadata: { alg: 'ES256', issuedAt: null, expiresAt: null, notificationId: 'n-1', notificationEndpoint: 'https://issuer.example.com/notify' },
+        } as StoredCredential;
+        await saveCredential(cred);
+
+        await removeCredential(cred, 'PID');
+
+        expect(await getCredential('old')).toBeUndefined();
+        expect((await getAllActivity()).map(a => [a.type, a.credentialName])).toEqual([['deleted', 'PID']]);
+        expect(fetched).not.toHaveBeenCalled();
+        fetched.mockRestore();
+    });
+
+    it('forgets the tokens that earlier versions kept, and nothing else', async () => {
+        const clean = makeCredential({ id: 'clean' });
+        const old = makeCredential({ id: 'old' });
+        await saveCredential(clean);
+        await saveCredential({
+            ...old, accessToken: 'secret', tokenType: 'DPoP',
+            metadata: { ...old.metadata, notificationId: 'n-1', notificationEndpoint: 'https://issuer.example.com/notify' },
+        } as StoredCredential);
+
+        await forgetIssuanceTokens();
+        await forgetIssuanceTokens();
+
+        expect(await getCredential('old')).toEqual(old);
+        expect(await getCredential('clean')).toEqual(clean);
+    });
+
+    it('fails, and does not wait for ever, when the browser aborts the writing', async () => {
+        await openDb();
+        const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore) {
+            this.transaction.abort();
+            return {} as IDBRequest<IDBValidKey>;
+        });
+        await expect(saveCredential(makeCredential())).rejects.toBeDefined();
+        put.mockRestore();
     });
 });

@@ -14,14 +14,14 @@ const authorizationCodeGrant = "authorization_code"
 // supports. issuerState, if non-empty, is included so the wallet's
 // subsequent /authorize (via PAR) can be linked back to the issuance
 // record that triggered this offer.
-func AuthorizationCodeOffer(issuerURL, configID, issuerState string) CredentialOffer {
+func AuthorizationCodeOffer(issuerURL string, configIDs []string, issuerState string) CredentialOffer {
 	grant := map[string]any{}
 	if issuerState != "" {
 		grant["issuer_state"] = issuerState
 	}
 	return CredentialOffer{
 		CredentialIssuer:           issuerURL,
-		CredentialConfigurationIDs: []string{configID},
+		CredentialConfigurationIDs: configIDs,
 		Grants:                     map[string]any{authorizationCodeGrant: grant},
 	}
 }

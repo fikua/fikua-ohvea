@@ -5,6 +5,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/fikua/fikua-ohvea/internal/platform/health"
@@ -57,8 +58,8 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 }
 
 func writeOAuthError(w http.ResponseWriter, err error) {
-	exc, ok := err.(*oauth2.Exception)
-	if !ok {
+	var exc *oauth2.Exception
+	if !errors.As(err, &exc) {
 		writeJSON(w, http.StatusInternalServerError, oauth2.Error{Code: oauth2.InvalidRequest, Description: err.Error()})
 		return
 	}

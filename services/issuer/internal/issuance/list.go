@@ -64,7 +64,7 @@ func (s *Service) ListIssuanceRecords(page, size int, sort, order string) ListIs
 // credentialStatusLabel maps a record's status-list entry (if any) to the
 // label the UI shows and gates its "Revoke" action on.
 func (s *Service) credentialStatusLabel(recordID string) string {
-	_, value, ok := s.statusList.FindByRecordID(recordID)
+	value, ok := s.statusList.StatusOf(recordID)
 	if !ok {
 		return ""
 	}

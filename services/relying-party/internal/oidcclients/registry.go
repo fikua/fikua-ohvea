@@ -87,11 +87,18 @@ type Client struct {
 	// ReleaseClaims lets this client receive, in its ID Token, the claims
 	// the holder disclosed for the credential scope of the login (only
 	// those the scope lists). Off by default: then the ID Token carries
-	// only the pseudonymous sub (see internal/oidcserver's
+	// only the random sub (see internal/oidcserver's
 	// SetUserinfoFromRequest). An operator turns it on per client, on
 	// purpose, for a client whose job is to show or use those claims; the
 	// wallet shows the holder what is disclosed before it is sent.
 	ReleaseClaims bool `yaml:"release_claims"`
+
+	// SameDeviceOnly takes the QR code out of the login page: the wallet has
+	// to be on the device of the browser. HAIP §5.1 recommends it, because
+	// with a QR code nobody can check that the person who presents is the one
+	// who is signing in. Off by default: a wallet on the phone and the
+	// browser on a computer is the common case.
+	SameDeviceOnly bool `yaml:"same_device_only"`
 }
 
 // CredentialScope is one OpenID4VP §5.5 scope-to-DCQL alias this bridge
@@ -113,10 +120,10 @@ type CredentialScope struct {
 
 	// Claims lists which of that credential's claims are requested. An
 	// empty list is a deliberate, first-class configuration — it means a
-	// login using this scope only ever learns a stable pseudonymous
-	// subject identifier and nothing about who presented it (see
-	// internal/verifier's SubjectID derivation) — not an omission to fill
-	// in later.
+	// login using this scope only learns that somebody presented a valid
+	// credential, with a random subject identifier for that login (see
+	// session.VerificationSession.SubjectID) — not an omission to fill in
+	// later.
 	Claims []string `yaml:"claims"`
 }
 

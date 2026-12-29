@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { parseSdJwt } from './sdjwt';
+import { parseSdJwt, sdJwtClaims } from './sdjwt';
+import { hide, hideElement, sdJwt } from './test/credentials';
 import { base64urlEncodeJson } from './utils';
 
 // Build a minimal SD-JWT for testing:
@@ -142,5 +143,21 @@ describe('parseSdJwt', () => {
         const parsed = parseSdJwt(sdJwt);
         expect(parsed.disclosedClaims.age).toBe(34);
         expect(parsed.disclosedClaims.address).toEqual({ street: '123 Main St', city: 'Barcelona' });
+    });
+});
+
+describe('sdJwtClaims', () => {
+    it('puts each claim in its place, also when two have the same name', async () => {
+        const place = { _sd: [await hide('country', 'ES'), await hide('locality', 'Barcelona')] };
+        const { rawSdJwt } = sdJwt('urn:pid', {
+            _sd_alg: 'sha-256', cnf: {}, status: {},
+            _sd: [await hide('place_of_birth', place), await hide('nationalities', [await hideElement('ES'), await hideElement('FR')])],
+            address: { country: 'FR', _sd: [await hide('locality', 'Paris')] },
+        });
+        expect(await sdJwtClaims(rawSdJwt)).toEqual({
+            iss: 'https://issuer.test', iat: 1, exp: 2, vct: 'urn:pid',
+            place_of_birth: { country: 'ES', locality: 'Barcelona' }, nationalities: ['ES', 'FR'],
+            address: { country: 'FR', locality: 'Paris' },
+        });
     });
 });

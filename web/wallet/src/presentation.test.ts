@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { filterDisclosuresForPresentation } from './sdjwt';
 import { base64urlEncodeJson, base64urlDecodeJson } from './utils';
 
 // Build a minimal SD-JWT for testing
@@ -23,63 +22,9 @@ function buildTestSdJwt(disclosures: Array<[string, string, unknown]>): string {
     return jwt + '~' + disclosureParts.join('~') + '~';
 }
 
-describe('filterDisclosuresForPresentation', () => {
-    const allDisclosures: Array<[string, string, unknown]> = [
-        ['salt1', 'given_name', 'Oriol'],
-        ['salt2', 'family_name', 'Canadés'],
-        ['salt3', 'birth_date', '1992-01-01'],
-        ['salt4', 'nationality', 'ES'],
-    ];
-
-    it('returns only disclosures matching requested claims', () => {
-        const sdJwt = buildTestSdJwt(allDisclosures);
-        const result = filterDisclosuresForPresentation(sdJwt, ['given_name', 'family_name']);
-
-        expect(result.disclosures).toHaveLength(2);
-        // Verify the disclosure contents
-        const names = result.disclosures.map(d => {
-            const decoded = base64urlDecodeJson(d) as unknown[];
-            return decoded[1];
-        });
-        expect(names).toContain('given_name');
-        expect(names).toContain('family_name');
-    });
-
-    it('returns the issuer JWT unchanged', () => {
-        const sdJwt = buildTestSdJwt(allDisclosures);
-        const result = filterDisclosuresForPresentation(sdJwt, ['given_name']);
-
-        // issuerJwt should be the first part (before ~)
-        const expectedJwt = sdJwt.split('~')[0];
-        expect(result.issuerJwt).toBe(expectedJwt);
-    });
-
-    it('returns empty disclosures when no claims match', () => {
-        const sdJwt = buildTestSdJwt(allDisclosures);
-        const result = filterDisclosuresForPresentation(sdJwt, ['nonexistent_claim']);
-
-        expect(result.disclosures).toHaveLength(0);
-    });
-
-    it('returns all disclosures when all claims are requested', () => {
-        const sdJwt = buildTestSdJwt(allDisclosures);
-        const result = filterDisclosuresForPresentation(
-            sdJwt, ['given_name', 'family_name', 'birth_date', 'nationality'],
-        );
-
-        expect(result.disclosures).toHaveLength(4);
-    });
-
-    it('skips malformed disclosure segments', () => {
-        const header = base64urlEncodeJson({ alg: 'ES256' });
-        const payload = base64urlEncodeJson({ iss: 'test' });
-        const validDisc = base64urlEncodeJson(['salt1', 'given_name', 'Oriol']);
-        const sdJwt = `${header}.${payload}.sig~${validDisc}~not-valid-base64~`;
-
-        const result = filterDisclosuresForPresentation(sdJwt, ['given_name']);
-        expect(result.disclosures).toHaveLength(1);
-    });
-});
+// The disclosures of a test SD-JWT with these names.
+const named = (sdJwt: string, ...names: string[]) => sdJwt.split('~').slice(1, -1)
+    .filter(d => names.includes((base64urlDecodeJson(d) as unknown as string[])[1]));
 
 describe('buildVpToken', () => {
     beforeEach(() => {
@@ -109,16 +54,14 @@ describe('buildVpToken', () => {
             credentialConfigId: 'pid',
             vct: 'eu.europa.ec.eudi.pid.1',
             claims: { given_name: 'Oriol', family_name: 'Canadés', birth_date: '1992-01-01' },
-            metadata: { alg: 'ES256', issuedAt: null, expiresAt: null, notificationId: null, notificationEndpoint: null },
-            accessToken: 'token',
-            tokenType: 'Bearer',
+            metadata: { alg: 'ES256', issuedAt: null, expiresAt: null },
             holderKey: keyPair,
             issuedAt: Date.now(),
         };
 
         const { buildVpToken } = await import('./protocol');
         const vpToken = await buildVpToken(
-            credential, ['given_name', 'family_name'], 'test-nonce', 'verifier.example.com',
+            credential, named(sdJwt, 'given_name', 'family_name'), 'test-nonce', 'verifier.example.com',
         );
 
         // VP Token format: issuer-jwt~disc1~disc2~kb-jwt
@@ -168,9 +111,7 @@ describe('buildVpToken', () => {
             credentialConfigId: 'pid',
             vct: 'eu.europa.ec.eudi.pid.1',
             claims: { given_name: 'Oriol', family_name: 'Canadés', birth_date: '1992-01-01' },
-            metadata: { alg: 'ES256', issuedAt: null, expiresAt: null, notificationId: null, notificationEndpoint: null },
-            accessToken: 'token',
-            tokenType: 'Bearer',
+            metadata: { alg: 'ES256', issuedAt: null, expiresAt: null },
             holderKey: keyPair,
             issuedAt: Date.now(),
         };
@@ -179,7 +120,7 @@ describe('buildVpToken', () => {
 
         // Request only given_name
         const vpToken = await buildVpToken(
-            credential, ['given_name'], 'nonce', 'verifier.example.com',
+            credential, named(sdJwt, 'given_name'), 'nonce', 'verifier.example.com',
         );
 
         // Should have: issuer-jwt ~ given_name_disc ~ kb-jwt
@@ -205,8 +146,8 @@ describe('buildVpToken', () => {
             issuer: 'https://issuer.example.com', issuerName: 'Test Issuer',
             credentialConfigId: 'pid', vct: 'eu.europa.ec.eudi.pid.1',
             claims: { given_name: 'Oriol', family_name: 'Canadés' },
-            metadata: { alg: 'ES256', issuedAt: null, expiresAt: null, notificationId: null, notificationEndpoint: null },
-            accessToken: 'token', tokenType: 'Bearer', holderKey: keyPair, issuedAt: Date.now(),
+            metadata: { alg: 'ES256', issuedAt: null, expiresAt: null },
+            holderKey: keyPair, issuedAt: Date.now(),
         };
 
         const { buildVpToken } = await import('./protocol');
@@ -227,24 +168,6 @@ describe('submitPresentation', () => {
         vi.restoreAllMocks();
     });
 
-    it('direct_post sends vp_token and state as plaintext form params', async () => {
-        const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
-        vi.stubGlobal('fetch', fetchMock);
-
-        const { submitPresentation } = await import('./protocol');
-        await submitPresentation({
-            response_type: 'vp_token', client_id: 'verifier', response_mode: 'direct_post',
-            response_uri: 'https://verifier.test/response', nonce: 'n', state: 'st',
-        }, { pid: ['vptoken~kb'] });
-
-        const [, init] = fetchMock.mock.calls[0];
-        const body = new URLSearchParams(init.body as string);
-        // DCQL vp_token is a JSON object keyed by the credential id.
-        expect(JSON.parse(body.get('vp_token') as string)).toEqual({ pid: ['vptoken~kb'] });
-        expect(body.get('state')).toBe('st');
-        expect(body.get('response')).toBeNull();
-    });
-
     it('direct_post.jwt encrypts an Authorization Response the verifier can decrypt', async () => {
         const { generateKeyPair, exportJWK, compactDecrypt } = await import('jose');
         const { publicKey, privateKey } = await generateKeyPair('ECDH-ES', { extractable: true });
@@ -260,8 +183,7 @@ describe('submitPresentation', () => {
             response_type: 'vp_token', client_id: 'verifier', response_mode: 'direct_post.jwt',
             response_uri: 'https://verifier.test/response', nonce: 'n', state: 'st-123',
             client_metadata: {
-                authorization_encrypted_response_alg: 'ECDH-ES',
-                authorization_encrypted_response_enc: 'A128GCM',
+                encrypted_response_enc_values_supported: ['A128GCM', 'A256GCM'],
                 jwks: { keys: [publicJwk] },
             },
         }, { pid: ['theVpToken~kb'] });
@@ -275,7 +197,7 @@ describe('submitPresentation', () => {
         // The verifier decrypts the JWE and recovers the DCQL-keyed vp_token + state.
         const { plaintext, protectedHeader } = await compactDecrypt(jwe as string, privateKey);
         expect(protectedHeader.alg).toBe('ECDH-ES');
-        expect(protectedHeader.enc).toBe('A128GCM');
+        expect(protectedHeader.enc).toBe('A256GCM');
         const decoded = JSON.parse(new TextDecoder().decode(plaintext));
         expect(decoded.vp_token).toEqual({ pid: ['theVpToken~kb'] });
         expect(decoded.state).toBe('st-123');

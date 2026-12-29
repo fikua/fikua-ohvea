@@ -236,10 +236,21 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/CredentialRequest"
+          application/jwt:
+            schema:
+              type: string
+              description: >
+                The same request as a JWE (OID4VCI 1.0 §10), for the key of
+                credential_request_encryption in the issuer metadata.
       responses:
         "200":
-          description: Credential issued
+          description: >
+            Credential issued. It is a JWE (application/jwt) when the request
+            has credential_response_encryption.
           content:
+            application/jwt:
+              schema:
+                type: string
             application/json:
               schema:
                 $ref: "#/components/schemas/CredentialResponse"

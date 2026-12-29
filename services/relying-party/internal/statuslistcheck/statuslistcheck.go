@@ -19,6 +19,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -56,17 +58,28 @@ type SignerCheck func(chain []*x509.Certificate) error
 // uri comes from a presentation that may not be accepted, so the download
 // is restricted: see newHTTPClient for where it can go, and
 // maxResponseBytes and maxListBytes for how much it can read.
+//
+// A list is kept for its ttl, MaxAge at most, and each use asks trusted
+// again: the next credential may be of another issuer.
 func Fetch(ctx context.Context, uri string, idx int64, trusted SignerCheck) (uint8, error) {
-	return fetch(ctx, httpClient, uri, idx, trusted)
+	return lists.status(ctx, httpClient, uri, idx, trusted, time.Now())
 }
 
-func fetch(ctx context.Context, client *http.Client, uri string, idx int64, trusted SignerCheck) (uint8, error) {
+// statusList is the content of a verified Status List Token.
+type statusList struct {
+	bits  int64
+	raw   []byte
+	chain []*x509.Certificate // the signer, leaf first
+	until time.Time           // when it cannot be used any more
+}
+
+func download(ctx context.Context, client *http.Client, uri string, trusted SignerCheck, now time.Time) (statusList, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
 	if err != nil {
-		return 0, fmt.Errorf("statuslistcheck: building request for %s: %w", uri, err)
+		return statusList{}, fmt.Errorf("statuslistcheck: building request for %s: %w", uri, err)
 	}
 	if err := checkURI(req.URL); err != nil {
-		return 0, fmt.Errorf("statuslistcheck: fetching %s: %w", uri, err)
+		return statusList{}, fmt.Errorf("statuslistcheck: fetching %s: %w", uri, err)
 	}
 	req.Header.Set("Accept", "application/statuslist+jwt")
 
@@ -77,22 +90,26 @@ func fetch(ctx context.Context, client *http.Client, uri string, idx int64, trus
 		err = errAddressNotPublic
 	}
 	if err != nil {
-		return 0, fmt.Errorf("statuslistcheck: fetching %s: %w", uri, err)
+		return statusList{}, fmt.Errorf("statuslistcheck: fetching %s: %w", uri, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("statuslistcheck: fetching %s: unexpected status %d", uri, resp.StatusCode)
+		return statusList{}, fmt.Errorf("statuslistcheck: fetching %s: unexpected status %d", uri, resp.StatusCode)
 	}
 	body, err := readLimited(resp.Body, maxResponseBytes)
 	if err != nil {
-		return 0, fmt.Errorf("statuslistcheck: reading %s: %w", uri, err)
+		return statusList{}, fmt.Errorf("statuslistcheck: reading %s: %w", uri, err)
 	}
 
-	claims, err := verifyToken(body, uri, time.Now(), trusted)
+	claims, chain, err := verifyToken(body, uri, now, trusted)
 	if err != nil {
-		return 0, err
+		return statusList{}, err
 	}
-	return statusAt(claims, idx)
+	raw, err := decompressLST(claims.StatusList.List)
+	if err != nil {
+		return statusList{}, err
+	}
+	return statusList{bits: int64(claims.StatusList.Bits), raw: raw, chain: chain, until: claims.usableUntil(now)}, nil
 }
 
 // tokenClaims are the claims of a Status List Token (§5.1).
@@ -100,66 +117,81 @@ type tokenClaims struct {
 	Subject    string   `json:"sub"`
 	IssuedAt   *float64 `json:"iat"`
 	Expiration *float64 `json:"exp"`
+	TTL        *float64 `json:"ttl"`
 	StatusList *struct {
 		Bits int    `json:"bits"`
 		List string `json:"lst"`
 	} `json:"status_list"`
 }
 
+// usableUntil is when a list that was read now must be read again: the
+// earliest of its ttl, MaxAge and its expiry.
+func (c tokenClaims) usableUntil(now time.Time) time.Time {
+	age := MaxAge
+	if c.TTL != nil && *c.TTL < age.Seconds() {
+		age = time.Duration(max(*c.TTL, 0) * float64(time.Second))
+	}
+	until := now.Add(age)
+	if c.Expiration != nil && *c.Expiration < float64(until.Unix()) {
+		until = time.Unix(int64(*c.Expiration), 0)
+	}
+	return until
+}
+
 // verifyToken checks the signature, the type, the signer and the claims of a
-// Status List Token that was asked for at uri.
-func verifyToken(token []byte, uri string, now time.Time, trusted SignerCheck) (tokenClaims, error) {
+// Status List Token that was asked for at uri, and returns its signer too.
+func verifyToken(token []byte, uri string, now time.Time, trusted SignerCheck) (tokenClaims, []*x509.Certificate, error) {
 	token = bytes.TrimSpace(token)
 	msg, err := jws.Parse(token)
 	if err != nil {
-		return tokenClaims{}, fmt.Errorf("statuslistcheck: parsing status list token: %w", err)
+		return tokenClaims{}, nil, fmt.Errorf("statuslistcheck: parsing status list token: %w", err)
 	}
 	if len(msg.Signatures()) != 1 {
-		return tokenClaims{}, errors.New("statuslistcheck: the status list token must have one signature")
+		return tokenClaims{}, nil, errors.New("statuslistcheck: the status list token must have one signature")
 	}
 	headers := msg.Signatures()[0].ProtectedHeaders()
 	if typ, _ := headers.Type(); typ != tokenType {
-		return tokenClaims{}, fmt.Errorf("statuslistcheck: status list token typ is %q, not %q", typ, tokenType)
+		return tokenClaims{}, nil, fmt.Errorf("statuslistcheck: status list token typ is %q, not %q", typ, tokenType)
 	}
 	chain, err := certificates(headers)
 	if err != nil {
-		return tokenClaims{}, err
+		return tokenClaims{}, nil, err
 	}
 	key, ok := chain[0].PublicKey.(*ecdsa.PublicKey)
 	if !ok {
-		return tokenClaims{}, fmt.Errorf("statuslistcheck: the key of the status list signer is %T, not EC", chain[0].PublicKey)
+		return tokenClaims{}, nil, fmt.Errorf("statuslistcheck: the key of the status list signer is %T, not EC", chain[0].PublicKey)
 	}
 	payload, err := jws.Verify(token, jws.WithKey(jwa.ES256(), key))
 	if err != nil {
-		return tokenClaims{}, errors.New("statuslistcheck: the signature of the status list token is invalid")
+		return tokenClaims{}, nil, errors.New("statuslistcheck: the signature of the status list token is invalid")
 	}
 	if err := trusted(chain); err != nil {
-		return tokenClaims{}, fmt.Errorf("statuslistcheck: %w", err)
+		return tokenClaims{}, nil, fmt.Errorf("statuslistcheck: %w", err)
 	}
 
 	var claims tokenClaims
 	if err := json.Unmarshal(payload, &claims); err != nil {
-		return tokenClaims{}, fmt.Errorf("statuslistcheck: parsing status list token claims: %w", err)
+		return tokenClaims{}, nil, fmt.Errorf("statuslistcheck: parsing status list token claims: %w", err)
 	}
 	if claims.Subject != uri {
-		return tokenClaims{}, fmt.Errorf("statuslistcheck: status list token sub is %q, not %q", claims.Subject, uri)
+		return tokenClaims{}, nil, fmt.Errorf("statuslistcheck: status list token sub is %q, not %q", claims.Subject, uri)
 	}
 	seconds := func(t time.Time) float64 { return float64(t.Unix()) }
 	if claims.IssuedAt == nil || *claims.IssuedAt > seconds(now.Add(clockSkew)) {
-		return tokenClaims{}, errors.New("statuslistcheck: status list token iat is missing or in the future")
+		return tokenClaims{}, nil, errors.New("statuslistcheck: status list token iat is missing or in the future")
 	}
 	if claims.Expiration != nil && *claims.Expiration <= seconds(now.Add(-clockSkew)) {
-		return tokenClaims{}, errors.New("statuslistcheck: the status list token is expired")
+		return tokenClaims{}, nil, errors.New("statuslistcheck: the status list token is expired")
 	}
 	if claims.StatusList == nil || claims.StatusList.List == "" {
-		return tokenClaims{}, errors.New("statuslistcheck: status list token has no status_list with a lst")
+		return tokenClaims{}, nil, errors.New("statuslistcheck: status list token has no status_list with a lst")
 	}
 	switch claims.StatusList.Bits {
 	case 1, 2, 4, 8:
 	default:
-		return tokenClaims{}, fmt.Errorf("statuslistcheck: status_list bits is %d, not 1, 2, 4 or 8", claims.StatusList.Bits)
+		return tokenClaims{}, nil, fmt.Errorf("statuslistcheck: status_list bits is %d, not 1, 2, 4 or 8", claims.StatusList.Bits)
 	}
-	return claims, nil
+	return claims, chain, nil
 }
 
 // certificates returns the x5c of a token, leaf first, never empty.
@@ -184,17 +216,12 @@ func certificates(headers jws.Headers) ([]*x509.Certificate, error) {
 	return chain, nil
 }
 
-// statusAt returns the status bits at idx.
-func statusAt(claims tokenClaims, idx int64) (uint8, error) {
-	bits := int64(claims.StatusList.Bits)
-	raw, err := decompressLST(claims.StatusList.List)
-	if err != nil {
-		return 0, err
-	}
-
+// at returns the status bits at idx.
+func (l statusList) at(idx int64) (uint8, error) {
+	bits, raw := l.bits, l.raw
 	entriesPerByte := 8 / bits
 	if idx < 0 || idx >= int64(len(raw))*entriesPerByte {
-		return 0, fmt.Errorf("statuslistcheck: idx %d out of range for a %d-byte bitstring", idx, len(raw))
+		return 0, errOutOfRange
 	}
 	mask := uint8((1 << bits) - 1)
 	return (raw[idx/entriesPerByte] >> ((idx % entriesPerByte) * bits)) & mask, nil
@@ -223,7 +250,7 @@ func decompressLST(lst string) ([]byte, error) {
 // StatusListRef is the {status_list: {idx, uri}} shape a presented
 // credential's own "status" claim carries (draft-ietf-oauth-status-list-21
 // §6.2), as decoded straight off the wire (json.Unmarshal into a
-// map[string]any leaves idx as float64, not int64 — ParseRef's job).
+// map[string]any leaves idx as float64, and CBOR as uint64 — ParseRef's job).
 type StatusListRef struct {
 	Idx int64
 	URI string
@@ -238,15 +265,26 @@ func ParseRef(status map[string]any) (ref StatusListRef, ok bool) {
 	if !ok {
 		return StatusListRef{}, false
 	}
-	idxFloat, ok := inner["idx"].(float64)
-	if !ok {
+	var idx int64
+	switch n := inner["idx"].(type) {
+	case float64: // JSON
+		if n != math.Trunc(n) || math.Abs(n) > 1<<53 {
+			return StatusListRef{}, false
+		}
+		idx = int64(n)
+	case uint64: // CBOR
+		if n > math.MaxInt64 {
+			return StatusListRef{}, false
+		}
+		idx = int64(n)
+	default:
 		return StatusListRef{}, false
 	}
 	uri, ok := inner["uri"].(string)
 	if !ok || uri == "" {
 		return StatusListRef{}, false
 	}
-	return StatusListRef{Idx: int64(idxFloat), URI: uri}, true
+	return StatusListRef{Idx: idx, URI: uri}, true
 }
 
 // statusName renders a status byte the way this package's own constants
@@ -274,8 +312,25 @@ func statusName(status uint8) string {
 // spec.
 func CheckValid(ctx context.Context, ref StatusListRef, trusted SignerCheck) error {
 	status, err := Fetch(ctx, ref.URI, ref.Idx, trusted)
+	return requireValid(ctx, ref, status, err)
+}
+
+// CheckValidNow is CheckValid that always reads the list again. The OIDF
+// conformance suite wants to see the read in each of its tests (HAIP §7).
+func CheckValidNow(ctx context.Context, ref StatusListRef, trusted SignerCheck) error {
+	status, err := new(cache).status(ctx, httpClient, ref.URI, ref.Idx, trusted, time.Now())
+	return requireValid(ctx, ref, status, err)
+}
+
+// requireValid returns what the wallet and the client may know. The entry is
+// unique to the credential: it is in no error and in no log.
+func requireValid(ctx context.Context, ref StatusListRef, status uint8, err error) error {
+	if errors.Is(err, errOutOfRange) {
+		return errOutOfRange
+	}
 	if err != nil {
-		return fmt.Errorf("statuslistcheck: checking status list entry %d at %s: %w", ref.Idx, ref.URI, err)
+		slog.WarnContext(ctx, "the status list cannot be read", "error.type", "status_list_unavailable", "url.full", ref.URI, "error.message", err.Error())
+		return errors.New("statuslistcheck: the status list of the credential cannot be checked")
 	}
 	if status != StatusValid {
 		return fmt.Errorf("statuslistcheck: credential status is %s, not VALID", statusName(status))

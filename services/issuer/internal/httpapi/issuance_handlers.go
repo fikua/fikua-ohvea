@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 
@@ -120,6 +121,10 @@ func (h *Handler) nonce(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"c_nonce": nonce})
 }
 
+// maxCredentialRequest is much more than a request with one proof and its
+// certificates.
+const maxCredentialRequest = 256 << 10
+
 func (h *Handler) credential(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	reject := func(err error) {
@@ -146,18 +151,20 @@ func (h *Handler) credential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCredentialRequest))
 	if err != nil {
 		reject(oauth2.BadRequest(oauth2.InvalidCredentialRequest, "Failed to read request body: "+err.Error()))
 		return
 	}
-	resp, issueErr := h.issuance.IssueCredential(r.Context(), accessToken, dpopHeader, body)
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	resp, respType, issueErr := h.issuance.Credential(r.Context(), accessToken, dpopHeader, mediaType, body)
 	if issueErr != nil {
 		reject(issueErr)
 		return
 	}
 	count(r.Context(), opCredentialIssue, nil)
-	writeJSON(w, http.StatusOK, resp)
+	w.Header().Set("Content-Type", respType)
+	_, _ = w.Write(resp)
 }
 
 // extractAccessToken strips a case-insensitive "Bearer " or "DPoP " prefix
@@ -205,6 +212,9 @@ func writeOAuthError(w http.ResponseWriter, err error) {
 	if !ok {
 		writeJSON(w, http.StatusInternalServerError, oauth2.Error{Code: oauth2.InvalidRequest, Description: err.Error()})
 		return
+	}
+	if exc.HTTPStatus == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", "10")
 	}
 	writeJSON(w, exc.HTTPStatus, exc.Err)
 }

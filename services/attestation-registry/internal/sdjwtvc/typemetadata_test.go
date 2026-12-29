@@ -57,28 +57,31 @@ func TestFromSchemeProducesValidTypeMetadataForPidSdJwt(t *testing.T) {
 
 func TestFromSchemeMapsDisclosabilityToSpecVocabulary(t *testing.T) {
 	cat := loadBundled(t)
-	def, err := cat.Get("urn:eudi:pid:1")
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-
-	tm, err := sdjwtvc.FromScheme(def)
-	if err != nil {
-		t.Fatalf("FromScheme: %v", err)
-	}
-
-	var issuingAuthority *sdjwtvc.ClaimMeta
-	for i := range tm.Claims {
-		if len(tm.Claims[i].Path) == 1 && tm.Claims[i].Path[0] == "issuing_authority" {
-			issuingAuthority = &tm.Claims[i]
+	sdOf := func(id string) map[string]sdjwtvc.SelectiveDisclosure {
+		def, err := cat.Get(id)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
 		}
+		tm, err := sdjwtvc.FromScheme(def)
+		if err != nil {
+			t.Fatalf("FromScheme: %v", err)
+		}
+		out := map[string]sdjwtvc.SelectiveDisclosure{}
+		for _, c := range tm.Claims {
+			out[strings.Join(c.Path, ".")] = c.SD
+		}
+		return out
 	}
-	if issuingAuthority == nil {
-		t.Fatal("issuing_authority claim not found")
-	}
+
 	// model.DisclosabilityMustNot ("MUST NOT") must map to the spec's "never".
-	if issuingAuthority.SD != sdjwtvc.SDNever {
-		t.Errorf("issuing_authority sd = %q, want never", issuingAuthority.SD)
+	if sd := sdOf("urn:fikua:padro:barcelona:1")["issuing_authority"]; sd != sdjwtvc.SDNever {
+		t.Errorf("padró: issuing_authority sd = %q, want never", sd)
+	}
+	// Every claim of a PID is selectively disclosable (ARF 3.0 PID_21).
+	for claim, sd := range sdOf("urn:eudi:pid:1") {
+		if sd != sdjwtvc.SDAlways {
+			t.Errorf("PID: %s sd = %q, want always", claim, sd)
+		}
 	}
 }
 

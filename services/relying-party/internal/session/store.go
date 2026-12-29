@@ -5,6 +5,7 @@ package session
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"sync"
 	"time"
@@ -62,24 +63,32 @@ type VerificationSession struct {
 	// public result endpoint. Only the session's creator gets it; it is
 	// never in the QR code. Empty for an internal session.
 	ResultToken string
+	// RedirectURI is where the wallet sends the person after a presentation
+	// on the same device, with ResponseCode. Empty: the request is for another
+	// device (a QR code), and the outcome counts as soon as it arrives.
+	RedirectURI string
+	// ResponseCode is the secret that comes back with the person (OID4VP
+	// §14.2). It is made when a presentation is accepted, and only that answer
+	// has it. Empty before, and once it is used.
+	ResponseCode string
+	// Returned: the person came back to the browser that started the session.
+	Returned bool
 	// Status is one of: pending, request_sent, verified, failed.
 	Status string
+	// SamePerson names the claims that must be equal in every credential.
+	SamePerson []string
 	// VerifiedClaims is keyed by DCQLCredentialQuery.ID, one entry per
 	// credential requested in DCQLQuery.Credentials. A single-credential
 	// session (the common case) still has exactly one key here — there is
 	// no separate flat-field path for it. The presentation itself is never
 	// kept: nothing reads it once it is verified (RGPD art. 5.1.c).
 	VerifiedClaims map[string]map[string]any
-	// SubjectID is a stable, non-reversible pseudonym derived from the
-	// presented credential's holder-binding key (SHA-256 of its JWK
-	// thumbprint) — set on every successful verification, even one that
-	// discloses zero claims (a Relying Party may request no claims at
-	// all and still need a stable "same person, next time" identifier;
-	// see internal/oidcserver, which is the only consumer of this
-	// field). Never derived from, or reversible to, any disclosed claim
-	// or the credential's issuer signature — only from the holder's own
-	// presentation key, so no two different credentials ever collide
-	// and the same credential always reproduces the same value.
+	// SubjectID is the `sub` of a login through the OpenID Connect bridge
+	// (internal/oidcserver, its only reader): a random value, new for each
+	// verified presentation. It says nothing of the credential. A value made
+	// from its key would be a unique element that leaves the verifier, and
+	// would let clients follow the person (ARF 3.0 OIA_16). A client that has
+	// to know a person again asks for a claim that identifies them.
 	SubjectID string
 	Error     string
 	CreatedAt time.Time
@@ -115,6 +124,15 @@ type DCQLCredentialQuery struct {
 	Format string           `json:"format"`
 	Meta   *DCQLMeta        `json:"meta,omitempty"`
 	Claims []DCQLClaimQuery `json:"claims,omitempty"`
+	// TrustedAuthorities: the credential must come from one of them (OID4VP
+	// §6.1.1). Omitted: any issuer that this Verifier trusts.
+	TrustedAuthorities []DCQLTrustedAuthority `json:"trusted_authorities,omitempty"`
+}
+
+// DCQLTrustedAuthority is one Trusted Authorities Query (OID4VP §6.1.1).
+type DCQLTrustedAuthority struct {
+	Type   string   `json:"type"`
+	Values []string `json:"values"`
 }
 
 // DCQLMeta is format-specific credential filtering (OID4VP §6.1): SD-JWT VC
@@ -169,14 +187,10 @@ func (s *Store) StoreVerification(v VerificationSession) {
 	s.mu.Unlock()
 	// Nobody may ask for this session again, so its data cannot wait for a
 	// read. A timer for each session needs no loop that main could forget to
-	// start.
-	time.AfterFunc(verificationSessionTTL, func() { s.expireVerification(&v) })
-}
-
-func (s *Store) expireVerification(v *VerificationSession) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.deleteVerificationLocked(v)
+	// start. It keeps only the id: with the session itself, a deleted one would
+	// stay in memory until then.
+	id := v.SessionID
+	time.AfterFunc(verificationSessionTTL, func() { s.DeleteVerification(id) })
 }
 
 // FindVerification returns the session with this id. ok is false if unknown
@@ -231,12 +245,59 @@ func (s *Store) findVerificationLocked(sessionID string) (VerificationSession, b
 	return *v, true
 }
 
+// ConfirmReturn uses the response code of a verified session, once. False: the
+// code is not the one of this session, or was already used.
+func (s *Store) ConfirmReturn(sessionID, code string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.returnedLocked(sessionID, code)
+	if ok {
+		v.ResponseCode, v.Returned = "", true
+	}
+	return ok
+}
+
+// RefuseReturn deletes a verified session when code is its response code: the
+// person came back to the wrong browser.
+func (s *Store) RefuseReturn(sessionID, code string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.returnedLocked(sessionID, code)
+	if ok {
+		s.deleteVerificationLocked(v)
+	}
+	return ok
+}
+
+// returnedLocked returns the session when code is its response code.
+func (s *Store) returnedLocked(sessionID, code string) (*VerificationSession, bool) {
+	v, ok := s.findVerificationPointerLocked(sessionID)
+	return v, ok && v.Status == "verified" && v.ResponseCode != "" &&
+		subtle.ConstantTimeCompare([]byte(v.ResponseCode), []byte(code)) == 1
+}
+
+// DeleteVerification deletes a session before its time.
+func (s *Store) DeleteVerification(sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v, ok := s.verifications[sessionID]; ok {
+		s.deleteVerificationLocked(v)
+	}
+}
+
 func (s *Store) deleteVerificationLocked(v *VerificationSession) {
 	delete(s.verifications, v.SessionID)
 	delete(s.verificationIDByState, v.State)
 	if v.EncryptionKey != nil {
 		delete(s.verificationIDByEncKID, v.EncryptionKey.KID())
 	}
+}
+
+// AwaitsReturn: the presentation is correct, but the person is not yet back in
+// the browser that started the session. It does not count until then (HAIP
+// §5.1).
+func (v VerificationSession) AwaitsReturn() bool {
+	return v.Status == "verified" && v.RedirectURI != "" && !v.Returned
 }
 
 // UpdateVerificationStatus advances a live session's status (pending →
@@ -257,7 +318,9 @@ func (s *Store) UpdateVerificationStatus(sessionID, status string) {
 // DCQLCredentialQuery.ID.
 // subjectID is only meaningful (non-empty) on a "verified" status — see
 // VerificationSession.SubjectID's doc comment.
-func (s *Store) UpdateVerificationResult(sessionID, status string, claims map[string]map[string]any, subjectID, verifyErr string) {
+// It returns the response code of this presentation, when the person has to
+// come back with one.
+func (s *Store) UpdateVerificationResult(sessionID, status string, claims map[string]map[string]any, subjectID, verifyErr string) (responseCode string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v, ok := s.findVerificationPointerLocked(sessionID); ok {
@@ -265,7 +328,12 @@ func (s *Store) UpdateVerificationResult(sessionID, status string, claims map[st
 		v.VerifiedClaims = claims
 		v.SubjectID = subjectID
 		v.Error = verifyErr
+		if status == "verified" && v.RedirectURI != "" {
+			responseCode = RandomToken(32)
+		}
+		v.ResponseCode, v.Returned = responseCode, false
 	}
+	return responseCode
 }
 
 // findVerificationPointerLocked returns the stored session itself (not a

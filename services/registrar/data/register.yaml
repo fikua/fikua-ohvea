@@ -1,0 +1,138 @@
+# The register of wallet-relying parties of Fikua Ohvea. Reviewed by PR: the
+# history of git is the record of changes. Everything here is a simulation: no
+# entity is real.
+#
+# The field names are those of TS5 1.6.1 (WalletRelyingParty). The service adds
+# providerType and registryURI, and never publishes postalAddress.
+#
+# Rules:
+#   - Never delete an entity, a service or an intended use. Set its status and
+#     its date. The CIR (EU) 2025/848 asks to keep the data for 10 years.
+#   - legalName and the first identifier are the organizationName and the
+#     organizationIdentifier of the certificates of the entity.
+#   - A serviceIdentifier and an intendedUseIdentifier never change: the access
+#     and the registration certificates carry them.
+
+registrar:
+  name: Sandbox Registrar (TEST)
+  identifier: NTRES-SANDBOXREG
+
+relyingParties:
+  - legalPerson:
+      legalName: [Sandbox PID Provider (TEST)]
+    identifier:
+      - identifier: NTRES-SANDBOXPID
+        type: &id-type https://ohvea-registrar.fikua.com/identifier-type/organization-identifier
+    country: ES
+    postalAddress: &address ["SIMULATION - no postal address (Fikua Ohvea lab)"]
+    email: [hola@fikua.com]
+    infoURI: &info [https://fikua.com/en/projects/]
+    policy: &policies
+      - type: http://data.europa.eu/eudi/policy/terms-and-conditions
+        policyURI: https://fikua.com/en/legal/ohvea/terms/
+      - type: http://data.europa.eu/eudi/policy/privacy-statement
+        policyURI: https://fikua.com/en/legal/ohvea/privacy/
+    isPSB: true
+    supervisoryAuthority: &authority
+      name: Sandbox Data Protection Authority (TEST)
+      country: ES
+      email: [hola@fikua.com]
+    createdAt: &start 2026-12-23T00:00:00Z
+    services:
+      - serviceTradeName: Fikua Ohvea PID issuer (TEST)
+        serviceIdentifier: pid-issuer
+        supportURI: https://ohvea-issuer-portal.fikua.com/
+        email: hola@fikua.com
+        srvDescription:
+          - { lang: en, content: Issues test person identification data (PID) of fictitious persons. }
+          - { lang: es, content: Emite datos de identificación (PID) de prueba de personas ficticias. }
+          - { lang: ca, content: Emet dades d'identificació (PID) de prova de persones fictícies. }
+        entitlements: [https://uri.etsi.org/19475/Entitlement/PID_Provider]
+        providesAttestations:
+          - { format: dc+sd-jwt, type: "urn:eudi:pid:1" }
+          - { format: mso_mdoc, type: eu.europa.ec.eudi.pid.1 }
+        issuerPolicies: &privacy
+          - type: http://data.europa.eu/eudi/policy/privacy-statement
+            policyURI: https://fikua.com/en/legal/ohvea/privacy/
+          - type: http://data.europa.eu/eudi/policy/privacy-statement
+            policyURI: https://fikua.com/es/legal/ohvea/privacy/
+        isIntermediary: false
+        status: active
+        createdAt: *start
+
+  - legalPerson:
+      legalName: [Sandbox PuB-EAA Provider (TEST)]
+      establishedByLaw:
+        # The same made-up reference as in the trusted list.
+        - legislativeIdentifier: "OJ:ES:SANDBOX-SIMULATION"
+    identifier:
+      - identifier: NTRES-SANDBOXPUBEAA
+        type: *id-type
+    country: ES
+    postalAddress: *address
+    email: [hola@fikua.com]
+    infoURI: *info
+    policy: *policies
+    isPSB: true
+    supervisoryAuthority: *authority
+    createdAt: *start
+    services:
+      - serviceTradeName: Fikua Ohvea municipal register issuer (TEST)
+        serviceIdentifier: padro-issuer
+        supportURI: https://ohvea-issuer-portal.fikua.com/
+        email: hola@fikua.com
+        srvDescription:
+          - { lang: en, content: Issues test certificates of registration in the municipal register (padró) of fictitious persons. }
+          - { lang: es, content: Emite certificados de empadronamiento de prueba de personas ficticias. }
+          - { lang: ca, content: Emet certificats d'empadronament de prova de persones fictícies. }
+        entitlements: [https://uri.etsi.org/19475/Entitlement/PUB_EAA_Provider]
+        providesAttestations:
+          - { format: dc+sd-jwt, type: "urn:fikua:padro:barcelona:1" }
+        issuerPolicies: *privacy
+        isIntermediary: false
+        status: active
+        createdAt: *start
+
+  - legalPerson:
+      legalName: [Sandbox Relying Party (TEST)]
+    identifier:
+      - identifier: NTRES-SANDBOXRP
+        type: *id-type
+    country: ES
+    postalAddress: *address
+    email: [hola@fikua.com]
+    infoURI: *info
+    policy: *policies
+    isPSB: false
+    supervisoryAuthority: *authority
+    createdAt: *start
+    services:
+      - serviceTradeName: Fikua Ohvea demo portal (TEST)
+        serviceIdentifier: demo-portal
+        supportURI: https://ohvea-demo.fikua.com/
+        email: hola@fikua.com
+        srvDescription:
+          - { lang: en, content: Shows how a web site signs a person in with the wallet. }
+          - { lang: es, content: Muestra cómo un sitio web identifica a una persona con la cartera. }
+          - { lang: ca, content: Mostra com un lloc web identifica una persona amb la cartera. }
+        entitlements: [https://uri.etsi.org/19475/Entitlement/Service_Provider]
+        intendedUses:
+          # The claims are those of the scope pid_basic of the relying party
+          # (fikua-platform-iac, oidcclients.yaml).
+          - intendedUseIdentifier: demo-portal-pid-sign-in
+            purpose:
+              - { lang: en, content: Sign in to the demo portal with the PID. }
+              - { lang: es, content: Entrar en el portal de demostración con el PID. }
+              - { lang: ca, content: Entrar al portal de demostració amb el PID. }
+            privacyPolicy: *privacy
+            createdAt: *start
+            credentials:
+              - format: dc+sd-jwt
+                meta: { vct_values: ["urn:eudi:pid:1"] }
+                claims:
+                  - path: [given_name]
+                  - path: [family_name]
+                  - path: [birthdate]
+        isIntermediary: false
+        status: active
+        createdAt: *start

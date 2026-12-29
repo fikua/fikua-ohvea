@@ -115,7 +115,7 @@ func (h *Handler) credentialConfigurations() map[string]any {
 }
 
 func (h *Handler) credentialIssuerMetadata(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, oid4vci.BuildCredentialIssuerMetadata(h.baseURL, h.credentialConfigurations()))
+	writeJSON(w, http.StatusOK, oid4vci.BuildCredentialIssuerMetadata(h.baseURL, h.credentialConfigurations(), h.issuance.RequestKey()))
 }
 
 // credentialOffer resolves a by-reference credential_offer_uri (from

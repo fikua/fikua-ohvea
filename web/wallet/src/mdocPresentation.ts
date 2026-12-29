@@ -22,13 +22,15 @@ import { base64urlDecode, base64urlEncode } from './utils';
 // Deterministic / canonical CBOR (ISO 18013-5 requires it for the transcript).
 // mapsAsObjects:false makes decode() return Map instances, preserving key order
 // and binary keys; the same instance encodes and decodes for symmetry.
-const codec = new Encoder({ useRecords: false, mapsAsObjects: false, variableMapSize: true });
+// tagUint8Array:false writes bytes without tag 64 also in Node, as the browser
+// does: what the tests check is what the wallet sends.
+const codec = new Encoder({ useRecords: false, mapsAsObjects: false, variableMapSize: true, tagUint8Array: false });
 
-function cborEncode(value: unknown): Uint8Array {
+export function cborEncode(value: unknown): Uint8Array {
     return new Uint8Array(codec.encode(value));
 }
 
-function cborDecode(bytes: Uint8Array): unknown {
+export function cborDecode(bytes: Uint8Array): unknown {
     return codec.decode(bytes);
 }
 
@@ -63,8 +65,8 @@ interface MdocPresentationInputs {
     /** base64url IssuerSigned CBOR as stored at issuance. */
     rawMdoc: string;
     docType: string;
-    /** Element identifiers the verifier requested (within docType namespace). */
-    requestedElements: string[];
+    /** What to send, as [namespace, element]. */
+    requestedElements: [string, string][];
     holderKey: CryptoKeyPair;
     clientId: string;
     nonce: string;
@@ -91,7 +93,7 @@ export async function buildMdocDeviceResponse(inputs: MdocPresentationInputs): P
     for (const [ns, items] of nameSpaces) {
         const kept = items.filter(itemTag => {
             const item = cborDecode(itemTag.value as Uint8Array) as Map<string, unknown>;
-            return requestedElements.includes(item.get('elementIdentifier') as string);
+            return requestedElements.some(([namespace, element]) => namespace === ns && element === item.get('elementIdentifier'));
         });
         if (kept.length > 0) filteredNameSpaces.set(ns, kept);
     }

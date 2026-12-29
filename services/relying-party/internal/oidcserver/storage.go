@@ -77,7 +77,13 @@ func (s *Storage) CreateAuthRequest(ctx context.Context, req *oidc.AuthRequest, 
 		return nil, oidc.ErrInvalidRequest().WithDescription("only S256 code_challenge_method is supported")
 	}
 
+	browserKey, _ := ctx.Value(browserKeyContext{}).(string)
+	if browserKey == "" {
+		return nil, oidc.ErrServerError().WithDescription("the login is not bound to a browser")
+	}
+
 	ar := &authRequest{
+		browserKey:   browserKey,
 		id:           randomToken(16),
 		clientID:     req.ClientID,
 		redirectURI:  req.RedirectURI,
@@ -95,9 +101,12 @@ func (s *Storage) CreateAuthRequest(ctx context.Context, req *oidc.AuthRequest, 
 	return ar, nil
 }
 
+// AuthRequestByID is how op reads a login before it gives the authorization
+// code: only to the browser that started it.
 func (s *Storage) AuthRequestByID(ctx context.Context, id string) (op.AuthRequest, error) {
 	ar, ok := s.store.getAuthRequest(id)
-	if !ok {
+	browserKey, _ := ctx.Value(browserKeyContext{}).(string)
+	if !ok || !ar.startedWith(browserKey) {
 		return nil, errAuthRequestNotFound
 	}
 	return ar, nil
@@ -242,7 +251,7 @@ func (s *Storage) SetUserinfoFromScopes(ctx context.Context, userinfo *oidc.User
 
 // SetUserinfoFromRequest is where the whole point of
 // oidcclients.Client.VerifierClaims takes effect: the ONLY claim ever set
-// is sub (the SubjectID pseudonym), for every client, regardless of
+// is sub (the random SubjectID), for every client, regardless of
 // scope. This bridge's Verifier-derived claims (name, residency, or
 // nothing at all — see VerifierClaims's doc comment) never flow into an
 // ID Token or /userinfo response: the disclosed claims exist only to let
@@ -269,7 +278,7 @@ func (s *Storage) SetUserinfoFromRequest(ctx context.Context, userinfo *oidc.Use
 
 func (s *Storage) SetUserinfoFromToken(ctx context.Context, userinfo *oidc.UserInfo, tokenID, subject, origin string) error {
 	// /userinfo (bearer-token-authenticated) — subject is already the
-	// SubjectID pseudonym baked into the access token by op.
+	// random SubjectID baked into the access token by op.
 	// CreateBearerToken, so this mirrors SetUserinfoFromRequest above:
 	// sub only, nothing else, for the same reason.
 	userinfo.Subject = subject

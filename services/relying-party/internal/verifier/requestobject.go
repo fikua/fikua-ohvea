@@ -63,7 +63,25 @@ func (s *Service) signRequestObject(req authorizationRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return s.sign(token)
+}
 
+// withWalletNonce signs the Request Object again with the nonce of the wallet
+// that fetches it (OID4VP 1.0 §5.10): the wallet sees that the request was
+// made for it, now, and is not a copy.
+func (s *Service) withWalletNonce(requestJWT, walletNonce string) (string, error) {
+	// It is this service's own token, from the session.
+	token, err := jwt.ParseInsecure([]byte(requestJWT))
+	if err != nil {
+		return "", err
+	}
+	if err := token.Set("wallet_nonce", walletNonce); err != nil {
+		return "", err
+	}
+	return s.sign(token)
+}
+
+func (s *Service) sign(token jwt.Token) (string, error) {
 	headers, err := s.requestObjectHeaders()
 	if err != nil {
 		return "", err
@@ -78,13 +96,17 @@ func (s *Service) signRequestObject(req authorizationRequest) (string, error) {
 // requestObjectHeaders builds the JWS protected headers a Request Object
 // must carry: RFC 9101 §10.8's typ (which a wallet uses to refuse a JWT
 // meant for some other purpose replayed as a request object), the kid, and
-// the x5c chain the client_id is checked against.
+// the x5c chain the client_id is checked against, and iat (ETSI TS 119 472-2
+// v1.3.1, OIDFVP-HAIP-REDIRECTS_RO-03).
 func (s *Service) requestObjectHeaders() (jws.Headers, error) {
 	headers := jws.NewHeaders()
 	if err := headers.Set(jws.TypeKey, JARType); err != nil {
 		return nil, err
 	}
 	if err := headers.Set(jws.KeyIDKey, s.signingKey.KID()); err != nil {
+		return nil, err
+	}
+	if err := headers.Set("iat", time.Now().Unix()); err != nil {
 		return nil, err
 	}
 	chain, err := s.signingKey.JOSEX5CChain()

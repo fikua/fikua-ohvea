@@ -52,9 +52,8 @@ paths:
       summary: Create a verification session
       description: >-
         Builds a fresh state/nonce, DCQL query and signed Request Object
-        for the verification frontend to render as a QR code. A
-        malformed or empty body falls back to the PID defaults rather
-        than erroring.
+        for the verification frontend to render as a QR code. An empty
+        body asks for the PID; one that cannot be read is a 400.
       operationId: oid4vpCreateSession
       requestBody:
         content:
@@ -62,9 +61,27 @@ paths:
             schema:
               type: object
               properties:
+                credentials:
+                  type: array
+                  description: >-
+                    To ask for more than one credential, instead of the fields
+                    below. Each one has those fields and its own id.
+                  items: { type: object, required: [id, credential_type] }
+                same_person:
+                  type: array
+                  items: { type: string }
+                  description: >-
+                    With credentials: claims that every credential must have
+                    with the same single value (not an object nor a list), for
+                    example birthdate. Each credential
+                    must ask for them. Without it, being presented together is
+                    enough.
                 credential_type:
                   type: string
-                  default: eu.europa.ec.eudi.pid.1
+                  default: urn:eudi:pid:1
+                  description: >-
+                    The vct, or the docType with format mso_mdoc, where the
+                    default is eu.europa.ec.eudi.pid.1.
                 claims:
                   type: array
                   items: { type: string }
@@ -72,8 +89,40 @@ paths:
                     A claim inside an object is named with dots, for example
                     address.locality. A presentation without one of them is
                     refused.
-                  default: [given_name, family_name, birth_date]
-                format: { type: string }
+                  default: [given_name, family_name, birthdate]
+                format:
+                  type: string
+                  description: dc+sd-jwt (default) or mso_mdoc.
+                namespace:
+                  type: string
+                  description: >-
+                    Namespace of the claims of an mdoc. By default, the one of
+                    its type: the docType, or org.iso.18013.5.1 for the mDL.
+                redirect_uri:
+                  type: string
+                  format: uri
+                  description: >-
+                    For a presentation on the same device (HAIP §5.1): the
+                    https page of the client where the person comes back, with
+                    a response_code in the query. The result is "pending"
+                    until the client sends that code. The client must first
+                    find the session in that same browser, for example with a
+                    cookie. Not for a QR code.
+                trusted_authorities:
+                  type: array
+                  description: >-
+                    Only credentials of these authorities (OID4VP 1.0 §6.1.1).
+                    A credential of another one is refused.
+                  items:
+                    type: object
+                    required: [type, values]
+                    properties:
+                      type: { type: string, enum: [aki] }
+                      values:
+                        type: array
+                        minItems: 1
+                        items: { type: string }
+                        description: Authority Key Identifiers, base64url.
       responses:
         "201":
           description: Session created.
@@ -115,9 +164,9 @@ paths:
       tags: [oid4vp-verifier]
       summary: Fetch the signed Authorization Request Object (request_uri_method=post)
       description: >-
-        Accepts `wallet_metadata`/`wallet_nonce` form parameters but
-        ignores them — this Verifier is HAIP-fixed and negotiates
-        nothing about the request per fetch.
+        `wallet_nonce` comes back in the signed request (OID4VP 1.0
+        §5.10), at most 512 characters. `wallet_metadata` is ignored: this
+        Verifier is HAIP-fixed and negotiates nothing.
       operationId: oid4vpRequestObjectPost
       parameters:
         - $ref: "#/components/parameters/SessionId"
@@ -194,6 +243,13 @@ paths:
           required: false
           description: "Bearer <result_token> from the session creation."
           schema: { type: string }
+        - name: response_code
+          in: query
+          required: false
+          description: >-
+            The code that came back with the person to the redirect_uri of the
+            session. Needed once, with the result_token.
+          schema: { type: string }
       responses:
         "200":
           description: Current session result (possibly "pending").
@@ -214,6 +270,24 @@ components:
       type: object
       properties:
         status: { type: string, enum: [pending, success, error] }
-        claims: { type: object }
+        claims:
+          type: object
+          description: >-
+            The claims of every credential together. When two have the same
+            claim, it is the one of the first credential of the request.
+        credentials:
+          type: object
+          description: >-
+            Only with more than one credential: the claims of each one, by its
+            id in the request.
+          additionalProperties: { type: object }
+        same_person_by:
+          type: string
+          enum: [presentation, attributes]
+          description: >-
+            Only with more than one credential: how they are known to be of the
+            same person (ARF 3.0 §6.6.3.10). presentation: one wallet
+            presented them together. attributes: the claims of same_person are
+            equal.
         error: { type: string }
         error_description: { type: string }

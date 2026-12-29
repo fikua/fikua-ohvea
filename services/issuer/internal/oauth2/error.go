@@ -33,6 +33,8 @@ const (
 	UnknownCredentialConfiguration = "unknown_credential_configuration"
 	UnknownCredentialIdentifier    = "unknown_credential_identifier"
 	InvalidCredentialRequest       = "invalid_credential_request"
+	InvalidEncryptionParameters    = "invalid_encryption_parameters"
+	CredentialRequestDenied        = "credential_request_denied"
 )
 
 // Error is the OAuth2/OID4VCI error response body: {"error": "...",

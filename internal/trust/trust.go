@@ -43,7 +43,12 @@ type Provider struct {
 	Name       string
 	issuance   []*x509.Certificate
 	revocation []*x509.Certificate
+	forTests   bool
 }
+
+// ForTests tells whether this provider is in no trusted list, and is accepted
+// only because of Config.TestProvidersFile.
+func (p Provider) ForTests() bool { return p.forTests }
 
 // CheckStatusSigner checks the certificate chain (leaf first) that signed the
 // revocation information of a credential of this issuer, against the
@@ -53,6 +58,31 @@ func (p Provider) CheckStatusSigner(chain []*x509.Certificate) error {
 		return fmt.Errorf("the signer of the status list is not a revocation service of %q", p.Name)
 	}
 	return nil
+}
+
+// AuthorityKeyIDs returns the Authority Key Identifiers of the certificates
+// between the leaf of chain and this provider. A certificate that chain brings
+// and that signs nothing of that path does not count: anyone can add one.
+func (p Provider) AuthorityKeyIDs(chain []*x509.Certificate) [][]byte {
+	var ids [][]byte
+	for _, path := range p.issuancePaths(chain, time.Now()) {
+		for _, certificate := range path {
+			if len(certificate.AuthorityKeyId) > 0 {
+				ids = append(ids, certificate.AuthorityKeyId)
+			}
+		}
+	}
+	return ids
+}
+
+// issuancePaths returns the verified paths of chain to this provider.
+func (p Provider) issuancePaths(chain []*x509.Certificate, now time.Time) [][]*x509.Certificate {
+	if len(p.issuance) == 0 && len(chain) > 0 {
+		// A provider without anchors was not found in a list (Lists always
+		// gives them): only the leaf is known.
+		return [][]*x509.Certificate{chain[:1]}
+	}
+	return verifiedPaths(chain, p.issuance, now)
 }
 
 // Config says where the trust information comes from.
@@ -115,7 +145,7 @@ func New(cfg Config) (*Lists, error) {
 		}
 		for _, c := range certs {
 			anchor := []*x509.Certificate{c}
-			testProviders = append(testProviders, Provider{Name: c.Subject.String(), issuance: anchor, revocation: anchor})
+			testProviders = append(testProviders, Provider{Name: c.Subject.String(), issuance: anchor, revocation: anchor, forTests: true})
 		}
 	}
 

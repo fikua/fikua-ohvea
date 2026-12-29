@@ -1,30 +1,12 @@
 package verifier
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"errors"
 	"testing"
-
-	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/oauth2"
 	"github.com/fikua/fikua-ohvea/services/relying-party/internal/session"
 )
-
-func mustJWK(t *testing.T) jwk.Key {
-	t.Helper()
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	k, err := jwk.Import(priv.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return k
-}
 
 func TestBuildDCQLQueryMultiCredential(t *testing.T) {
 	dcql := buildDCQLQuery([]CredentialRequest{
@@ -105,34 +87,6 @@ func TestParseVPTokenFormEncodedBareString(t *testing.T) {
 	}
 }
 
-func TestVerifyCrossCredentialBindingSameKeyPasses(t *testing.T) {
-	k := mustJWK(t)
-	err := verifyCrossCredentialBinding(map[string]jwk.Key{
-		"pid":               k,
-		"padro_attestation": k,
-	})
-	if err != nil {
-		t.Fatalf("expected same-key binding to pass, got: %v", err)
-	}
-}
-
-func TestVerifyCrossCredentialBindingDifferentKeyFails(t *testing.T) {
-	err := verifyCrossCredentialBinding(map[string]jwk.Key{
-		"pid":               mustJWK(t),
-		"padro_attestation": mustJWK(t),
-	})
-	if err == nil {
-		t.Fatal("expected different-key binding to fail, got nil error")
-	}
-}
-
-func TestVerifyCrossCredentialBindingSingleCredentialPasses(t *testing.T) {
-	err := verifyCrossCredentialBinding(map[string]jwk.Key{"pid": mustJWK(t)})
-	if err != nil {
-		t.Fatalf("a single credential has nothing to compare against, should pass: %v", err)
-	}
-}
-
 func TestCreateSessionClaimNames(t *testing.T) {
 	request := func(format, claim string) error {
 		_, err := newTestService(t).CreateSession(CreateSessionRequest{Credentials: []CredentialRequest{
@@ -152,5 +106,16 @@ func TestCreateSessionClaimNames(t *testing.T) {
 	// An mdoc element name is not a path.
 	if err := request(FormatMsoMdoc, "a..b"); err != nil {
 		t.Error(err)
+	}
+}
+
+// What is unique to a credential would let a client follow the person.
+func TestAClientCannotAskForTheUniqueElements(t *testing.T) {
+	for _, name := range []string{"cnf", "cnf.jwk", "status", "status.status_list"} {
+		if _, err := newTestService(t).CreateSession(CreateSessionRequest{Credentials: []CredentialRequest{
+			{ID: "pid", CredentialType: "urn:pid", Claims: []string{"given_name", name}, Format: FormatSDJWTVC},
+		}}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

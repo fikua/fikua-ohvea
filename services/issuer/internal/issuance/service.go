@@ -36,12 +36,13 @@ const statusListID = "pid"
 // call) — independent of the token's own longer "ttl"/"exp" claims,
 // which tell relying parties how long *they* may cache it. A revoke
 // invalidates this cache immediately, so real staleness is bounded by
-// min(statusListCacheTTL, time since last revoke). A new index (an issued
-// credential) invalidates it too.
+// min(statusListCacheTTL, time since last revoke). A new credential does not:
+// the list has every index from the start, valid.
 const statusListCacheTTL = 60 * time.Second
 
-// subjectPrefix starts the opaque `sub` of an SD-JWT VC.
-const subjectPrefix = "urn:fikua:ohvea:"
+// expiredStatusGrace is how long the status of an expired credential stays,
+// for a verifier whose clock is late.
+const expiredStatusGrace = 24 * time.Hour
 
 // Catalogue resolves the credential configurations this issuer issues
 // (credentialconfig.Catalogue).
@@ -75,6 +76,7 @@ type Credentials struct {
 // and holding no authorization state beyond the nonces its own Nonce
 // Endpoint hands out.
 type Service struct {
+	requestKey *oid4vci.RequestKey
 	baseURL    string
 	issuerKey  *fikuacrypto.SigningKey
 	sessions   *session.Store
@@ -101,7 +103,12 @@ type Service struct {
 // StatusListStore — see cmd/issuer/main.go's wiring. credentials says
 // what this issuer issues.
 func NewService(baseURL string, issuerKey *fikuacrypto.SigningKey, sessions *session.Store, issuances RecordStore, statusList StatusListStore, tokens *accesstoken.Verifier, credentials Credentials) *Service {
+	requestKey, err := oid4vci.NewRequestKey()
+	if err != nil {
+		panic(err) // no random numbers: the service must not start
+	}
 	return &Service{
+		requestKey: requestKey,
 		baseURL:    baseURL,
 		issuerKey:  issuerKey,
 		sessions:   sessions,
@@ -161,7 +168,7 @@ func (s *Service) TriggerIssuance(req TriggerIssuanceRequest) (TriggerIssuanceRe
 	issuerState := session.RandomToken(16)
 	s.issuances.UpdateIssuerState(rec.ID, issuerState)
 
-	offer := oid4vci.AuthorizationCodeOffer(s.baseURL, credentialType, issuerState)
+	offer := oid4vci.AuthorizationCodeOffer(s.baseURL, credentialconfig.IDs(def, credentialType), issuerState)
 	offerJSON, err := json.Marshal(offer)
 	if err != nil {
 		return TriggerIssuanceResult{}, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to trigger issuance: "+err.Error())
@@ -210,29 +217,69 @@ func (s *Service) GenerateNonce(ctx context.Context, accessToken, dpopHeader str
 	return nonce, nil
 }
 
-// IssueCredential implements the credential endpoint. Everything it needs
-// about the authorization comes from the verified access token's claims —
-// there is no authorization session to look up.
-func (s *Service) IssueCredential(ctx context.Context, accessToken, dpopHeader string, body []byte) (oid4vci.CredentialResponse, error) {
-	claims, err := s.tokens.Verify(accessToken)
+// RequestKey decrypts the Credential Requests; its public half goes in the
+// metadata.
+func (s *Service) RequestKey() *oid4vci.RequestKey { return s.requestKey }
+
+// Credential implements the credential endpoint, with the encryption of OID4VCI
+// 1.0 §10: it reads an encrypted request, and answers as the wallet asks. An
+// error is never encrypted (§8.3.1.2). It returns the body of the response and its media type.
+func (s *Service) Credential(ctx context.Context, accessToken, dpopHeader, mediaType string, body []byte) ([]byte, string, error) {
+	// Before anything is decrypted: that is work, only for who has a token.
+	claims, err := s.authorizeCredential(accessToken, dpopHeader)
 	if err != nil {
-		return oid4vci.CredentialResponse{}, err
+		return nil, "", err
+	}
+	encrypted := mediaType == oid4vci.EncryptedMediaType
+	if encrypted {
+		if body, err = s.requestKey.Decrypt(body); err != nil {
+			return nil, "", err
+		}
+	}
+	// Checked before the credential exists: it takes a status list entry.
+	var req oid4vci.CredentialRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, "", oauth2.BadRequest(oauth2.InvalidCredentialRequest, "Invalid request body: "+err.Error())
+	}
+	encryption, err := req.ResponseEncryption(encrypted)
+	if err != nil {
+		return nil, "", err
 	}
 
+	response, err := s.issueCredential(ctx, claims, req)
+	if err != nil {
+		return nil, "", err
+	}
+	payload, err := json.Marshal(response)
+	if err != nil {
+		return nil, "", fmt.Errorf("issuance: encoding the credential response: %w", err)
+	}
+	if encryption == nil {
+		return payload, "application/json", nil
+	}
+	payload, err = encryption.Encrypt(payload)
+	return payload, oid4vci.EncryptedMediaType, err
+}
+
+// authorizeCredential returns the claims of a verified access token that is used
+// with its own DPoP key.
+func (s *Service) authorizeCredential(accessToken, dpopHeader string) (accesstoken.Claims, error) {
+	claims, err := s.tokens.Verify(accessToken)
+	if err != nil {
+		return accesstoken.Claims{}, err
+	}
 	ath := oauth2.ComputeATH(accessToken)
 	dpopKey, err := oauth2.ValidateDPoPProof(dpopHeader, "POST", s.baseURL+"/oid4vci/v1/credential", ath, s.jtis)
 	if err != nil {
-		return oid4vci.CredentialResponse{}, err
+		return accesstoken.Claims{}, err
 	}
-	if err := requireBoundThumbprint(claims.JKT, dpopKey, "DPoP key mismatch"); err != nil {
-		return oid4vci.CredentialResponse{}, err
-	}
+	return claims, requireBoundThumbprint(claims.JKT, dpopKey, "DPoP key mismatch")
+}
 
-	var req oid4vci.CredentialRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidCredentialRequest, "Invalid request body: "+err.Error())
-	}
-
+// issueCredential issues what req asks for. Everything it needs about the
+// authorization comes from claims, those of the verified access token: there is
+// no authorization session to look up.
+func (s *Service) issueCredential(ctx context.Context, claims accesstoken.Claims, req oid4vci.CredentialRequest) (oid4vci.CredentialResponse, error) {
 	if req.CredentialConfigurationID == "" && req.CredentialIdentifier == "" {
 		return oid4vci.CredentialResponse{}, oauth2.BadRequest(oauth2.InvalidCredentialRequest, "credential_configuration_id or credential_identifier is required")
 	}
@@ -354,15 +401,8 @@ func (s *Service) GetStatusListToken(listID string) (string, error) {
 	if err != nil {
 		return "", oauth2.BadRequest(oauth2.InvalidRequest, "Failed to load status list entries: "+err.Error())
 	}
-	var size int64
-	for idx := range entries {
-		if idx+1 > size {
-			size = idx + 1
-		}
-	}
-
 	listURI := s.baseURL + "/oid4vci/v1/status-list/" + statusListID
-	token, err := statuslist.Build(entries, size, listURI, s.issuerKey)
+	token, err := statuslist.Build(entries, StatusListSize, listURI, s.issuerKey)
 	if err != nil {
 		return "", oauth2.BadRequest(oauth2.InvalidRequest, "Failed to build status list token: "+err.Error())
 	}
@@ -372,7 +412,7 @@ func (s *Service) GetStatusListToken(listID string) (string, error) {
 	return token, nil
 }
 
-// RevokeCredential marks issuanceRecordID's credential INVALID in the
+// RevokeCredential marks every credential of issuanceRecordID INVALID in the
 // status list. Idempotent: revoking an already-revoked credential is a
 // no-op success. Fails if the record doesn't exist, isn't actually
 // issued yet (draft), or has no status-list entry: a short-lived
@@ -388,12 +428,12 @@ func (s *Service) RevokeCredential(issuanceRecordID string) error {
 		return oauth2.BadRequest(oauth2.InvalidRequest, "Only an issued credential can be revoked (current status: "+rec.Status+")")
 	}
 
-	_, _, ok = s.statusList.FindByRecordID(issuanceRecordID)
+	_, ok = s.statusList.StatusOf(issuanceRecordID)
 	if !ok {
 		return oauth2.BadRequest(oauth2.InvalidRequest, "This credential has no status list entry and cannot be revoked (short-lived, or issued before revocation support existed)")
 	}
 
-	if _, ok := s.statusList.SetStatus(issuanceRecordID, StatusInvalid); !ok {
+	if !s.statusList.SetStatus(issuanceRecordID, StatusInvalid) {
 		return oauth2.BadRequest(oauth2.InvalidRequest, "Failed to revoke credential")
 	}
 
@@ -417,14 +457,16 @@ func (s *Service) allocateStatus(def registryclient.Definition, issuanceRecordID
 	if !def.Rulebook.Revocable() {
 		return nil, nil
 	}
-	idx, err := s.statusList.AllocateIdx(issuanceRecordID)
+	idx, err := s.statusList.AllocateIdx(issuanceRecordID, time.Now().Add(claimset.Validity(def)+expiredStatusGrace))
 	if err != nil {
 		return nil, oauth2.BadRequest(oauth2.InvalidRequest, "Failed to allocate status list index: "+err.Error())
 	}
-	// The cached token covers indexes up to the highest at build time: a
-	// new index must rebuild it, or this credential's status would point
-	// past the list served for up to statusListCacheTTL.
-	s.invalidateStatusListToken()
+	// Another request with the same token, after the revocation: there is no
+	// new credential. The entry is already invalid, so the list is built again.
+	if v, _ := s.statusList.StatusOf(issuanceRecordID); v != StatusValid {
+		s.invalidateStatusListToken()
+		return nil, oauth2.BadRequest(oauth2.CredentialRequestDenied, "The credential was revoked")
+	}
 	return &statusRef{idx, s.baseURL + "/oid4vci/v1/status-list/" + statusListID}, nil
 }
 
@@ -443,7 +485,7 @@ func (s *Service) credentialData(def registryclient.Definition, rec Record, sign
 	if err := json.Unmarshal([]byte(rec.CredentialData), &subject); err != nil {
 		return nil, fmt.Errorf("parsing credential_data: %w", err)
 	}
-	return claimset.Complete(def, subject, signer.Issuer, time.Now())
+	return claimset.Complete(def, subject, signer.Issuer, rec.ID, time.Now())
 }
 
 // signerFor returns the signer of a scheme: its own, or the default one.
@@ -481,7 +523,6 @@ func (s *Service) buildSDJWTCredential(key *fikuacrypto.SigningKey, walletKey jw
 	builder := sdjwt.NewBuilder(key).
 		VCT(schema.TypeIdentifier).
 		Issuer(s.baseURL).
-		Subject(subjectPrefix + session.RandomToken(8)).
 		HolderKey(walletKey).
 		X5CChain(key.X5CChain()).
 		Validity(validity)

@@ -37,7 +37,7 @@ async function dbPut(storeName: string, item: unknown): Promise<void> {
         const tx = d.transaction(storeName, 'readwrite');
         tx.objectStore(storeName).put(item);
         tx.oncomplete = () => resolve();
-        tx.onerror = (e) => reject((e.target as IDBTransaction).error);
+        tx.onerror = tx.onabort = () => reject(tx.error);
     });
 }
 
@@ -67,7 +67,7 @@ async function dbDelete(storeName: string, key: string | number): Promise<void> 
         const tx = d.transaction(storeName, 'readwrite');
         tx.objectStore(storeName).delete(key);
         tx.oncomplete = () => resolve();
-        tx.onerror = (e) => reject((e.target as IDBTransaction).error);
+        tx.onerror = tx.onabort = () => reject(tx.error);
     });
 }
 
@@ -87,6 +87,36 @@ export async function getAllCredentials(): Promise<StoredCredential[]> {
 
 export async function deleteCredentialById(id: string): Promise<void> {
     return dbDelete(STORE_CREDENTIALS, id);
+}
+
+/**
+ * Delete a credential of the wallet. It stays between the person and the
+ * wallet: nobody else is told (ARF 3.0, PAD_03).
+ */
+export async function removeCredential(cred: StoredCredential, name: string): Promise<void> {
+    await deleteCredentialById(cred.id);
+    await logActivity('Credential deleted', name, cred.issuerName || cred.issuer, 'deleted');
+}
+
+/**
+ * Remove what earlier versions kept with each credential to notify the issuer:
+ * the access token and the notification id. Runs when the wallet starts.
+ */
+export async function forgetIssuanceTokens(): Promise<void> {
+    for (const cred of await getAllCredentials()) {
+        const { accessToken, tokenType, ...kept } = cred as StoredCredential & Record<string, unknown>;
+        const { notificationId, notificationEndpoint, ...metadata } = (cred.metadata ?? {}) as StoredCredential['metadata'] & Record<string, unknown>;
+        if ([accessToken, tokenType, notificationId, notificationEndpoint].every(v => v === undefined)) continue;
+        await saveCredential({ ...kept, metadata } as StoredCredential);
+    }
+}
+
+/** Keeps that a credential is revoked. False when it was known, or it is no longer here. */
+export async function markRevoked(id: string): Promise<boolean> {
+    const cred = await getCredential(id);
+    if (!cred || cred.revoked) return false;
+    await saveCredential({ ...cred, revoked: true });
+    return true;
 }
 
 export async function logActivity(
