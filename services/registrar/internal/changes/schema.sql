@@ -10,7 +10,8 @@ CREATE TABLE IF NOT EXISTS changes (
     identifier  TEXT NOT NULL,
     entity      JSONB,
     service     TEXT NOT NULL DEFAULT '',
-    status      TEXT NOT NULL DEFAULT ''
+    status      TEXT NOT NULL DEFAULT '',
+    lifts       TIMESTAMPTZ
 );
 CREATE OR REPLACE RULE changes_no_update AS ON UPDATE TO changes DO INSTEAD NOTHING;
 CREATE OR REPLACE RULE changes_no_delete AS ON DELETE TO changes DO INSTEAD NOTHING;

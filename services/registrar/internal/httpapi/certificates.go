@@ -102,6 +102,13 @@ func (h *Handler) statusList(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(token))
 }
 
+// Certify gives the certificates of the register of now their indexes, and
+// revokes those that ended.
+func (h *Handler) Certify(ctx context.Context) error {
+	_, err := h.certs.current(ctx, h.live, h.now())
+	return err
+}
+
 // current returns the certificates in force at now.
 func (c *certificates) current(ctx context.Context, live *register.Live, now time.Time) (regcert.InForce, error) {
 	c.mu.Lock()

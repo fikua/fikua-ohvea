@@ -54,8 +54,8 @@ func (r *Register) With(p model.WalletRelyingParty) (*Register, error) {
 	return build(r, parties)
 }
 
-// WithStatus returns the register with another status of a service since at. A
-// suspension that is later than at stays.
+// WithStatus returns the register with another status of a service since at, or
+// since the service exists when that is later.
 func (r *Register) WithStatus(identifier, serviceIdentifier, status string, at time.Time) (*Register, error) {
 	parties := slices.Clone(r.parties)
 	i := slices.IndexFunc(parties, func(p model.WalletRelyingParty) bool { return p.HasIdentifier(identifier) })
@@ -71,9 +71,7 @@ func (r *Register) WithStatus(identifier, serviceIdentifier, status string, at t
 	if s.Status == model.StatusRevoked {
 		return nil, ErrRevoked
 	}
-	if status == model.StatusActive && s.SuspendedAt != nil && s.SuspendedAt.After(at) {
-		return r, nil
-	}
+	at = latest(at, s.CreatedAt)
 	s.Status, s.SuspendedAt = status, nil
 	switch status {
 	case model.StatusSuspended:
@@ -83,6 +81,39 @@ func (r *Register) WithStatus(identifier, serviceIdentifier, status string, at t
 	}
 	parties[i].Services = services
 	return build(r, parties)
+}
+
+// WithEnds returns the register where the intended uses that ended in p are
+// ended too. The rest of p is not used, and an entity that is not registered
+// has nothing to end.
+func (r *Register) WithEnds(p model.WalletRelyingParty) (*Register, error) {
+	parties := slices.Clone(r.parties)
+	i := slices.IndexFunc(parties, func(is model.WalletRelyingParty) bool { return is.HasIdentifier(p.ID()) })
+	if i < 0 {
+		return r, nil
+	}
+	parties[i].Services = slices.Clone(parties[i].Services)
+	for j := range parties[i].Services {
+		s := &parties[i].Services[j]
+		was, _ := service(p, s.ServiceIdentifier)
+		s.IntendedUses = slices.Clone(s.IntendedUses)
+		for k := range s.IntendedUses {
+			u := &s.IntendedUses[k]
+			before, _ := intendedUse(was, u.IntendedUseIdentifier)
+			if before.RevokedAt != nil && (u.RevokedAt == nil || u.RevokedAt.After(*before.RevokedAt)) {
+				end := latest(*before.RevokedAt, u.CreatedAt)
+				u.RevokedAt = &end
+			}
+		}
+	}
+	return build(r, parties)
+}
+
+func latest(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return b
+	}
+	return a
 }
 
 // Applied returns what the register would keep of p, that an applicant sends.

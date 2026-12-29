@@ -36,6 +36,9 @@ type Entry struct {
 	Entity      *Entity   `json:"entity,omitempty"`
 	Service     string    `json:"service,omitempty"`
 	Status      string    `json:"status,omitempty"`
+	// Lifts is the suspendedAt of register.yaml that an activation ends. Another
+	// suspension of the file is a later decision, and stays.
+	Lifts *time.Time `json:"lifts,omitempty"`
 }
 
 // Entity is a relying party with the address that is never published.
@@ -72,42 +75,88 @@ type Desk struct {
 	file  *register.Register // the register at start, before the changes
 	live  *register.Live
 	now   func() time.Time
+	// certify gives the certificates of the register of now their indexes.
+	certify func(context.Context) error
 }
 
 // Open applies the changes of store to the register of live, which is that of
 // register.yaml. The file is the source of the data of its entities, and the log
-// of those that it does not have. A status of the log applies to both.
+// of those that it does not have. A status and an end of the log apply to both.
+//
+// An entry that does not fit the file is not used, and is an error in the
+// service log. It never stops the start: the log cannot be corrected, and the
+// status list has to be available.
 func Open(ctx context.Context, store Store, live *register.Live, now func() time.Time) (*Desk, error) {
 	entries, err := store.All(ctx)
 	if err != nil {
 		return nil, err
 	}
-	file := live.Now()
-	reg := file
+	d := &Desk{store: store, file: live.Now(), live: live, now: now, certify: func(context.Context) error { return nil }}
+	reg := d.file
 	for _, e := range entries {
-		next := reg
-		switch e.Kind {
-		case Changed:
-			if _, ok := file.Party(e.Identifier); ok {
-				slog.Warn("the entity is in register.yaml now: its data of the log are not used", "entry", e.ID, "identifier", e.Identifier)
-				continue
-			}
-			next, err = reg.With(e.Entity.party())
-		case Status:
-			next, err = reg.WithStatus(e.Identifier, e.Service, e.Status, e.At)
-			if errors.Is(err, register.ErrRevoked) || errors.Is(err, register.ErrNoService) {
-				// The file revoked it, or does not have it any more: there is nothing to end.
-				slog.Warn("a status of the log is not used", "entry", e.ID, "identifier", e.Identifier, "service", e.Service, "error", err)
-				continue
-			}
-		}
+		next, err := d.replay(reg, e)
 		if err != nil {
-			return nil, fmt.Errorf("changes: entry %d: %w", e.ID, err)
+			slog.Error("an entry of the log does not fit register.yaml and is not used", "entry", e.ID, "kind", e.Kind, "identifier", e.Identifier, "service", e.Service, "error", err)
+			// What it ended is still ended.
+			if e.Entity == nil {
+				continue
+			}
+			if next, err = reg.WithEnds(e.Entity.party()); err != nil {
+				continue
+			}
 		}
 		reg = next
 	}
 	live.Set(reg)
-	return &Desk{store: store, file: file, live: live, now: now}, nil
+	return d, nil
+}
+
+// replay returns reg after e.
+func (d *Desk) replay(reg *register.Register, e Entry) (*register.Register, error) {
+	switch e.Kind {
+	case Changed:
+		if _, ok := d.file.Party(e.Identifier); ok {
+			slog.Warn("the entity is in register.yaml now: only the ends of the log are used", "entry", e.ID, "identifier", e.Identifier)
+			return reg.WithEnds(e.Entity.party())
+		}
+		return reg.With(e.Entity.party())
+	case Status:
+		status, at := e.Status, e.At
+		if since := d.suspendedInFile(e.Identifier, e.Service); status == model.StatusActive && since != nil && (e.Lifts == nil || !e.Lifts.Equal(*since)) {
+			slog.Warn("register.yaml suspends a service that an operator activated before: it stays suspended", "entry", e.ID, "identifier", e.Identifier, "service", e.Service)
+			status, at = model.StatusSuspended, *since
+		}
+		next, err := reg.WithStatus(e.Identifier, e.Service, status, at)
+		if errors.Is(err, register.ErrRevoked) {
+			return reg, nil // it already has its end
+		}
+		return next, err
+	}
+	return reg, nil
+}
+
+// suspendedInFile is when register.yaml suspends the service. It is nil when it does not.
+func (d *Desk) suspendedInFile(identifier, service string) *time.Time {
+	p, ok := d.file.Service(identifier, service)
+	if !ok || p.Services[0].Status != model.StatusSuspended {
+		return nil
+	}
+	return p.Services[0].SuspendedAt
+}
+
+// Certify makes d call certify now and after each change, so that a certificate
+// that ends is revoked also when nobody asks for the certificates meanwhile.
+func (d *Desk) Certify(ctx context.Context, certify func(context.Context) error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.certify = certify
+	d.certified(ctx)
+}
+
+func (d *Desk) certified(ctx context.Context) {
+	if err := d.certify(ctx); err != nil {
+		slog.Error("the certificates do not follow the register yet", "error", err)
+	}
 }
 
 // Apply keeps an application. The entity must already be correct: the operator
@@ -195,6 +244,9 @@ func (d *Desk) Decide(ctx context.Context, id string, approve bool, actor, reaso
 	if err != nil {
 		return err
 	}
+	if err := d.ready(ctx); err != nil {
+		return err
+	}
 	return d.change(ctx, reg, Entry{At: d.now().UTC(), Kind: Changed, Application: id, Actor: actor, Reason: reason, Identifier: entity.ID(), Entity: &entity})
 }
 
@@ -214,7 +266,23 @@ func (d *Desk) SetStatus(ctx context.Context, identifier, service, status, actor
 	if err != nil {
 		return err
 	}
-	return d.change(ctx, reg, Entry{At: at, Kind: Status, Actor: actor, Reason: reason, Identifier: p.ID(), Service: service, Status: status})
+	e := Entry{At: at, Kind: Status, Actor: actor, Reason: reason, Identifier: p.ID(), Service: service, Status: status}
+	if status == model.StatusActive {
+		if err := d.ready(ctx); err != nil {
+			return err
+		}
+		e.Lifts = d.suspendedInFile(identifier, service)
+	}
+	return d.change(ctx, reg, e)
+}
+
+// ready makes sure that what ended before is revoked, before a change that can
+// bring back a certificate with the same content. A suspension never waits for it.
+func (d *Desk) ready(ctx context.Context) error {
+	if err := d.certify(ctx); err != nil {
+		return fmt.Errorf("%w: %w", ErrStore, err)
+	}
+	return nil
 }
 
 // change writes the entry and then changes the register to reg. The caller holds mu.
@@ -223,6 +291,7 @@ func (d *Desk) change(ctx context.Context, reg *register.Register, e Entry) erro
 		return err
 	}
 	d.live.Set(reg)
+	d.certified(context.WithoutCancel(ctx))
 	return nil
 }
 

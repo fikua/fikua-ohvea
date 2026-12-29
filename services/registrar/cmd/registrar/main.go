@@ -85,6 +85,7 @@ func run() error {
 	mux := http.NewServeMux()
 	api := httpapi.New(live, seal, telemetry.NewOperations(), cfg.BaseURL, cfg.InfoURL, time.Now).WithCertificates(provider, ledger)
 	api.Routes(mux, health.Handler("", nil))
+	desk.Certify(ctx, api.Certify)
 	httpapi.NewDesk(desk, time.Now).Routes(mux, guard)
 	slog.Info("registrar listening", "addr", cfg.Addr, "base_url", cfg.BaseURL, "relying_parties", live.Now().Len())
 	return httpserver.Run(ctx, cfg.Addr, httpapi.WithCORS(mux))

@@ -33,7 +33,7 @@ An answer is a compact JWS (ES256, `application/jwt`) with `iss`, `iat` and `dat
 
 `rc-wrp+jwt` of ETSI TS 119 475 v1.2.1, signed (JAdES B-B) by the provider of registration certificates, which has its own seal. They come from the register and are not stored. Each one is valid for 30 days.
 
-- Each certificate has its own index in the status list, and PostgreSQL keeps it. A change in the register, a suspension too, revokes for ever the certificate of before. When the service is active again, its certificate has another index: the wallet or the service has to get it again.
+- Each certificate has its own index in the status list, and PostgreSQL keeps it. A change in the register, a suspension too, revokes at once and for ever the certificate of before. When the service is active again, its certificate has another index: the wallet or the service has to get it again.
 - `service_id` and `service_name` are our names. The ARF asks for these data (RPRC_04a), and TS 119 475 has no member for them yet.
 
 ### Online registration
@@ -48,8 +48,9 @@ An answer is a compact JWS (ES256, `application/jwt`) with `iss`, `iat` and `dat
 
 The changes are in PostgreSQL, in order, and are never deleted.
 
-- The data of an entity of `register.yaml` change only with a PR. The online registration is for the entities that are not in the file. If a PR adds one of them to the file, the file wins.
-- A status that an operator sets applies to every entity, also after a new version of the file. What is revoked, in the file or by an operator, does not come back.
+- The data of an entity of `register.yaml` change only with a PR. The online registration is for the entities that are not in the file. If a PR adds one of them to the file, the file wins. An online entity that repeats an identifier of the file is not published, and the service writes an error.
+- A status that an operator sets applies to every entity, also after a new version of the file. What is revoked online does not come back. What only the file revokes comes back if a PR takes the revocation out of the file.
+- An operator can activate a service that the file suspends. If a PR suspends it again with another `suspendedAt`, it is suspended.
 - The registrar sets the status and the dates. Those that the applicant writes are not used, except that `revokedAt` in an intended use asks to end it.
 - An application is refused with 409 when the entity changed after it.
 

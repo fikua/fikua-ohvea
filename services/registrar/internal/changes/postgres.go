@@ -42,9 +42,9 @@ func (p *Postgres) Close() { p.pool.Close() }
 
 // Append implements Store.
 func (p *Postgres) Append(ctx context.Context, e Entry) (Entry, error) {
-	err := p.pool.QueryRow(ctx, `INSERT INTO changes (at, kind, application, actor, reason, identifier, entity, service, status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-		e.At, e.Kind, e.Application, e.Actor, e.Reason, e.Identifier, e.Entity, e.Service, e.Status).Scan(&e.ID)
+	err := p.pool.QueryRow(ctx, `INSERT INTO changes (at, kind, application, actor, reason, identifier, entity, service, status, lifts)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+		e.At, e.Kind, e.Application, e.Actor, e.Reason, e.Identifier, e.Entity, e.Service, e.Status, e.Lifts).Scan(&e.ID)
 	if err != nil {
 		return Entry{}, fmt.Errorf("%w: %w", ErrStore, err)
 	}
@@ -89,13 +89,13 @@ func (p *Postgres) Sync(ctx context.Context, ids []string) (map[string]int64, er
 
 // All implements Store.
 func (p *Postgres) All(ctx context.Context) ([]Entry, error) {
-	rows, err := p.pool.Query(ctx, `SELECT id, at, kind, application, actor, reason, identifier, entity, service, status FROM changes ORDER BY id`)
+	rows, err := p.pool.Query(ctx, `SELECT id, at, kind, application, actor, reason, identifier, entity, service, status, lifts FROM changes ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrStore, err)
 	}
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
 		var e Entry
-		err := row.Scan(&e.ID, &e.At, &e.Kind, &e.Application, &e.Actor, &e.Reason, &e.Identifier, &e.Entity, &e.Service, &e.Status)
+		err := row.Scan(&e.ID, &e.At, &e.Kind, &e.Application, &e.Actor, &e.Reason, &e.Identifier, &e.Entity, &e.Service, &e.Status, &e.Lifts)
 		e.At = e.At.UTC()
 		return e, err
 	})
