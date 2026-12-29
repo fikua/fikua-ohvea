@@ -516,6 +516,10 @@ func TestThePasskeyOfAnotherWallet(t *testing.T) {
 	if err := login(other.UnitID); err == nil || errors.As(err, &refusal) {
 		t.Errorf("without a database: %v", err)
 	}
+	f.passkey = third
+	if err := login(other.UnitID); err == nil || errors.As(err, &refusal) {
+		t.Errorf("without a database, and the passkey of another wallet: %v", err)
+	}
 }
 
 // noUnits is a database that fails when it reads a unit.
@@ -699,6 +703,72 @@ func TestReclaimLeavesWhoComesBack(t *testing.T) {
 	if n, err := f.Reclaim(t.Context()); n != 1 || err != nil || len(f.device.keys) != 1 {
 		t.Errorf("%d, %v, %d in the device", n, err, len(f.device.keys))
 	}
+}
+
+// The person logs in while the keys of their wallet go: the others stay.
+func TestALoginStopsTheReclaim(t *testing.T) {
+	eachStore(t, func(t *testing.T, f *fixture) {
+		if _, err := f.make(5); err != nil {
+			t.Fatal(err)
+		}
+		f.clock = f.clock.Add(unusedKeys + time.Minute)
+		begun := must(f.BeginLogin())
+		answer := f.passkey.Get(raw(begun.Options))
+		in := make(chan error, 1)
+		f.device.leaving = func() {
+			f.device.leaving = nil
+			go func() {
+				_, err := f.FinishLogin(context.Background(), begun.ID, answer, f.account.UnitID)
+				in <- err
+			}()
+			select {
+			case <-in:
+				t.Error("the login did not wait for the key")
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		n, err := f.Reclaim(t.Context())
+		if failed := <-in; err != nil || failed != nil {
+			t.Fatal(err, failed)
+		}
+		again, err := f.Reclaim(t.Context())
+		c, _ := f.store.CountKeys(t.Context(), f.account.UnitID, time.Time{})
+		if n < 1 || again != 0 || err != nil || c.Unit != 5-n || len(f.device.keys) != 5-n {
+			t.Errorf("%d and %d destroyed, %v, %d in the store, %d in the device", n, again, err, c.Unit, len(f.device.keys))
+		}
+	})
+}
+
+func TestWhichLimitItSays(t *testing.T) {
+	f := newFixture(t, units.NewMemory())
+	f.cfg.MaxNetworkKeys = maxNewUnitKeys
+	for _, n := range []int{maxBatch, maxNewUnitKeys - maxBatch} {
+		if _, err := f.make(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := f.make(1)
+	want(t, "a new wallet, and tomorrow there is no room either", err, "too_many_keys_network")
+	f.cfg.MaxNetworkKeys = maxUnitKeys
+	f.aDayLater()
+	for range 2 {
+		if _, err := f.make(maxBatch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = f.make(maxBatch)
+	want(t, "a wallet with keys of its own to delete", err, "too_many_keys")
+}
+
+func TestARevokedUnitHasNoNetwork(t *testing.T) {
+	eachStore(t, func(t *testing.T, f *fixture) {
+		if err := f.Revoke(t.Context(), f.account.UnitID, ReasonOperator); err != nil {
+			t.Fatal(err)
+		}
+		if u, err := f.store.Unit(t.Context(), f.account.UnitID); err != nil || len(u.Network) != 0 {
+			t.Errorf("%x, %v", u.Network, err)
+		}
+	})
 }
 
 func TestAKeyThatTheDeviceDoesNotHave(t *testing.T) {

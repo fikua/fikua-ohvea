@@ -4,6 +4,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -57,6 +58,10 @@ type Config struct {
 	DSSCredentialPassword         string
 }
 
+// minPin is the shortest WSCD_PIN. The codes of the networks in the database come
+// from it, so somebody can try PINs without the token, and nothing stops them.
+const minPin = 32
+
 // Load reads configuration from environment variables, applying defaults
 // where unset.
 func Load() (Config, error) {
@@ -89,6 +94,9 @@ func Load() (Config, error) {
 	}
 	if cfg.DatabaseURL != "" && cfg.WSCDPin == "" {
 		return Config{}, errors.New("config: WALLET_PROVIDER_DB_URL is set but WSCD_PIN is not: the credential keys would be lost on restart")
+	}
+	if cfg.WSCDPin != "" && len(cfg.WSCDPin) < minPin {
+		return Config{}, fmt.Errorf("config: WSCD_PIN has less than %d characters: who has a copy of the database could find it", minPin)
 	}
 	var err error
 	if cfg.MaxKeys, err = strconv.Atoi(getenv("WALLET_PROVIDER_MAX_KEYS", "3000")); err != nil || cfg.MaxKeys < 1 {

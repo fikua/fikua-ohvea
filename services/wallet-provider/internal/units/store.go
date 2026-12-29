@@ -98,7 +98,8 @@ type Store interface {
 	// Seen writes the passkey counter and the time of the last use.
 	Seen(ctx context.Context, id string, passkey webauthn.Credential, at time.Time) error
 	// Revoke revokes the unit and its attestations, and destroys its keys, all
-	// or nothing. Revoking twice keeps the first reason.
+	// or nothing. It forgets the network too: a revoked unit has no more keys.
+	// Revoking twice keeps the first reason.
 	Revoke(ctx context.Context, id, reason string, at time.Time) error
 
 	// AddKeys keeps new keys of one unit, all or none: ErrRevoked for a revoked
@@ -196,7 +197,7 @@ func (m *Memory) Revoke(_ context.Context, id, reason string, at time.Time) erro
 		return ErrNotFound
 	}
 	if !u.Revoked() {
-		u.RevokedAt, u.RevokeReason = at, reason
+		u.RevokedAt, u.RevokeReason, u.Network = at, reason, nil
 		m.units[id] = u
 	}
 	for i := range m.attestations {

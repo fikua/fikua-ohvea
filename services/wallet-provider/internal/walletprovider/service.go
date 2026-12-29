@@ -122,6 +122,9 @@ type Service struct {
 	// yet. The device is of this process only, so this count is enough.
 	makingMu sync.Mutex
 	making   map[string]making
+
+	// seenMu makes a login wait while Reclaim checks and destroys one key.
+	seenMu sync.Mutex
 }
 
 // making is what one unit is making. Its New is of new units, as in units.Counts.
@@ -480,7 +483,10 @@ func (s *Service) FinishLogin(ctx context.Context, id string, answer []byte, exp
 	if err := valid(found); err != nil {
 		return Account{}, err
 	}
-	if err := s.store.Seen(ctx, found.ID, *passkey, s.now()); err != nil {
+	s.seenMu.Lock()
+	err = s.store.Seen(ctx, found.ID, *passkey, s.now())
+	s.seenMu.Unlock()
+	if err != nil {
 		return Account{}, err
 	}
 	return Account{Session: s.open(found.ID), UnitID: found.ID, ExpiresIn: int(sessionIdle.Seconds())}, nil
@@ -737,7 +743,9 @@ func (s *Service) reserve(ctx context.Context, u units.Unit, limits units.Limits
 	case !limits.Pass(counts, n):
 	case counts.All+n > limits.All:
 		return nil, refused("no_room", nil)
-	case counts.Unit+n <= limits.Unit && counts.Network+n > limits.Network:
+	case counts.Network+n > limits.Network && (isNew || counts.Unit+n <= limits.Unit):
+		// Not "tomorrow", and with room in the unit there is nothing to delete in it.
+		slog.WarnContext(ctx, "a network has no room for more credential keys", "error.type", "wscd.network_full", "keys.network", counts.Network, "limit", limits.Network)
 		return nil, refused("too_many_keys_network", nil)
 	case isNew:
 		return nil, refused("too_many_keys_today", nil)
@@ -800,26 +808,41 @@ func (s *Service) Reclaim(ctx context.Context) (int, error) {
 	}
 	n := 0
 	for id, keys := range byUnit {
-		// This takes minutes with many keys, and the person can come back meanwhile.
-		u, err := s.store.Unit(ctx, id)
-		if err != nil {
-			return n, err
-		}
-		if !u.LastSeen.Before(before) {
-			continue
-		}
-		var gone []string
-		for _, key := range keys {
-			if s.destroy(ctx, id, key.Sealed) {
-				gone = append(gone, key.ID)
-			}
-		}
+		gone, failed := s.reclaimUnit(ctx, keys, before)
 		if _, err := s.store.DeleteKeys(ctx, id, gone); err != nil {
-			return n, err
+			return n, errors.Join(failed, err)
 		}
-		n += len(gone)
+		if n += len(gone); failed != nil {
+			return n, failed
+		}
 	}
 	return n, nil
+}
+
+// reclaimUnit destroys keys of a unit in the device, and returns those that are
+// gone. This takes minutes with many keys, and the person can come back
+// meanwhile: the keys that are left are theirs.
+func (s *Service) reclaimUnit(ctx context.Context, keys []units.Key, before time.Time) (gone []string, err error) {
+	for _, key := range keys {
+		back, destroyed, err := s.reclaimKey(ctx, key, before)
+		if err != nil || back {
+			return gone, err
+		}
+		if destroyed {
+			gone = append(gone, key.ID)
+		}
+	}
+	return gone, nil
+}
+
+func (s *Service) reclaimKey(ctx context.Context, key units.Key, before time.Time) (back, destroyed bool, err error) {
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	u, err := s.store.Unit(ctx, key.UnitID)
+	if err != nil || !u.LastSeen.Before(before) {
+		return err == nil, false, err
+	}
+	return false, s.destroy(ctx, key.UnitID, key.Sealed), nil
 }
 
 // destroy ends keys in the device, and says whether it did. If the device fails

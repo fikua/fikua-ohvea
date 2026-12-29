@@ -45,12 +45,13 @@ A wallet unit is a random identifier, a passkey public key and its credential ke
 
 ## The network
 
-Anybody can activate a wallet, and the key store is small. So the wallets of one network, an IPv4 address or an IPv6 /48, have a limit together: 5 new ones in 24 hours, and 300 keys.
+Anybody can activate a wallet, and the key store is small. So the wallets of one network, an IPv4 address or an IPv6 /48, have a limit together: 5 new ones in 24 hours, and 300 keys. A connection with IPv4 and IPv6 counts as two networks. Some networks together can still fill the key store of 3000 keys, and five can fill the half that the new wallets have for one day.
 
 | What | Where | How long |
 |---|---|---|
 | The address of who activates a wallet | In memory, for the limit of new wallets | 24 hours, and 6 more at most |
-| A code of that network: HMAC-SHA256, with a key that comes from the PIN of the token | In the database, with the wallet unit, for the limit of keys | As the unit |
+| A code of that network: HMAC-SHA256, with a key that comes from the PIN of the token | In the database, with the wallet unit, for the limit of keys | Until the wallet is revoked. The record of a wallet has no other end |
 | The address of each request | In the access log of the reverse proxy, on the server. The log platform gets it without the address | Until the log turns: 150 MB |
+| The address of who looks like an attacker | In the database of CrowdSec, which reads that log | As CrowdSec keeps its alerts |
 
-The code tells that two wallets were activated from the same network. The address does not come out of it without the PIN, so the PIN has to be long and random.
+The code tells that two wallets were activated from the same network. The address does not come out of it without the PIN, so the PIN has 32 characters at least, and has to be random.

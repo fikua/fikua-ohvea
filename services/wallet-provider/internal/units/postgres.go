@@ -121,7 +121,7 @@ func (p *Postgres) Seen(ctx context.Context, id string, passkey webauthn.Credent
 // being added at the same time waits and sees it revoked.
 func (p *Postgres) Revoke(ctx context.Context, id, reason string, at time.Time) error {
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE units SET revoked_at = coalesce(revoked_at, $2),
+		tag, err := tx.Exec(ctx, `UPDATE units SET network = '', revoked_at = coalesce(revoked_at, $2),
 			revoke_reason = CASE WHEN revoked_at IS NULL THEN $3 ELSE revoke_reason END WHERE id = $1`, id, at, reason)
 		if err != nil {
 			return err

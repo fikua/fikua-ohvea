@@ -16,15 +16,17 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestADeploymentKeepsItsState(t *testing.T) {
+	const pin = "0123456789abcdef0123456789abcdef"
 	for _, tc := range []struct {
 		db, pin, local string
 		ok             bool
 	}{
 		{"", "", "", false},
-		{"", "1234", "", false},
+		{"", pin, "", false},
 		{"postgres://db", "", "", false},
 		{"postgres://db", "", "1", false},
-		{"postgres://db", "1234", "", true},
+		{"postgres://db", pin, "", true},
+		{"postgres://db", pin[1:], "", false},
 		{"", "", "1", true},
 	} {
 		t.Setenv("WALLET_PROVIDER_DB_URL", tc.db)
