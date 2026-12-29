@@ -85,12 +85,26 @@ func (e EntityDef) Trusted() bool {
 // change what others validated already (TS 119 612, 5.5.5; TS 119 602, table H.3).
 type StatusDates map[string]time.Time
 
-func statusKey(e EntityDef, c StatusChange) string {
-	id := e.OrganizationIdentifier
-	if id == "" {
-		id = e.Name
-	}
+func statusKey(id string, c StatusChange) string {
 	return id + " " + c.Status + " " + c.Since.UTC().Format(time.RFC3339)
+}
+
+// statusIDs name each entity in the keys: its identifier, or its name when it has
+// none. A withdrawn entity that is notified again is another entry with the same
+// identifier, after the first one: it gets a number.
+func statusIDs(entities []EntityDef) []string {
+	ids, seen := make([]string, len(entities)), map[string]int{}
+	for i, e := range entities {
+		id := e.OrganizationIdentifier
+		if id == "" {
+			id = e.Name
+		}
+		if ids[i] = id; seen[id] > 0 {
+			ids[i] = fmt.Sprintf("%s #%d", id, seen[id]+1)
+		}
+		seen[id]++
+	}
+	return ids
 }
 
 // Next returns d with the changes of entities that no version has: the version
@@ -100,10 +114,19 @@ func statusKey(e EntityDef, c StatusChange) string {
 // It fails when a change of d is not in entities: someone deleted or edited a
 // line. What a list published stays, so the list waits for the right definition.
 func (d StatusDates) Next(entities []EntityDef, now time.Time, first bool) (StatusDates, error) {
-	next := StatusDates{}
-	for _, e := range entities {
+	next, known := StatusDates{}, map[string]bool{}
+	ids := statusIDs(entities)
+	for i, e := range entities {
 		for _, c := range e.StatusChanges {
-			at, ok := d[statusKey(e, c)]
+			key, byName := statusKey(ids[i], c), statusKey(e.Name, c)
+			at, ok := d[key]
+			// The entity had no identifier when a list published the change.
+			if before, was := d[byName]; was && !known[byName] && !slices.Contains(ids, e.Name) {
+				known[byName] = true
+				if !ok || before.Before(at) {
+					at, ok = before, true
+				}
+			}
 			switch {
 			case ok:
 			case first:
@@ -111,12 +134,12 @@ func (d StatusDates) Next(entities []EntityDef, now time.Time, first bool) (Stat
 			default:
 				at = now
 			}
-			next[statusKey(e, c)] = at
+			next[key], known[key] = at, true
 		}
 	}
 	for key := range d {
-		if _, ok := next[key]; !ok {
-			return nil, fmt.Errorf("model: the published change of status %q is not in the definition: put its line back as it was, and correct it with another line", key)
+		if !known[key] {
+			return nil, fmt.Errorf("model: the published change of status %q is not in the definition: put its line back as it was, under the same entity, and correct it with another line", key)
 		}
 	}
 	return next, nil
@@ -124,11 +147,11 @@ func (d StatusDates) Next(entities []EntityDef, now time.Time, first bool) (Stat
 
 // Apply returns entities with the dates of d.
 func (d StatusDates) Apply(entities []EntityDef) []EntityDef {
-	out := slices.Clone(entities)
+	out, ids := slices.Clone(entities), statusIDs(entities)
 	for i, e := range out {
 		out[i].StatusChanges = slices.Clone(e.StatusChanges)
 		for j, c := range e.StatusChanges {
-			if at, ok := d[statusKey(e, c)]; ok {
+			if at, ok := d[statusKey(ids[i], c)]; ok {
 				out[i].StatusChanges[j].Since = at
 			}
 		}

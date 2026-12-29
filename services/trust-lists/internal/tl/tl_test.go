@@ -10,6 +10,7 @@ import (
 	"encoding/asn1"
 	"math/big"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -222,5 +223,26 @@ func TestTheFirstVersionKeepsTheDates(t *testing.T) {
 	p.National.Providers[0].StatusChanges = []model.StatusChange{{Status: model.StatusSuspended, Since: since, Reason: "breach"}}
 	if got := starts(t, latest(t, p, "tl-es")); len(got) != 2 || got[0] != since.Format(time.RFC3339) {
 		t.Errorf("%v", got)
+	}
+}
+
+// A program that did not keep the dates wrote a version (a rollback).
+func TestTheDatesStayAfterARollback(t *testing.T) {
+	p := publisher(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	p.Now = func() time.Time { return now }
+	latest(t, p, "tl-es")
+	now = now.Add(48 * time.Hour)
+	e := &p.National.Providers[0]
+	e.StatusChanges = []model.StatusChange{{Status: model.StatusSuspended, Since: now.Add(-24 * time.Hour), Reason: "test"}}
+	v := latest(t, p, "tl-es")
+	published := starts(t, v)
+	v.Sequence, v.StatusDates = v.Sequence+1, nil
+	if err := p.Store.Add(t.Context(), v); err != nil {
+		t.Fatal(err)
+	}
+	now = now.AddDate(0, 5, 10)
+	if after := latest(t, p, "tl-es"); after.Sequence != v.Sequence+1 || !slices.Equal(starts(t, after), published) {
+		t.Errorf("version %d: %v, and it was %v", after.Sequence, starts(t, after), published)
 	}
 }
