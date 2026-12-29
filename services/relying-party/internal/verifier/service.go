@@ -355,27 +355,35 @@ func (s *Service) HandleResponse(ctx context.Context, req ResponseRequest) (Resu
 		v = found
 	}
 
-	if v.Status == "verified" || v.Status == "failed" {
-		// One Authorization Request, one response. A second one must not
-		// replace the outcome already recorded (OIDF
-		// oid4vp-1final-verifier-replay-response).
-		return errorResult("invalid_request", "This session already received a response"), session.VerificationSession{}, nil
+	// One Authorization Request, one response. A second one must not replace
+	// the outcome already recorded (OIDF
+	// oid4vp-1final-verifier-replay-response).
+	alreadyAnswered := errorResult("invalid_request", "This session already received a response")
+	if v.HasOutcome() {
+		return alreadyAnswered, session.VerificationSession{}, nil
 	}
 
 	vpTokens := allVPTokens(parseVPToken(rawVPToken), v.DCQLQuery)
 	claims, holderKeys, err := s.verifyPresentations(ctx, v, vpTokens)
 	if err != nil {
-		s.sessions.UpdateVerificationResult(v.SessionID, "failed", nil, "", err.Error())
+		if !s.sessions.UpdateVerificationResult(v.SessionID, "failed", nil, "", err.Error()) {
+			return alreadyAnswered, session.VerificationSession{}, nil
+		}
 		return errorResult("invalid_presentation", err.Error()), v, nil
 	}
 
 	subjectID, err := subjectIDFromHolderKeys(holderKeys)
 	if err != nil {
-		s.sessions.UpdateVerificationResult(v.SessionID, "failed", nil, "", err.Error())
+		if !s.sessions.UpdateVerificationResult(v.SessionID, "failed", nil, "", err.Error()) {
+			return alreadyAnswered, session.VerificationSession{}, nil
+		}
 		return errorResult("invalid_presentation", err.Error()), v, nil
 	}
 
-	s.sessions.UpdateVerificationResult(v.SessionID, "verified", claims, subjectID, "")
+	// Two responses at the same time both arrive here: the first one counts.
+	if !s.sessions.UpdateVerificationResult(v.SessionID, "verified", claims, subjectID, "") {
+		return alreadyAnswered, session.VerificationSession{}, nil
+	}
 	return successResult(mergeClaims(claims)), v, nil
 }
 
