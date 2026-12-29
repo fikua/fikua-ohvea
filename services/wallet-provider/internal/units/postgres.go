@@ -45,13 +45,13 @@ func (p *Postgres) Close() { p.pool.Close() }
 // Ping checks the connection, for the health check.
 func (p *Postgres) Ping(ctx context.Context) error { return p.pool.Ping(ctx) }
 
-const unitColumns = `id, handle, passkey, code_hash, created_at, last_seen, revoked_at, revoke_reason`
+const unitColumns = `id, handle, passkey, code_hash, created_at, last_seen, revoked_at, revoke_reason, network`
 
 func scanUnit(row pgx.CollectableRow) (Unit, error) {
 	var u Unit
 	var passkey []byte
 	var revoked *time.Time
-	if err := row.Scan(&u.ID, &u.Handle, &passkey, &u.CodeHash, &u.CreatedAt, &u.LastSeen, &revoked, &u.RevokeReason); err != nil {
+	if err := row.Scan(&u.ID, &u.Handle, &passkey, &u.CodeHash, &u.CreatedAt, &u.LastSeen, &revoked, &u.RevokeReason, &u.Network); err != nil {
 		return Unit{}, err
 	}
 	if revoked != nil {
@@ -78,8 +78,8 @@ func (p *Postgres) CreateUnit(ctx context.Context, u Unit) error {
 	if err != nil {
 		return err
 	}
-	_, err = p.pool.Exec(ctx, `INSERT INTO units (id, handle, passkey, code_hash, created_at, last_seen) VALUES ($1,$2,$3,$4,$5,$6)`,
-		u.ID, u.Handle, passkey, u.CodeHash, u.CreatedAt, u.LastSeen)
+	_, err = p.pool.Exec(ctx, `INSERT INTO units (id, handle, passkey, code_hash, created_at, last_seen, network) VALUES ($1,$2,$3,$4,$5,$6,coalesce($7::bytea, ''))`,
+		u.ID, u.Handle, passkey, u.CodeHash, u.CreatedAt, u.LastSeen, u.Network)
 	return err
 }
 
@@ -176,8 +176,9 @@ func count(ctx context.Context, db interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }, unitID string, since time.Time) (Counts, error) {
 	var c Counts
-	err := db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE k.unit_id = $1), count(*), count(*) FILTER (WHERE u.created_at > $2)
-		FROM unit_keys k JOIN units u ON u.id = k.unit_id`, unitID, since).Scan(&c.Unit, &c.All, &c.New)
+	err := db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE k.unit_id = $1), count(*), count(*) FILTER (WHERE u.created_at > $2),
+		count(*) FILTER (WHERE u.network <> '' AND u.network = (SELECT network FROM units WHERE id = $1))
+		FROM unit_keys k JOIN units u ON u.id = k.unit_id`, unitID, since).Scan(&c.Unit, &c.All, &c.New, &c.Network)
 	return c, err
 }
 
@@ -233,10 +234,9 @@ func (p *Postgres) DeleteKeys(ctx context.Context, unitID string, ids []string) 
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Key])
 }
 
-// ReclaimKeys implements Store.
-func (p *Postgres) ReclaimKeys(ctx context.Context, before time.Time) ([]Key, error) {
-	rows, err := p.pool.Query(ctx, `DELETE FROM unit_keys k USING units u WHERE u.id = k.unit_id AND u.last_seen < $1
-		RETURNING k.id, k.unit_id, k.sealed`, before)
+// UnusedKeys implements Store.
+func (p *Postgres) UnusedKeys(ctx context.Context, before time.Time) ([]Key, error) {
+	rows, err := p.pool.Query(ctx, `SELECT k.id, k.unit_id, k.sealed FROM unit_keys k JOIN units u ON u.id = k.unit_id WHERE u.last_seen < $1`, before)
 	if err != nil {
 		return nil, err
 	}

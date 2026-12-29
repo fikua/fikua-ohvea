@@ -54,26 +54,30 @@ func main() {
 	if err != nil {
 		telemetry.Fatal("wallet provider not started", "startup.service", err)
 	}
-	go reclaim(context.Background(), service)
+	handler := start(context.Background(), cfg, service, checks)
+	slog.Info("listening", "addr", cfg.Addr, "iss", cfg.BaseURL, "wallet", cfg.WalletURL)
+	if err := http.ListenAndServe(cfg.Addr, handler); err != nil {
+		telemetry.Fatal("server stopped", "server.stopped", err)
+	}
+}
+
+// start begins the work in the background, until ctx ends, and returns the API.
+func start(ctx context.Context, cfg config.Config, service *walletprovider.Service, checks map[string]health.Check) http.Handler {
+	go reclaim(ctx, service)
 	guard := operatorauth.Closed
 	if cfg.Operators.Issuer != "" {
 		cfg.Operators.HTTPClient = telemetry.HTTPClient(10 * time.Second)
 		guard = operatorauth.New(cfg.Operators).Wrap
 	}
-
 	mux := http.NewServeMux()
 	httpapi.NewHandler(service, guard, checks).Routes(mux)
-
-	slog.Info("listening", "addr", cfg.Addr, "iss", cfg.BaseURL, "wallet", cfg.WalletURL)
-	if err := http.ListenAndServe(cfg.Addr, telemetry.HTTPHandler(httpapi.WithCORS(mux, cfg.WalletURL))); err != nil {
-		telemetry.Fatal("server stopped", "server.stopped", err)
-	}
+	return telemetry.HTTPHandler(httpapi.WithCORS(mux, cfg.WalletURL))
 }
 
 func serviceConfig(cfg config.Config) walletprovider.Config {
 	return walletprovider.Config{
 		BaseURL: cfg.BaseURL, WalletURL: cfg.WalletURL, WalletName: cfg.WalletName, RefusedVersions: cfg.RefusedVersions,
-		MaxKeys: cfg.MaxKeys, MaxNewUnits: cfg.MaxNewUnits,
+		MaxKeys: cfg.MaxKeys, MaxNewUnits: cfg.MaxNewUnits, MaxNetworkKeys: cfg.MaxNetworkKeys, Secret: cfg.WSCDPin,
 	}
 }
 
@@ -85,7 +89,11 @@ func reclaim(ctx context.Context, service *walletprovider.Service) {
 		} else if n > 0 {
 			slog.Info("keys of unused wallets destroyed", "keys", n)
 		}
-		time.Sleep(6 * time.Hour)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(6 * time.Hour):
+		}
 	}
 }
 

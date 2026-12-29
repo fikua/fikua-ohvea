@@ -33,8 +33,9 @@ type countingDevice struct {
 	mu   sync.Mutex
 	keys map[string]string // sealed key: unit
 	most int               // that were in it at the same time
-	// during runs before each new key.
-	during func()
+	// during runs before each new key, and leaving before each key that ends.
+	during, leaving func()
+	broken          bool // it destroys nothing
 }
 
 func (d *countingDevice) Create(owner string) (*ecdsa.PublicKey, []byte, error) {
@@ -49,7 +50,23 @@ func (d *countingDevice) Create(owner string) (*ecdsa.PublicKey, []byte, error) 
 	return public, sealed, err
 }
 
+func (d *countingDevice) Sign(owner string, sealed, digest []byte) ([]byte, error) {
+	d.mu.Lock()
+	_, ok := d.keys[string(sealed)]
+	d.mu.Unlock()
+	if !ok {
+		return nil, wscd.ErrNoKey
+	}
+	return d.Device.Sign(owner, sealed, digest)
+}
+
 func (d *countingDevice) Destroy(owner string, sealed []byte) error {
+	if d.leaving != nil {
+		d.leaving()
+	}
+	if d.broken {
+		return errors.New("the device fails")
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for key, unit := range d.keys {
@@ -102,7 +119,7 @@ func newFixture(t *testing.T, store units.Store) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, device: &countingDevice{Device: software, keys: map[string]string{}}, clock: time.Now(), passkey: passkeytest.New(walletURL, "wallet.example")}
-	if f.Service, err = NewService(Config{BaseURL: "https://wp.example", WalletURL: walletURL, WalletName: "W", MaxKeys: 1 << 30, MaxNewUnits: 100}, key, store, f.device); err != nil {
+	if f.Service, err = NewService(Config{BaseURL: "https://wp.example", WalletURL: walletURL, WalletName: "W", MaxKeys: 1 << 30, MaxNewUnits: 100, MaxNetworkKeys: 1 << 30}, key, store, f.device); err != nil {
 		t.Fatal(err)
 	}
 	f.now = func() time.Time { return f.clock }
@@ -483,6 +500,29 @@ func TestThePasskeyOfAnotherWallet(t *testing.T) {
 	}
 	want(t, "another unit, that is revoked", login(other.UnitID), "another_wallet")
 	want(t, "the own unit, that is revoked", login(f.account.UnitID), "wallet_revoked")
+	// There is nothing to go back to: the browser can delete the revoked wallet.
+	f.passkey = passkeytest.New(walletURL, "wallet.example")
+	f.passkey.Create(raw(must(f.BeginAccount("net")).Options))
+	want(t, "a passkey of nobody, in a browser with a revoked wallet", login(f.account.UnitID), "wallet_revoked")
+	third := passkeytest.New(walletURL, "wallet.example")
+	f.newUnit("net", third)
+	f.passkey = third
+	want(t, "the passkey of another wallet, in a browser with a revoked one", login(f.account.UnitID), "wallet_revoked")
+	// The database fails: this is not an answer about the wallet.
+	f.passkey = passkeytest.New(walletURL, "wallet.example")
+	f.passkey.Create(raw(must(f.BeginAccount("net")).Options))
+	f.Service.store = noUnits{f.store}
+	var refusal *RequestError
+	if err := login(other.UnitID); err == nil || errors.As(err, &refusal) {
+		t.Errorf("without a database: %v", err)
+	}
+}
+
+// noUnits is a database that fails when it reads a unit.
+type noUnits struct{ units.Store }
+
+func (noUnits) Unit(context.Context, string) (units.Unit, error) {
+	return units.Unit{}, errors.New("connection lost")
 }
 
 func must(c Ceremony, err error) Ceremony {
@@ -534,7 +574,10 @@ func TestANetworkActivatesOnlySomeWallets(t *testing.T) {
 	f.newUnit("another network", passkeytest.New(walletURL, "wallet.example"))
 	f.clock = f.clock.Add(newUnit + time.Second)
 	f.newUnit("net", passkeytest.New(walletURL, "wallet.example"))
-	if len(f.activated) != 1 {
+	if _, err := f.Reclaim(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.activated) != 1 || len(f.activated["net"]) != 1 {
 		t.Errorf("it keeps old addresses: %v", f.activated)
 	}
 }
@@ -592,8 +635,175 @@ func TestOnlyTheNewKeysCountAsNew(t *testing.T) {
 		if _, err := f.CreateKeys(t.Context(), young.Session, KeysRequest{Count: 2, Nonce: "n"}); err != nil {
 			t.Fatal(err)
 		}
-		if n, err := f.store.CountKeys(t.Context(), young.UnitID, f.clock.Add(-newUnit)); err != nil || n != (units.Counts{Unit: 2, All: 5, New: 2}) {
+		if n, err := f.store.CountKeys(t.Context(), young.UnitID, f.clock.Add(-newUnit)); err != nil || n != (units.Counts{Unit: 2, All: 5, New: 2, Network: 5}) {
 			t.Errorf("%+v, %v", n, err)
 		}
 	})
+}
+
+// The device destroys a part of the keys and the process ends: the next time
+// finds the others, and those that the device did not destroy.
+func TestReclaimGoesOnAfterAFailure(t *testing.T) {
+	eachStore(t, func(t *testing.T, f *fixture) {
+		if _, err := f.make(3); err != nil {
+			t.Fatal(err)
+		}
+		f.clock = f.clock.Add(unusedKeys + time.Minute)
+		f.device.broken = true
+		if n, err := f.Reclaim(t.Context()); n != 0 || err != nil {
+			t.Errorf("%d, %v", n, err)
+		}
+		f.device.broken = false
+		store := f.store
+		f.Service.store = noDeletes{store}
+		if _, err := f.Reclaim(t.Context()); err == nil || len(f.device.keys) != 0 {
+			t.Errorf("%v, %d in the device", err, len(f.device.keys))
+		}
+		f.Service.store = store
+		if c, err := store.CountKeys(t.Context(), f.account.UnitID, time.Time{}); err != nil || c.All != 3 {
+			t.Errorf("the store forgot keys: %+v, %v", c, err)
+		}
+		if n, err := f.Reclaim(t.Context()); n != 3 || err != nil {
+			t.Errorf("%d, %v", n, err)
+		}
+		if c, err := store.CountKeys(t.Context(), f.account.UnitID, time.Time{}); err != nil || c.All != 0 {
+			t.Errorf("%+v, %v", c, err)
+		}
+	})
+}
+
+// noDeletes is a database that fails when it deletes.
+type noDeletes struct{ units.Store }
+
+func (noDeletes) DeleteKeys(context.Context, string, []string) ([]units.Key, error) {
+	return nil, errors.New("connection lost")
+}
+
+// The keys of one wallet go, and meanwhile the person of the other one comes back.
+func TestReclaimLeavesWhoComesBack(t *testing.T) {
+	f := newFixture(t, units.NewMemory())
+	second := f.newUnit("net", passkeytest.New(walletURL, "wallet.example"))
+	for _, a := range []Account{f.account, second} {
+		if _, err := f.CreateKeys(t.Context(), a.Session, KeysRequest{Count: 1, Nonce: "n"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.clock = f.clock.Add(unusedKeys + time.Minute)
+	f.device.leaving = func() {
+		f.device.leaving = nil
+		for _, id := range []string{f.account.UnitID, second.UnitID} {
+			u, _ := f.store.Unit(t.Context(), id)
+			_ = f.store.Seen(t.Context(), id, u.Passkey, f.clock)
+		}
+	}
+	if n, err := f.Reclaim(t.Context()); n != 1 || err != nil || len(f.device.keys) != 1 {
+		t.Errorf("%d, %v, %d in the device", n, err, len(f.device.keys))
+	}
+}
+
+func TestAKeyThatTheDeviceDoesNotHave(t *testing.T) {
+	f := newFixture(t, units.NewMemory())
+	keys, err := f.make(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(f.device.keys)
+	want(t, "signature", f.sign(keys.Keys[0].ID), "key_unknown")
+}
+
+// Many days, many wallets: one network does not take the room of the others.
+func TestTheKeysOfANetworkHaveALimit(t *testing.T) {
+	eachStore(t, func(t *testing.T, f *fixture) {
+		f.cfg.MaxKeys, f.cfg.MaxNewUnits, f.cfg.MaxNetworkKeys = 3000, 5, 300
+		type wallet struct {
+			passkey *passkeytest.Passkey
+			unit    string
+		}
+		var wallets []wallet
+		total := 0
+		for range 6 {
+			f.clock = f.clock.Add(newUnit + time.Minute)
+			for range 5 {
+				passkey := passkeytest.New(walletURL, "wallet.example")
+				wallets = append(wallets, wallet{passkey, f.newUnit("greedy", passkey).UnitID})
+			}
+			for _, w := range wallets {
+				begun := must(f.BeginLogin())
+				account, err := f.FinishLogin(t.Context(), begun.ID, w.passkey.Get(raw(begun.Options)), w.unit)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for {
+					keys, err := f.CreateKeys(t.Context(), account.Session, KeysRequest{Count: 20, Nonce: "n"})
+					if total += len(keys.Keys); err != nil {
+						break
+					}
+				}
+			}
+		}
+		if total != 300 {
+			t.Errorf("one network has %d keys", total)
+		}
+		f.clock = f.clock.Add(newUnit + time.Minute)
+		young := f.newUnit("greedy", passkeytest.New(walletURL, "wallet.example"))
+		_, err := f.CreateKeys(t.Context(), young.Session, KeysRequest{Count: 1, Nonce: "n"})
+		want(t, "one more", err, "too_many_keys_network")
+		other := f.newUnit("another", passkeytest.New(walletURL, "wallet.example"))
+		_, err = f.CreateKeys(t.Context(), other.Session, KeysRequest{Count: 1, Nonce: "n"})
+		want(t, "another network", err, "")
+		c, err := f.store.CountKeys(t.Context(), young.UnitID, f.clock)
+		if err != nil || c.Network != 300 || c.All != 301 {
+			t.Errorf("%+v, %v", c, err)
+		}
+		if err := f.store.AddKeys(t.Context(), young.UnitID, []units.Key{{ID: random(8), UnitID: young.UnitID, Sealed: []byte("x")}},
+			units.Limits{Unit: 99, All: 9999, Network: 300}); !errors.Is(err, units.ErrFull) {
+			t.Errorf("the store: %v", err)
+		}
+	})
+}
+
+func TestTheLimitOfANetworkHoldsAtTheSameTime(t *testing.T) {
+	eachStore(t, func(t *testing.T, f *fixture) {
+		f.cfg.MaxNetworkKeys = 40
+		if got := f.parallel(f.newUnits(6), 5); got > 40 || got < 20 || f.device.most > 40 {
+			t.Errorf("%d keys, and the device had %d", got, f.device.most)
+		}
+	})
+}
+
+// Units of before the codes of the networks are not one network.
+func TestAUnitWithoutNetwork(t *testing.T) {
+	eachStore(t, func(t *testing.T, f *fixture) {
+		for i := range 2 {
+			u := units.Unit{ID: random(8), Handle: []byte(random(8)), CodeHash: []byte(random(8)), CreatedAt: f.clock, LastSeen: f.clock}
+			if err := f.store.CreateUnit(t.Context(), u); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.AddKeys(t.Context(), u.ID, []units.Key{{ID: random(8), UnitID: u.ID, Sealed: []byte("x")}}, units.Limits{Unit: 9, All: 9, Network: 1}); err != nil {
+				t.Errorf("%d: %v", i, err)
+			}
+		}
+	})
+}
+
+func TestTheCodeOfANetwork(t *testing.T) {
+	f := newFixture(t, units.NewMemory())
+	code := func(secret, address string) string {
+		cfg := f.cfg
+		cfg.Secret = secret
+		s, err := NewService(cfg, f.key, f.store, f.device)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(s.network(address))
+	}
+	if code("a", "x") != code("a", "x") {
+		t.Error("a restart changes the codes")
+	}
+	if code("a", "x") == code("a", "y") || code("a", "x") == code("b", "x") || code("", "x") == code("", "x") {
+		t.Error("two codes are the same")
+	}
+	if u, err := f.store.Unit(t.Context(), f.account.UnitID); err != nil || string(u.Network) != string(f.network("net")) {
+		t.Errorf("%x, %v", u.Network, err)
+	}
 }

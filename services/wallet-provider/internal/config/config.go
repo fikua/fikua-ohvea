@@ -30,8 +30,9 @@ type Config struct {
 	// MaxKeys is the number of credential keys of all the units together: the
 	// token keeps all of them in memory.
 	MaxKeys int
-	// MaxNewUnits is the number of wallets that one address can activate in a day.
-	MaxNewUnits int
+	// MaxNewUnits is the number of wallets that one network can activate in a day,
+	// and MaxNetworkKeys the number of credential keys of all of its wallets.
+	MaxNewUnits, MaxNetworkKeys int
 	// DatabaseURL keeps the wallet units.
 	DatabaseURL string
 	// WSCDPin opens the token that has the credential keys. It is a secret.
@@ -95,6 +96,9 @@ func Load() (Config, error) {
 	}
 	if cfg.MaxNewUnits, err = strconv.Atoi(getenv("WALLET_PROVIDER_MAX_NEW_WALLETS", "5")); err != nil || cfg.MaxNewUnits < 1 {
 		return Config{}, errors.New("config: WALLET_PROVIDER_MAX_NEW_WALLETS is not a number")
+	}
+	if cfg.MaxNetworkKeys, err = strconv.Atoi(getenv("WALLET_PROVIDER_MAX_NETWORK_KEYS", "300")); err != nil || cfg.MaxNetworkKeys < 1 {
+		return Config{}, errors.New("config: WALLET_PROVIDER_MAX_NETWORK_KEYS is not a number")
 	}
 	return cfg, nil
 }

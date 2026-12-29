@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS units (
     revoked_at    timestamptz,
     revoke_reason text NOT NULL DEFAULT ''
 );
+-- A code of the network that activated the unit, not its address (Service.network).
+ALTER TABLE units ADD COLUMN IF NOT EXISTS network bytea NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS unit_keys (
     id      text PRIMARY KEY,
     unit_id text NOT NULL REFERENCES units (id) ON DELETE CASCADE,

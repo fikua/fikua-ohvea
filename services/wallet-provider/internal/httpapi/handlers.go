@@ -152,10 +152,11 @@ func bearer(r *http.Request) string {
 	return token
 }
 
-// network is who calls, to limit the new wallets: an IPv4 address, or the /56 of
-// an IPv6 one, which is what a home gets. Cloudflare writes the header and
-// replaces that of the client. The service has no other way in. Without the
-// header, everybody behind the proxy is one network.
+// network is who calls, to limit its wallets: an IPv4 address, or the /48 of an
+// IPv6 one, which is the most that one customer gets. Cloudflare writes the
+// header and replaces that of the client: nobody can choose it from the
+// internet, only another container of the platform. Without the header,
+// everybody behind the proxy is one network.
 func network(r *http.Request) string {
 	raw := r.Header.Get("Cf-Connecting-Ip")
 	if raw == "" {
@@ -168,7 +169,7 @@ func network(r *http.Request) string {
 	if address = address.Unmap().WithZone(""); address.Is4() {
 		return address.String()
 	}
-	prefix, _ := address.Prefix(56) // an IPv6 address always has it
+	prefix, _ := address.Prefix(48) // an IPv6 address always has it
 	return prefix.String()
 }
 

@@ -3,6 +3,7 @@ package token
 import (
 	"crypto/ecdsa"
 	"crypto/sha256"
+	"errors"
 	"math/big"
 	"os"
 	"os/exec"
@@ -125,8 +126,8 @@ func TestDevice(t *testing.T) {
 	if err := d.Destroy("unit-a", id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Sign("unit-a", id, digest[:]); err == nil {
-		t.Error("a destroyed key signs")
+	if _, err := d.Sign("unit-a", id, digest[:]); !errors.Is(err, wscd.ErrNoKey) {
+		t.Errorf("a destroyed key: %v", err)
 	}
 	if _, err := d.Sign("unit-a", second, digest[:]); err != nil {
 		t.Error("the other key of the unit is lost")

@@ -18,6 +18,8 @@ import (
 	"sync"
 
 	"github.com/miekg/pkcs11"
+
+	"github.com/fikua/fikua-ohvea/services/wallet-provider/internal/wscd"
 )
 
 const (
@@ -165,7 +167,7 @@ func (d *Device) Sign(owner string, sealed, digest []byte) ([]byte, error) {
 	defer d.mu.Unlock()
 	key, ok := d.handles[owner][string(sealed)]
 	if !ok {
-		return nil, errors.New("wscd: the unit has no such key")
+		return nil, wscd.ErrNoKey
 	}
 	if err := d.ctx.SignInit(d.session, []*pkcs11.Mechanism{pkcs11.NewMechanism(pkcs11.CKM_ECDSA, nil)}, key); err != nil {
 		return nil, fmt.Errorf("wscd: sign: %w", err)

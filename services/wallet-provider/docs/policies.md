@@ -41,4 +41,16 @@ Not collected: name, address or e-mail of the person; issuers and verifiers they
 
 ## Data of the person
 
-A wallet unit is a random identifier, a passkey public key and its credential keys, in a SoftHSM2 token. A unit has at most 200 keys. When nobody opens the wallet for 90 days, its keys are destroyed: the wallet stays, and the person asks for the credentials again. The network address of a new wallet counts for 24 hours in memory, to limit how many it activates, and is not written anywhere. The provider does not know who the person is. To sign, the wallet sends only a SHA-256 digest: the provider learns when a key is used, not for which verifier nor with which data.
+A wallet unit is a random identifier, a passkey public key and its credential keys, in a SoftHSM2 token. A unit has at most 200 keys. When nobody opens the wallet for 90 days, its keys are destroyed: the wallet stays, and the person asks for the credentials again. The provider does not know who the person is. To sign, the wallet sends only a SHA-256 digest: the provider learns when a key is used, not for which verifier nor with which data.
+
+## The network
+
+Anybody can activate a wallet, and the key store is small. So the wallets of one network, an IPv4 address or an IPv6 /48, have a limit together: 5 new ones in 24 hours, and 300 keys.
+
+| What | Where | How long |
+|---|---|---|
+| The address of who activates a wallet | In memory, for the limit of new wallets | 24 hours, and 6 more at most |
+| A code of that network: HMAC-SHA256, with a key that comes from the PIN of the token | In the database, with the wallet unit, for the limit of keys | As the unit |
+| The address of each request | In the access log of the reverse proxy, on the server. The log platform gets it without the address | Until the log turns: 150 MB |
+
+The code tells that two wallets were activated from the same network. The address does not come out of it without the PIN, so the PIN has to be long and random.

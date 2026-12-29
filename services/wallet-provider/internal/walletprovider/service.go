@@ -7,6 +7,8 @@ package walletprovider
 import (
 	"context"
 	"crypto"
+	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -66,7 +68,7 @@ const (
 	maxUnitKeys = 200
 	// Anybody can activate a wallet, so in its first day it gets less, and all
 	// the new ones together get half of the device. Age is not a proof of use:
-	// the limits of wallets for each address and of unused keys do the rest.
+	// the limits of each network and of unused keys do the rest.
 	newUnit        = 24 * time.Hour
 	maxNewUnitKeys = 60
 	// unusedKeys is how long the device keeps the keys of a wallet that nobody
@@ -87,8 +89,14 @@ type Config struct {
 	RefusedVersions []string
 	// MaxKeys is the number of keys of all the units together.
 	MaxKeys int
-	// MaxNewUnits is the number of units that one address can activate in newUnit.
+	// MaxNewUnits is the number of units that one network can activate in newUnit.
 	MaxNewUnits int
+	// MaxNetworkKeys is the number of keys of all the units that one network
+	// activated.
+	MaxNetworkKeys int
+	// Secret makes the codes of the networks. With another one, the units of
+	// before count apart. Empty: a new one for each process.
+	Secret string
 }
 
 // Service is the wallet provider.
@@ -99,6 +107,8 @@ type Service struct {
 	device   wscd.Device
 	webauthn *webauthn.WebAuthn
 	now      func() time.Time
+	// networkKey makes the codes of the networks.
+	networkKey []byte
 
 	mu         sync.Mutex
 	ceremonies map[string]ceremony
@@ -111,7 +121,13 @@ type Service struct {
 	// making are the keys that are being made now, which the store does not have
 	// yet. The device is of this process only, so this count is enough.
 	makingMu sync.Mutex
-	making   map[string]units.Counts
+	making   map[string]making
+}
+
+// making is what one unit is making. Its New is of new units, as in units.Counts.
+type making struct {
+	units.Counts
+	network string
 }
 
 // ceremony is a passkey operation that waits for the answer of the person.
@@ -152,12 +168,23 @@ func NewService(cfg Config, key *SigningKey, store units.Store, device wscd.Devi
 	if cfg.MaxNewUnits < 1 {
 		return nil, errors.New("walletprovider: no limit of new wallets")
 	}
+	if cfg.MaxNetworkKeys < 1 {
+		return nil, errors.New("walletprovider: no limit of keys for each network")
+	}
+	secret := cfg.Secret
+	if secret == "" {
+		secret = random(32)
+	}
+	networkKey, err := hkdf.Key(sha256.New, []byte(secret), nil, "fikua-ohvea wallet network", sha256.Size)
+	if err != nil {
+		return nil, err
+	}
 	w, err := webauthn.New(&webauthn.Config{RPID: host, RPDisplayName: "Fikua Ohvea Wallet", RPOrigins: []string{cfg.WalletURL}})
 	if err != nil {
 		return nil, err
 	}
-	return &Service{cfg: cfg, key: key, store: store, device: device, webauthn: w, now: time.Now,
-		ceremonies: map[string]ceremony{}, sessions: map[string]session{}, lists: map[string]signedList{}, making: map[string]units.Counts{}, activated: map[string][]time.Time{}}, nil
+	return &Service{cfg: cfg, key: key, store: store, device: device, webauthn: w, now: time.Now, networkKey: networkKey,
+		ceremonies: map[string]ceremony{}, sessions: map[string]session{}, lists: map[string]signedList{}, making: map[string]making{}, activated: map[string][]time.Time{}}, nil
 }
 
 // RequestError is a refused request. Code is stable, and the wallet reads it.
@@ -315,14 +342,21 @@ func valid(u units.Unit) error {
 // recent are the activations of an address that still count. The caller holds mu.
 func (s *Service) recent(address string) []time.Time {
 	since := s.now().Add(-newUnit)
-	for a, times := range s.activated {
-		if times = slices.DeleteFunc(times, func(t time.Time) bool { return !t.After(since) }); len(times) == 0 {
-			delete(s.activated, a)
-		} else {
-			s.activated[a] = times
-		}
+	times := slices.DeleteFunc(s.activated[address], func(t time.Time) bool { return !t.After(since) })
+	if len(times) == 0 {
+		delete(s.activated, address)
+		return nil
 	}
-	return s.activated[address]
+	s.activated[address] = times
+	return times
+}
+
+// network is the code of an address: the same address has the same one, and the
+// address does not come out of it without the secret.
+func (s *Service) network(address string) []byte {
+	mac := hmac.New(sha256.New, s.networkKey)
+	mac.Write([]byte(address))
+	return mac.Sum(nil)
 }
 
 // BeginAccount starts the activation of a wallet unit: it asks for a passkey.
@@ -381,7 +415,7 @@ func (s *Service) FinishAccount(ctx context.Context, address, id string, answer 
 		return Account{}, refused("too_many_wallets", nil)
 	}
 	u, now, code := c.user.Unit, s.now(), random(15)
-	u.Passkey, u.CodeHash, u.CreatedAt, u.LastSeen = *passkey, hash(code), now, now
+	u.Passkey, u.CodeHash, u.CreatedAt, u.LastSeen, u.Network = *passkey, hash(code), now, now, s.network(address)
 	if err := s.store.CreateUnit(ctx, u); err != nil {
 		return Account{}, err
 	}
@@ -400,7 +434,8 @@ func (s *Service) BeginLogin() (Ceremony, error) {
 // FinishLogin opens a session. A revoked unit gets wallet_revoked with the
 // reason: this is how the person knows it (VCR_10). expected is the unit that
 // the browser has; empty: it does not know. The passkey of another unit gets
-// another_wallet, so the browser does not mix two wallets of one person.
+// another_wallet, so the browser does not mix two wallets of one person. When the
+// unit of the browser is revoked, it always gets wallet_revoked.
 func (s *Service) FinishLogin(ctx context.Context, id string, answer []byte, expected string) (Account, error) {
 	c, err := s.take(id)
 	if err != nil {
@@ -426,10 +461,7 @@ func (s *Service) FinishLogin(ctx context.Context, id string, answer []byte, exp
 		// This passkey has no wallet, but the browser has one. "Unknown" would offer
 		// the person a new wallet, and that loses the way back to this one.
 		if expected != "" {
-			switch _, err := s.store.Unit(ctx, expected); {
-			case err == nil:
-				return Account{}, refused("another_wallet", storeErr)
-			case !errors.Is(err, units.ErrNotFound):
+			if err := s.anotherWallet(ctx, expected); !errors.Is(err, units.ErrNotFound) {
 				return Account{}, err
 			}
 		}
@@ -439,7 +471,11 @@ func (s *Service) FinishLogin(ctx context.Context, id string, answer []byte, exp
 		return Account{}, refused("passkey_not_valid", err)
 	}
 	if expected != "" && expected != found.ID {
-		return Account{}, refused("another_wallet", nil)
+		err := s.anotherWallet(ctx, expected)
+		if errors.Is(err, units.ErrNotFound) {
+			err = refused("another_wallet", err)
+		}
+		return Account{}, err
 	}
 	if err := valid(found); err != nil {
 		return Account{}, err
@@ -448,6 +484,20 @@ func (s *Service) FinishLogin(ctx context.Context, id string, answer []byte, exp
 		return Account{}, err
 	}
 	return Account{Session: s.open(found.ID), UnitID: found.ID, ExpiresIn: int(sessionIdle.Seconds())}, nil
+}
+
+// anotherWallet is the answer to a passkey that is not of the unit of the
+// browser: wallet_revoked when that unit is revoked, because there is nothing to
+// go back to, and units.ErrNotFound when there is no such unit.
+func (s *Service) anotherWallet(ctx context.Context, expected string) error {
+	u, err := s.store.Unit(ctx, expected)
+	if err != nil {
+		return err
+	}
+	if err := valid(u); err != nil {
+		return err
+	}
+	return refused("another_wallet", nil)
 }
 
 // WIARequest is the body of POST /issue-wia.
@@ -575,7 +625,7 @@ func (s *Service) CreateKeys(ctx context.Context, token string, req KeysRequest)
 		return Keys{}, refused("request_not_valid", nil)
 	}
 	limits := s.limits(u)
-	release, err := s.reserve(ctx, u.ID, limits, req.Count)
+	release, err := s.reserve(ctx, u, limits, req.Count)
 	if err != nil {
 		return Keys{}, err
 	}
@@ -649,26 +699,29 @@ func (s *Service) CreateKeys(ctx context.Context, token string, req KeysRequest)
 }
 
 func (s *Service) limits(u units.Unit) units.Limits {
-	since := s.now().Add(-newUnit)
-	if u.CreatedAt.After(since) {
-		return units.Limits{Unit: maxNewUnitKeys, All: s.cfg.MaxKeys, New: max(s.cfg.MaxKeys/2, 1), Since: since}
+	limits := units.Limits{Unit: maxUnitKeys, All: s.cfg.MaxKeys, Since: s.now().Add(-newUnit), Network: s.cfg.MaxNetworkKeys}
+	if u.CreatedAt.After(limits.Since) {
+		limits.Unit, limits.New = maxNewUnitKeys, max(s.cfg.MaxKeys/2, 1)
 	}
-	return units.Limits{Unit: maxUnitKeys, All: s.cfg.MaxKeys, Since: since}
+	return limits
 }
 
 // reserve keeps room for n keys before the device makes them, so requests at
 // the same time do not pass a limit together. The caller releases it when the
 // store has the keys, or nobody does.
-func (s *Service) reserve(ctx context.Context, unitID string, limits units.Limits, n int) (release func(), err error) {
+func (s *Service) reserve(ctx context.Context, u units.Unit, limits units.Limits, n int) (release func(), err error) {
 	s.makingMu.Lock()
 	defer s.makingMu.Unlock()
-	counts, err := s.store.CountKeys(ctx, unitID, limits.Since)
+	counts, err := s.store.CountKeys(ctx, u.ID, limits.Since)
 	if err != nil {
 		return nil, err
 	}
 	for id, c := range s.making {
-		if id == unitID {
+		if id == u.ID {
 			counts.Unit += c.Unit
+		}
+		if len(u.Network) > 0 && c.network == string(u.Network) {
+			counts.Network += c.Unit
 		}
 		counts.All += c.All
 		counts.New += c.New
@@ -684,19 +737,22 @@ func (s *Service) reserve(ctx context.Context, unitID string, limits units.Limit
 	case !limits.Pass(counts, n):
 	case counts.All+n > limits.All:
 		return nil, refused("no_room", nil)
+	case counts.Unit+n <= limits.Unit && counts.Network+n > limits.Network:
+		return nil, refused("too_many_keys_network", nil)
 	case isNew:
 		return nil, refused("too_many_keys_today", nil)
 	default:
 		return nil, refused("too_many_keys", nil)
 	}
 	add := func(n int) {
-		c := s.making[unitID]
+		c := s.making[u.ID]
+		c.network = string(u.Network)
 		c.Unit, c.All = c.Unit+n, c.All+n
 		if limits.New > 0 {
 			c.New += n
 		}
-		if s.making[unitID] = c; c.All == 0 {
-			delete(s.making, unitID)
+		if s.making[u.ID] = c; c.All == 0 {
+			delete(s.making, u.ID)
 		}
 	}
 	add(n)
@@ -724,24 +780,57 @@ func (s *Service) DeleteKeys(ctx context.Context, token string, ids []string) er
 }
 
 // Reclaim destroys the keys of the wallets that nobody has opened for unusedKeys,
-// and returns how many: without it, the room only gets smaller.
+// and returns how many: without it, the room only gets smaller. A key leaves the
+// device first and the store after it: when something stops this work, the next
+// one still finds the key.
 func (s *Service) Reclaim(ctx context.Context) (int, error) {
-	keys, err := s.store.ReclaimKeys(ctx, s.now().Add(-unusedKeys))
+	s.mu.Lock()
+	for address := range s.activated {
+		s.recent(address)
+	}
+	s.mu.Unlock()
+	before := s.now().Add(-unusedKeys)
+	keys, err := s.store.UnusedKeys(ctx, before)
 	if err != nil {
 		return 0, err
 	}
+	byUnit := map[string][]units.Key{}
 	for _, key := range keys {
-		s.destroy(ctx, key.UnitID, key.Sealed)
+		byUnit[key.UnitID] = append(byUnit[key.UnitID], key)
 	}
-	return len(keys), nil
+	n := 0
+	for id, keys := range byUnit {
+		// This takes minutes with many keys, and the person can come back meanwhile.
+		u, err := s.store.Unit(ctx, id)
+		if err != nil {
+			return n, err
+		}
+		if !u.LastSeen.Before(before) {
+			continue
+		}
+		var gone []string
+		for _, key := range keys {
+			if s.destroy(ctx, id, key.Sealed) {
+				gone = append(gone, key.ID)
+			}
+		}
+		if _, err := s.store.DeleteKeys(ctx, id, gone); err != nil {
+			return n, err
+		}
+		n += len(gone)
+	}
+	return n, nil
 }
 
-// destroy ends the keys that the store has already forgotten. If the device
-// fails they stay in it, where nobody can use them: it is not the person's error.
-func (s *Service) destroy(ctx context.Context, unitID string, sealed []byte) {
+// destroy ends keys in the device, and says whether it did. If the device fails
+// they stay in it, and nobody can use those that the store has forgotten: it is
+// not the person's error.
+func (s *Service) destroy(ctx context.Context, unitID string, sealed []byte) bool {
 	if err := s.device.Destroy(unitID, sealed); err != nil {
 		slog.ErrorContext(ctx, "key not destroyed in the device", "error.type", "wscd.destroy", "error.message", err.Error())
+		return false
 	}
+	return true
 }
 
 // SignItem is something to sign (base64url) with a key of the unit.
@@ -815,6 +904,9 @@ func (s *Service) FinishSign(ctx context.Context, token, id string, answer []byt
 	out := make([]string, len(c.signs))
 	for i, item := range c.signs {
 		signature, err := s.device.Sign(u.ID, item.key.Sealed, item.digest)
+		if errors.Is(err, wscd.ErrNoKey) {
+			return nil, refused("key_unknown", err)
+		}
 		if err != nil {
 			return nil, err
 		}

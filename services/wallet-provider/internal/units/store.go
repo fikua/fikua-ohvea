@@ -24,6 +24,9 @@ type Unit struct {
 	CodeHash  []byte
 	CreatedAt time.Time
 	LastSeen  time.Time
+	// Network is a code of the network that activated the unit. The address does
+	// not come out of it. Empty: not known.
+	Network []byte
 	// RevokedAt is zero while the unit is valid. There is no way back.
 	RevokedAt    time.Time
 	RevokeReason string
@@ -64,9 +67,9 @@ var (
 	ErrFull     = errors.New("units: too many keys")
 )
 
-// Counts are numbers of keys: of one unit, of all of them, and of the new ones
-// together.
-type Counts struct{ Unit, All, New int }
+// Counts are numbers of keys: of one unit, of all of them, of the new ones
+// together, and of those of the network of the unit.
+type Counts struct{ Unit, All, New, Network int }
 
 // Limits of the number of keys that one unit can reach.
 type Limits struct {
@@ -75,11 +78,14 @@ type Limits struct {
 	// one of them; zero: this unit is not new.
 	New   int
 	Since time.Time
+	// Network is the limit of all the units of one network; zero: no limit.
+	Network int
 }
 
 // Pass says whether the unit goes over a limit with more keys.
 func (l Limits) Pass(c Counts, more int) bool {
-	return c.Unit+more > l.Unit || c.All+more > l.All || l.New > 0 && c.New+more > l.New
+	return c.Unit+more > l.Unit || c.All+more > l.All || l.New > 0 && c.New+more > l.New ||
+		l.Network > 0 && c.Network+more > l.Network
 }
 
 // Store keeps the units.
@@ -106,8 +112,8 @@ type Store interface {
 	// DeleteKeys returns the keys that it deleted. An unknown one is not an error.
 	DeleteKeys(ctx context.Context, unitID string, ids []string) ([]Key, error)
 
-	// ReclaimKeys deletes the keys of the units last seen before a time, and returns them.
-	ReclaimKeys(ctx context.Context, before time.Time) ([]Key, error)
+	// UnusedKeys are the keys of the units last seen before a time.
+	UnusedKeys(ctx context.Context, before time.Time) ([]Key, error)
 
 	// AddAttestation returns ErrTaken when the list has the index.
 	AddAttestation(ctx context.Context, a Attestation) error
@@ -242,12 +248,16 @@ func (m *Memory) CountKeys(_ context.Context, unitID string, since time.Time) (C
 
 func (m *Memory) count(unitID string, since time.Time) Counts {
 	c := Counts{All: len(m.keys)}
+	network := m.units[unitID].Network
 	for _, k := range m.keys {
 		if k.UnitID == unitID {
 			c.Unit++
 		}
 		if m.units[k.UnitID].CreatedAt.After(since) {
 			c.New++
+		}
+		if len(network) > 0 && slices.Equal(m.units[k.UnitID].Network, network) {
+			c.Network++
 		}
 	}
 	return c
@@ -278,18 +288,17 @@ func (m *Memory) DeleteKeys(_ context.Context, unitID string, ids []string) ([]K
 	return deleted, nil
 }
 
-// ReclaimKeys implements Store.
-func (m *Memory) ReclaimKeys(_ context.Context, before time.Time) ([]Key, error) {
+// UnusedKeys implements Store.
+func (m *Memory) UnusedKeys(_ context.Context, before time.Time) ([]Key, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var deleted []Key
-	for id, k := range m.keys {
+	var unused []Key
+	for _, k := range m.keys {
 		if m.units[k.UnitID].LastSeen.Before(before) {
-			deleted = append(deleted, k)
-			delete(m.keys, id)
+			unused = append(unused, k)
 		}
 	}
-	return deleted, nil
+	return unused, nil
 }
 
 // AddAttestation implements Store.

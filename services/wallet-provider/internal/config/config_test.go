@@ -55,3 +55,13 @@ func TestTheLimitOfNewWallets(t *testing.T) {
 		}
 	}
 }
+
+func TestTheLimitOfKeysOfANetwork(t *testing.T) {
+	t.Setenv("WALLET_PROVIDER_LOCAL", "1")
+	for value, want := range map[string]int{"": 300, "50": 50, "0": 0, "many": 0} {
+		t.Setenv("WALLET_PROVIDER_MAX_NETWORK_KEYS", value)
+		if c, err := Load(); c.MaxNetworkKeys != want || (err == nil) != (want > 0) {
+			t.Errorf("%q: %d, %v", value, c.MaxNetworkKeys, err)
+		}
+	}
+}
