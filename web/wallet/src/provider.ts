@@ -26,7 +26,7 @@ const MESSAGES: Record<string, Msg> = {
     another_wallet: 'This passkey is of another wallet. Use the passkey of this one.',
     too_many_keys: 'This wallet has no room for more credentials. Delete one that you do not use, and try again.',
     too_many_keys_today: 'New wallets can have only a few credentials on their first day. Try again tomorrow.',
-    too_many_keys_network: 'The wallets of your network have no room for more credentials. Delete some that you do not use, and try again.',
+    too_many_keys_network: 'The network where you activated this wallet has too many credentials, of all its wallets together. Delete those that you do not use, or write to hola@fikua.com.',
     no_room: 'The wallet provider has no room for more credentials. Write to hola@fikua.com.',
     too_many_wallets: 'Too many wallets were activated from this network today. Try again tomorrow.',
 };

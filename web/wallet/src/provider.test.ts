@@ -124,7 +124,7 @@ describe('two wallets of one person', () => {
 
     it('says that there is no room for more keys', async () => {
         await login();
-        for (const [code, message] of [['too_many_keys', 'Delete one'], ['too_many_keys_today', 'tomorrow'], ['too_many_keys_network', 'your network'], ['no_room', 'hola@fikua.com']]) {
+        for (const [code, message] of [['too_many_keys', 'Delete one'], ['too_many_keys_today', 'tomorrow'], ['too_many_keys_network', 'all its wallets together'], ['no_room', 'hola@fikua.com']]) {
             answers.keys = () => refusal(code);
             await expect(createKeys(1, 'n')).rejects.toMatchObject({ code, message: expect.stringContaining(message) });
         }
