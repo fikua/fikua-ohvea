@@ -149,6 +149,25 @@ func TestTheFileDoesNotBringBackAnIntendedUse(t *testing.T) {
 	}
 }
 
+// The entry ends a use and adds one whose identifier the file takes later: it is
+// not used, and what it ended is still ended.
+func TestAnEntryThatIsNotUsedStillEnds(t *testing.T) {
+	store := memory()
+	s := newRegistrar(t, store)
+	from := strings.Index(newcomer, `{"intendedUseIdentifier"`)
+	films := strings.Replace(strings.TrimSuffix(newcomer[from:], "]}]}"), "library-card", "films", 1)
+	for _, body := range []string{newcomer, strings.TrimSuffix(ended, "]}]}") + "," + films + "]}]}"} {
+		if code, out := approve(t, s, apply(t, s, body)); code != http.StatusNoContent {
+			t.Fatalf("%d %s", code, out)
+		}
+	}
+	other := strings.NewReplacer("NTRES-SANDBOXLIB", "NTRES-OTHERLIB", "library-card", "films").Replace(newcomer)
+	uses := library(t, withFile(t, store, with(other))).Services[0].IntendedUses
+	if len(uses) != 1 || uses[0].RevokedAt == nil {
+		t.Errorf("%+v", uses)
+	}
+}
+
 func TestThePullRequestSuspendsAgain(t *testing.T) {
 	store := memory()
 	const first, second = "2027-01-01T00:00:00Z", "2027-01-02T00:00:00Z"

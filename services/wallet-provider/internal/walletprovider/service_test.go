@@ -403,11 +403,20 @@ func (d *brokenDevice) Create(owner string) (*ecdsa.PublicKey, []byte, error) {
 func TestTheStoreHoldsTheLimit(t *testing.T) {
 	eachStore(t, func(t *testing.T, f *fixture) {
 		limits := units.Limits{Unit: 1000, All: 10}
+		var ids []string
+		for range 8 {
+			u := units.Unit{ID: random(8), Handle: []byte(random(8)), CodeHash: []byte(random(8)), CreatedAt: f.clock, LastSeen: f.clock}
+			if err := f.store.CreateUnit(t.Context(), u); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, u.ID)
+		}
 		var wg sync.WaitGroup
-		for range 40 {
+		for i := range 40 {
 			wg.Go(func() {
-				key := []units.Key{{ID: random(8), UnitID: f.account.UnitID, Sealed: []byte("x")}}
-				if err := f.store.AddKeys(t.Context(), f.account.UnitID, key, limits); err != nil && !errors.Is(err, units.ErrFull) {
+				unit := ids[i%len(ids)]
+				key := []units.Key{{ID: random(8), UnitID: unit, Sealed: []byte("x")}}
+				if err := f.store.AddKeys(t.Context(), unit, key, limits); err != nil && !errors.Is(err, units.ErrFull) {
 					t.Error(err)
 				}
 			})
