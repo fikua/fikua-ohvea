@@ -88,6 +88,15 @@ describe('the account of the wallet', () => {
 });
 
 describe('two wallets of one person', () => {
+    it('keeps nothing of an answer that is not an account', async () => {
+        for (const answer of [{ session: 's1' }, { session: '<b>', unit_id: 'unit-1' }, { session: 's1', unit_id: 'x'.repeat(129) }]) {
+            answers['login/finish'] = () => answer;
+            await expect(login()).rejects.toBeInstanceOf(ProviderError);
+            expect(hasSession()).toBe(false);
+            expect(localStorage.getItem(UNIT_KEY)).toBeNull();
+        }
+    });
+
     it('opens and revokes only the wallet of this browser', async () => {
         await login();
         expect(calls.at(-1)!.body).not.toHaveProperty('unit_id'); // it does not know it yet

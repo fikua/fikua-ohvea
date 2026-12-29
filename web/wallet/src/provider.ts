@@ -52,7 +52,13 @@ export function touchSession(): void {
     if (s) sessionStorage.setItem(SESSION_KEY, JSON.stringify({ ...s, last: Date.now() }));
 }
 
+/** An identifier of the provider: base64url, as it makes them. */
+const isIdentifier = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,128}$/.test(v);
+
 function startSession({ session: token, unit_id }: Account): void {
+    if (!isIdentifier(token) || !isIdentifier(unit_id)) {
+        throw new ProviderError('unavailable', 'The wallet provider does not answer. Check the connection and try again.');
+    }
     localStorage.setItem(UNIT_KEY, unit_id);
     sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token, last: Date.now() }));
 }
