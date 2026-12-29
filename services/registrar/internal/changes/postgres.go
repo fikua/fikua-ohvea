@@ -3,11 +3,13 @@ package changes
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fikua/fikua-ohvea/services/registrar/internal/regcert"
@@ -46,17 +48,48 @@ func OpenPostgres(ctx context.Context, url string) (*Postgres, error) {
 // Close releases the connections.
 func (p *Postgres) Close() { p.pool.Close() }
 
-// Append implements Store.
+// Append implements Store. The entry gets its ID first. When the answer of the
+// insert is lost, the same insert again says whether the row is there.
 func (p *Postgres) Append(ctx context.Context, e Entry) (Entry, error) {
-	ctx, cancel := context.WithTimeout(ctx, p.wait)
-	defer cancel()
-	err := p.pool.QueryRow(ctx, `INSERT INTO changes (at, kind, application, actor, reason, identifier, entity, service, status, lifts)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-		e.At, e.Kind, e.Application, e.Actor, e.Reason, e.Identifier, e.Entity, e.Service, e.Status, e.Lifts).Scan(&e.ID)
-	if err != nil {
-		return Entry{}, fmt.Errorf("%w: %w", ErrStore, err)
+	// Who asks can go away, and the entry is still written.
+	ctx = context.WithoutCancel(ctx)
+	retry := e.ID != 0
+	if !retry {
+		if err := p.nextID(ctx, &e.ID); err != nil {
+			return Entry{}, fmt.Errorf("%w: %w", ErrStore, err)
+		}
+	}
+	err := p.insert(ctx, e)
+	if err == nil {
+		return e, nil
+	}
+	if refused := new(pgconn.PgError); !retry && errors.As(err, &refused) {
+		return Entry{}, fmt.Errorf("%w: %w", ErrStore, err) // PostgreSQL says no: there is no row
+	}
+	if err := p.insert(ctx, e); err != nil {
+		return e, fmt.Errorf("%w: %w: %w", ErrStore, ErrUnknown, err)
 	}
 	return e, nil
+}
+
+func (p *Postgres) nextID(ctx context.Context, id *int64) error {
+	ctx, cancel := context.WithTimeout(ctx, p.wait)
+	defer cancel()
+	return p.pool.QueryRow(ctx, `SELECT nextval(pg_get_serial_sequence('changes', 'id'))`).Scan(id)
+}
+
+// insert writes e with its ID, which nothing else has: a row that is there is e.
+// With the rules of the table there is no ON CONFLICT.
+func (p *Postgres) insert(ctx context.Context, e Entry) error {
+	ctx, cancel := context.WithTimeout(ctx, p.wait)
+	defer cancel()
+	_, err := p.pool.Exec(ctx, `INSERT INTO changes (id, at, kind, application, actor, reason, identifier, entity, service, status, lifts)
+		OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		e.ID, e.At, e.Kind, e.Application, e.Actor, e.Reason, e.Identifier, e.Entity, e.Service, e.Status, e.Lifts)
+	if there := new(pgconn.PgError); errors.As(err, &there) && there.Code == "23505" { // unique_violation
+		return nil
+	}
+	return err
 }
 
 // Sync implements regcert.Ledger.

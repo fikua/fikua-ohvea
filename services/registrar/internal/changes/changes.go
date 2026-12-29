@@ -55,6 +55,8 @@ func (e Entity) party() model.WalletRelyingParty {
 
 // Store keeps the entries in order.
 type Store interface {
+	// Append writes e. After ErrUnknown, the entry that it returns has its ID, and
+	// Append of that one writes it if it is not there: never twice.
 	Append(ctx context.Context, e Entry) (Entry, error)
 	All(ctx context.Context) ([]Entry, error)
 }
@@ -67,6 +69,7 @@ var (
 	ErrFile     = errors.New("changes: this entity is in register.yaml: its data change with a pull request")
 	ErrHeld     = errors.New("changes: an earlier change of this entity does not fit register.yaml and is not used: an operator has to solve it with a pull request first")
 	ErrStore    = errors.New("changes: the log is not available")
+	ErrUnknown  = errors.New("changes: the log did not answer, and the change can be in it")
 )
 
 // Desk changes the register and writes each change down.
@@ -84,7 +87,22 @@ type Desk struct {
 	// by service ("" for their data): what ended, or a version that comes back
 	// when the file changes. A new application would hide it.
 	held map[string]map[string]bool
+	// owners are the entities of the log that have or had each identifier. The
+	// key of held is only the first one of an entity.
+	owners map[string]map[string]bool
+	// unsure is the change that can be in the log and is not in the register.
+	// There is no other change before it is solved.
+	unsure *unsure
 }
+
+// unsure is an entry of ErrUnknown, and the register with it.
+type unsure struct {
+	entry Entry
+	reg   *register.Register
+}
+
+// solveEvery is the time between two attempts to solve an unsure change.
+const solveEvery = 10 * time.Second
 
 // Open applies the changes of store to the register of live, which is that of
 // register.yaml. The file is the source of the data of its entities, and the log
@@ -98,9 +116,12 @@ func Open(ctx context.Context, store Store, live *register.Live, now func() time
 	if err != nil {
 		return nil, err
 	}
-	d := &Desk{store: store, file: live.Now(), live: live, now: now, certify: certify, held: map[string]map[string]bool{}}
+	d := &Desk{store: store, file: live.Now(), live: live, now: now, certify: certify, held: map[string]map[string]bool{}, owners: map[string]map[string]bool{}}
 	reg := d.file
 	for _, e := range entries {
+		if e.Kind == Changed {
+			d.own(*e.Entity)
+		}
 		next, err := d.replay(reg, e)
 		if err != nil {
 			slog.Error("an entry of the log does not fit register.yaml and is not used", "entry", e.ID, "kind", e.Kind, "identifier", e.Identifier, "service", e.Service, "error", err)
@@ -118,6 +139,32 @@ func Open(ctx context.Context, store Store, live *register.Live, now func() time
 	live.Set(reg)
 	d.certified(ctx)
 	return d, nil
+}
+
+// own notes the identifiers of an entity of the log.
+func (d *Desk) own(entity Entity) {
+	for _, id := range entity.Identifier {
+		if d.owners[id.Identifier] == nil {
+			d.owners[id.Identifier] = map[string]bool{}
+		}
+		d.owners[id.Identifier][entity.ID()] = true
+	}
+}
+
+// isHeld says whether an entity with that identifier, now or before, is held.
+func (d *Desk) isHeld(identifier string) bool {
+	owners := []string{identifier} // an entity of the file has no other in the log
+	for owner := range d.owners[identifier] {
+		owners = append(owners, owner)
+	}
+	for _, owner := range owners {
+		for _, held := range d.held[owner] {
+			if held {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hold notes that e is not used. A service that the log leaves active holds nothing.
@@ -183,10 +230,8 @@ func (d *Desk) applied(entity Entity) (Entity, *register.Register, error) {
 		if _, ok := d.file.Party(id.Identifier); ok {
 			return Entity{}, nil, ErrFile
 		}
-		for _, held := range d.held[id.Identifier] {
-			if held {
-				return Entity{}, nil, ErrHeld
-			}
+		if d.isHeld(id.Identifier) {
+			return Entity{}, nil, ErrHeld
 		}
 	}
 	now := d.live.Now()
@@ -232,6 +277,9 @@ func find(entries []Entry, id string) (application Entry, state, reason string, 
 func (d *Desk) Decide(ctx context.Context, id string, approve bool, actor, reason string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if err := d.solve(ctx); err != nil {
+		return err
+	}
 	entries, err := d.store.All(ctx)
 	if err != nil {
 		return err
@@ -267,6 +315,9 @@ func (d *Desk) Decide(ctx context.Context, id string, approve bool, actor, reaso
 func (d *Desk) SetStatus(ctx context.Context, identifier, service, status, actor, reason string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if err := d.solve(ctx); err != nil {
+		return err
+	}
 	p, ok := d.live.Now().Party(identifier)
 	if !ok {
 		return ErrNotFound
@@ -300,12 +351,49 @@ func (d *Desk) ready(ctx context.Context) error {
 
 // change writes the entry and then changes the register to reg. The caller holds mu.
 func (d *Desk) change(ctx context.Context, reg *register.Register, e Entry) error {
-	if _, err := d.store.Append(ctx, e); err != nil {
+	kept, err := d.store.Append(ctx, e)
+	if errors.Is(err, ErrUnknown) {
+		d.unsure = &unsure{entry: kept, reg: reg}
+		d.solveLater()
+	}
+	if err != nil {
 		return err
 	}
+	d.set(ctx, reg)
+	return nil
+}
+
+func (d *Desk) set(ctx context.Context, reg *register.Register) {
 	d.live.Set(reg)
 	d.certified(context.WithoutCancel(ctx))
+}
+
+// solve ends the unsure change, if there is one: the operator decided it, so it
+// is written if it is not in the log, and the register has it. The caller holds mu.
+func (d *Desk) solve(ctx context.Context) error {
+	if d.unsure == nil {
+		return nil
+	}
+	if _, err := d.store.Append(ctx, d.unsure.entry); err != nil {
+		return fmt.Errorf("%w: the change before this one is not solved: %v", ErrStore, err)
+	}
+	reg := d.unsure.reg
+	d.unsure = nil
+	d.set(ctx, reg)
 	return nil
+}
+
+// solveLater solves the unsure change when nobody asks for another one: it can be
+// a revocation.
+func (d *Desk) solveLater() {
+	time.AfterFunc(solveEvery, func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if err := d.solve(context.Background()); err != nil {
+			slog.Error("a change of the register is not solved yet", "error", err)
+			d.solveLater()
+		}
+	})
 }
 
 // Log returns every entry.
@@ -321,6 +409,9 @@ type Memory struct {
 func (m *Memory) Append(_ context.Context, e Entry) (Entry, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if e.ID > 0 && e.ID <= int64(len(m.entries)) {
+		return e, nil
+	}
 	e.ID = int64(len(m.entries) + 1)
 	m.entries = append(m.entries, e)
 	return e, nil

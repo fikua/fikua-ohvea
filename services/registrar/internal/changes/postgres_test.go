@@ -1,7 +1,13 @@
 package changes
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
+	"net"
+	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -80,4 +86,118 @@ func TestAnOperationHasAnEnd(t *testing.T) {
 	if _, err := pg.Sync(t.Context(), []string{"a"}); err != nil {
 		t.Error(err)
 	}
+}
+
+// proxy goes to the database of raw. It loses the answers of the next lose
+// messages with the text "lose-me": the database does what they say.
+func proxy(t *testing.T, raw string, lose *atomic.Int32) string {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := u.Host
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			server, err := net.Dial("tcp", database)
+			if err != nil {
+				_ = client.Close()
+				return
+			}
+			var lost atomic.Bool
+			go func() {
+				defer func() { _ = client.Close() }()
+				buf := make([]byte, 64<<10)
+				for {
+					n, err := server.Read(buf)
+					if err != nil || lost.Load() {
+						return
+					}
+					if _, err := client.Write(buf[:n]); err != nil {
+						return
+					}
+				}
+			}()
+			go func() {
+				defer func() { _ = server.Close() }()
+				buf := make([]byte, 64<<10)
+				for {
+					n, err := client.Read(buf)
+					if err != nil {
+						return
+					}
+					if bytes.Contains(buf[:n], []byte("lose-me")) && lose.Add(-1) >= 0 {
+						lost.Store(true)
+					}
+					if _, err := server.Write(buf[:n]); err != nil {
+						return
+					}
+					if lost.Load() {
+						_, _ = io.Copy(io.Discard, client) // until the client sees that nobody answers
+						return
+					}
+				}
+			}()
+		}
+	}()
+	u.Host = listener.Addr().String()
+	return u.String()
+}
+
+func TestAnAnswerThatIsLost(t *testing.T) {
+	_, url := connect(t)
+	var lose atomic.Int32
+	pg, err := OpenPostgres(t.Context(), proxy(t, url, &lose))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+	entries := func(want int) {
+		t.Helper()
+		all, err := pg.All(t.Context())
+		if err != nil || len(all) != want {
+			t.Fatalf("%d entries, %v", len(all), err)
+		}
+	}
+	entry := Entry{At: time.Now(), Kind: Status, Actor: "op", Reason: "lose-me", Identifier: "x"}
+	lose.Store(1)
+	first, err := pg.Append(t.Context(), entry)
+	if err != nil || first.ID == 0 {
+		t.Fatalf("one lost answer: %+v, %v", first, err)
+	}
+	entries(1)
+	lose.Store(2)
+	second, err := pg.Append(t.Context(), entry)
+	if !errors.Is(err, ErrUnknown) || !errors.Is(err, ErrStore) || second.ID <= first.ID {
+		t.Fatalf("two lost answers: %+v, %v", second, err)
+	}
+	for range 2 {
+		if again, err := pg.Append(t.Context(), second); err != nil || again.ID != second.ID {
+			t.Errorf("%+v, %v", again, err)
+		}
+	}
+	entries(2)
+
+	// What PostgreSQL refuses is not there.
+	entry.Reason = "a\x00b"
+	if _, err := pg.Append(t.Context(), entry); !errors.Is(err, ErrStore) || errors.Is(err, ErrUnknown) {
+		t.Errorf("a refusal: %v", err)
+	}
+	// Who asks went away.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	entry.Reason = "r"
+	if _, err := pg.Append(ctx, entry); err != nil {
+		t.Error(err)
+	}
+	entries(3)
 }

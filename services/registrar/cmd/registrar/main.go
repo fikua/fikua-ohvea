@@ -71,23 +71,32 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	live := register.NewLive(reg)
 	guard := operatorauth.Closed
 	if cfg.Operators.Issuer != "" {
 		cfg.Operators.HTTPClient = telemetry.HTTPClient(10 * time.Second)
 		guard = operatorauth.New(cfg.Operators).Wrap
 	}
 
-	mux := http.NewServeMux()
+	handler, err := service(ctx, cfg, reg, seal, provider, store, ledger, guard)
+	if err != nil {
+		return err
+	}
+	slog.Info("registrar listening", "addr", cfg.Addr, "base_url", cfg.BaseURL)
+	return httpserver.Run(ctx, cfg.Addr, handler)
+}
+
+// service is the API over reg and the changes of store.
+func service(ctx context.Context, cfg config.Config, reg *register.Register, seal, provider *sign.Seal, store changes.Store, ledger regcert.Ledger, guard func(http.HandlerFunc) http.HandlerFunc) (http.Handler, error) {
+	live, mux := register.NewLive(reg), http.NewServeMux()
 	api := httpapi.New(live, seal, telemetry.NewOperations(), cfg.BaseURL, cfg.InfoURL, time.Now).WithCertificates(provider, ledger)
 	api.Routes(mux, health.Handler("", nil))
 	desk, err := changes.Open(ctx, store, live, time.Now, api.Certify)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	httpapi.NewDesk(desk, time.Now).Routes(mux, guard)
-	slog.Info("registrar listening", "addr", cfg.Addr, "base_url", cfg.BaseURL, "relying_parties", live.Now().Len())
-	return httpserver.Run(ctx, cfg.Addr, httpapi.WithCORS(mux))
+	slog.Info("register ready", "relying_parties", live.Now().Len())
+	return httpapi.WithCORS(mux), nil
 }
 
 // openChanges opens the log of changes and the indexes of the certificates: in

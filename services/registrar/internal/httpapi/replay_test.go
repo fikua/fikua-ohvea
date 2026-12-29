@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fikua/fikua-ohvea/internal/sign"
@@ -313,6 +314,40 @@ func TestWhatIsNotInTheRegisterHoldsTheEntity(t *testing.T) {
 			}
 		})
 	}
+	t.Run("with another identifier of the entity", func(t *testing.T) {
+		store := memory()
+		s := newRegistrar(t, store)
+		const first, second = `{"identifier":"NTRES-SANDBOXLIB","type":"https://registrar.example/identifier-type/organization-identifier"}`, `{"identifier":"NTRES-SECOND","type":"https://registrar.example/identifier-type/organization-identifier"}`
+		both := strings.Replace(newcomer, first, first+","+second, 1)
+		if both == newcomer {
+			t.Fatal("the application changed")
+		}
+		// A later version of the entity does not have the second identifier.
+		for _, body := range []string{both, newcomer} {
+			if code, out := approve(t, s, apply(t, s, body)); code != http.StatusNoContent {
+				t.Fatalf("%d %s", code, out)
+			}
+		}
+		must(t, s, libraryStatus, `{"status":"revoked","reason":"r"}`)
+		after := withFile(t, store, with(strings.ReplaceAll(newcomer, "NTRES-SANDBOXLIB", "NTRES-OTHERLIB")))
+		if code, out := after.post(t, "", "/applications", strings.Replace(again, first, second, 1)); code != http.StatusConflict {
+			t.Errorf("%d %s", code, out)
+		}
+	})
+	t.Run("one service ended and another one is active", func(t *testing.T) {
+		from := strings.Index(newcomer, `{"serviceTradeName"`)
+		films := strings.NewReplacer(`"serviceIdentifier":"library"`, `"serviceIdentifier":"films"`, "library-card", "film-card").Replace(strings.TrimSuffix(newcomer[from:], "]}"))
+		two := strings.TrimSuffix(newcomer, "]}") + "," + films + "]}"
+		filmsStatus := strings.Replace(libraryStatus, "/library/", "/films/", 1)
+		store := memory()
+		s := withFile(t, store, with(two))
+		must(t, s, libraryStatus, `{"status":"revoked","reason":"r"}`)
+		must(t, s, filmsStatus, `{"status":"suspended","reason":"r"}`)
+		must(t, s, filmsStatus, `{"status":"active","reason":"r"}`)
+		if code, out := newRegistrar(t, store).post(t, "", "/applications", newcomer); code != http.StatusConflict {
+			t.Errorf("%d %s", code, out)
+		}
+	})
 	t.Run("a version that is not used now", func(t *testing.T) {
 		store := memory()
 		s := newRegistrar(t, store)
@@ -349,6 +384,76 @@ type goneAfter struct {
 func (g goneAfter) Append(ctx context.Context, e changes.Entry) (changes.Entry, error) {
 	defer g.cancel()
 	return g.Store.Append(ctx, e)
+}
+
+// lostAnswers is a log that does not answer some times. Each time it keeps the
+// entry or not.
+type lostAnswers struct {
+	*changes.Memory
+	times int
+	keeps bool
+}
+
+func (l *lostAnswers) Append(ctx context.Context, e changes.Entry) (changes.Entry, error) {
+	if l.times == 0 {
+		return l.Memory.Append(ctx, e)
+	}
+	l.times--
+	if l.keeps {
+		e, _ = l.Memory.Append(ctx, e)
+	} else if e.ID == 0 {
+		entries, _ := l.All(ctx)
+		e.ID = int64(len(entries) + 1)
+	}
+	return e, errors.Join(changes.ErrStore, changes.ErrUnknown)
+}
+
+// A revocation whose answer is lost is in the register without a restart.
+func TestAnUnsureChangeIsSolved(t *testing.T) {
+	const entity, service = "NTRES-SANDBOXRP", "demo-portal"
+	for name, keeps := range map[string]bool{"the log has it": true, "the log does not have it": false} {
+		for _, asks := range []bool{false, true} {
+			t.Run(name, func(t *testing.T) {
+				reg, err := register.Load(data.Register, base)
+				if err != nil {
+					t.Fatal(err)
+				}
+				synctest.Test(t, func(t *testing.T) {
+					live, store := register.NewLive(reg), &lostAnswers{Memory: &changes.Memory{}, times: 3, keeps: keeps}
+					certified := 0
+					desk, err := changes.Open(t.Context(), store, live, time.Now, func(context.Context) error { certified++; return nil })
+					if err != nil {
+						t.Fatal(err)
+					}
+					status := func() string {
+						p, _ := live.Now().Service(entity, service)
+						return p.Services[0].Status
+					}
+					set := func(to string) error { return desk.SetStatus(t.Context(), entity, service, to, "op", "r") }
+					if err := set(model.StatusRevoked); !errors.Is(err, changes.ErrUnknown) || status() != model.StatusActive {
+						t.Fatalf("%v, %s", err, status())
+					}
+					if err := set(model.StatusActive); !errors.Is(err, changes.ErrStore) || errors.Is(err, changes.ErrUnknown) {
+						t.Errorf("a change over an unsure one: %v", err)
+					}
+					if asks {
+						store.times = 0
+						if err := set(model.StatusActive); err == nil {
+							t.Error("the revoked service is active")
+						}
+					} else {
+						time.Sleep(time.Minute)
+						synctest.Wait()
+					}
+					entries, _ := store.All(t.Context())
+					if status() != model.StatusRevoked || len(entries) != 1 || certified < 2 {
+						t.Errorf("%s, %d entries, certified %d times", status(), len(entries), certified)
+					}
+					time.Sleep(time.Minute) // the attempts end
+				})
+			})
+		}
+	}
 }
 
 func TestASuspensionRevokesAtOnce(t *testing.T) {
