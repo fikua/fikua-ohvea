@@ -23,6 +23,8 @@ type Version struct {
 	IssuedAt    time.Time
 	NextUpdate  time.Time
 	ContentHash string
+	// StatusDates are when each change of status was published (model.StatusDates).
+	StatusDates map[string]time.Time
 	JSON        []byte // the unsigned LoTE, as signed
 	JWS         []byte // the compact JAdES
 }

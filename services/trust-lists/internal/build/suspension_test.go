@@ -28,7 +28,7 @@ func change(t *testing.T, name string, changes ...model.StatusChange) (model.LoT
 	if err != nil {
 		return model.LoTE{}, err
 	}
-	return b.Build(name)
+	return b.Build(name, nil)
 }
 
 const (

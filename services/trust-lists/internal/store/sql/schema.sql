@@ -13,3 +13,5 @@ CREATE TABLE IF NOT EXISTS versions (
     lote_jws         bytea       NOT NULL,
     PRIMARY KEY (list_name, sequence_number)
 );
+-- When each change of status was published. A date is never before its version.
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS status_dates jsonb NOT NULL DEFAULT '{}';

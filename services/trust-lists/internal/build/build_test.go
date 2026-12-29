@@ -42,14 +42,14 @@ func TestEveryListIsDefinedAndBuilds(t *testing.T) {
 	var got []string
 	for _, d := range b.Lists() {
 		got = append(got, d.Name)
-		if _, err := b.Build(d.Name); err != nil {
+		if _, err := b.Build(d.Name, nil); err != nil {
 			t.Errorf("%s: %v", d.Name, err)
 		}
 	}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("lists = %v, want %v", got, want)
 	}
-	if _, err := b.Build("nope"); err == nil {
+	if _, err := b.Build("nope", nil); err == nil {
 		t.Error("an unknown list builds")
 	}
 }
@@ -73,7 +73,7 @@ func TestAnnexFixedValues(t *testing.T) {
 	b := builder(t)
 	for _, tc := range tests {
 		t.Run(tc.list, func(t *testing.T) {
-			l, err := b.Build(tc.list)
+			l, err := b.Build(tc.list, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -146,7 +146,7 @@ func TestAnnexFixedValues(t *testing.T) {
 // Annex H differs from the others: it keeps history and the service status, has
 // no pointers and puts the member state URI in the TE address.
 func TestPubEAAProfile(t *testing.T) {
-	l, err := builder(t).Build("pub-eaa-providers")
+	l, err := builder(t).Build("pub-eaa-providers", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestPubEAAProfile(t *testing.T) {
 
 func TestListOfListsPointsToEveryList(t *testing.T) {
 	b := builder(t)
-	l, err := b.Build("lists")
+	l, err := b.Build("lists", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestListOfListsPointsToEveryList(t *testing.T) {
 
 func TestContentHashIgnoresDatesAndSequence(t *testing.T) {
 	b := builder(t)
-	l, _ := b.Build("pid-providers")
+	l, _ := b.Build("pid-providers", nil)
 	h1, err := l.ContentHash()
 	if err != nil {
 		t.Fatal(err)
@@ -266,7 +266,7 @@ func TestRevocationServices(t *testing.T) {
 	b := builder(t)
 	for list, kind := range map[string]string{"pid-providers": "PID", "access-certificate-providers": "WRPAC", "wallet-providers": "WalletSolution",
 		"registration-certificate-providers": "WRPRC"} {
-		l, err := b.Build(list)
+		l, err := b.Build(list, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

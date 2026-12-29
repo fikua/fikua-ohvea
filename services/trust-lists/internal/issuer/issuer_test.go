@@ -228,3 +228,44 @@ func TestRealClockIsUsedByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TS 119 602, table H.3: a status does not start before the list that says it.
+func TestAStatusStartsWithItsVersion(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const name = "pub-eaa-providers"
+	pass := func() (int, time.Time) {
+		t.Helper()
+		f.rebuild(t)
+		if _, err := f.iss.Once(ctx); err != nil {
+			t.Fatal(err)
+		}
+		v, err := f.store.Latest(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc model.Document
+		if err := json.Unmarshal(v.JSON, &doc); err != nil {
+			t.Fatal(err)
+		}
+		return v.Sequence, doc.LoTE.TrustedEntitiesList[0].TrustedEntityServices[0].ServiceInformation.StatusStartingTime.Time
+	}
+	pass()
+	f.now = t0.AddDate(0, 0, 5)
+	issued := f.now.Truncate(time.Second)
+	for i, l := range f.cat.Lists {
+		if l.Name == name {
+			f.cat.Lists[i].Entities[0].StatusChanges = []model.StatusChange{{Status: model.StatusSuspended, Since: t0.AddDate(0, 0, 3), Reason: "breach"}}
+		}
+	}
+	if seq, since := pass(); seq != 2 || !since.Equal(issued) {
+		t.Errorf("version %d, since %v, issued %v", seq, since, issued)
+	}
+	if seq, _ := pass(); seq != 2 {
+		t.Errorf("nothing changed, and the version is %d", seq)
+	}
+	f.now = f.now.AddDate(0, 5, 10)
+	if seq, since := pass(); seq != 3 || !since.Equal(issued) {
+		t.Errorf("a renewal: version %d, since %v", seq, since)
+	}
+}

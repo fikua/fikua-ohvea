@@ -164,3 +164,53 @@ func TestValidateRefuses(t *testing.T) {
 		}
 	}
 }
+
+// starts are the StatusStartingTime of the service of v, from now to the past.
+func starts(t *testing.T, v store.Version) (out []string) {
+	t.Helper()
+	doc := etree.NewDocument()
+	if err := doc.ReadFromBytes(v.JWS); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"//TSPService/ServiceInformation/StatusStartingTime", "//ServiceHistoryInstance/StatusStartingTime"} {
+		for _, el := range doc.FindElements(path) {
+			out = append(out, el.Text())
+		}
+	}
+	return out
+}
+
+// TS 119 612, 5.5.5: a status does not start before the list that says it.
+func TestAStatusStartsWithItsVersion(t *testing.T) {
+	p := publisher(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	p.Now = func() time.Time { return now }
+	latest(t, p, "tl-es")
+	now = now.Add(48 * time.Hour)
+	p.National.Providers[0].StatusChanges = []model.StatusChange{{Status: model.StatusSuspended, Since: now.Add(-49 * time.Hour), Reason: "breach"}}
+	want := now.Format(time.RFC3339) + " 2026-01-01T00:00:00Z"
+	if v := latest(t, p, "tl-es"); v.Sequence != 2 || strings.Join(starts(t, v), " ") != want {
+		t.Errorf("version %d: %v", v.Sequence, starts(t, v))
+	}
+	now = now.AddDate(0, 5, 10)
+	if v := latest(t, p, "tl-es"); v.Sequence != 3 || strings.Join(starts(t, v), " ") != want {
+		t.Errorf("a renewal changes the date: version %d, %v", v.Sequence, starts(t, v))
+	}
+}
+
+// Clause 5.6.3: the history names the key, and has no certificate.
+func TestTheHistoryHasNoCertificate(t *testing.T) {
+	p := publisher(t)
+	p.National.Providers[0].StatusChanges = []model.StatusChange{{Status: model.StatusSuspended, Since: time.Now().Add(-time.Minute), Reason: "breach"}}
+	doc := etree.NewDocument()
+	if err := doc.ReadFromBytes(latest(t, p, "tl-es").JWS); err != nil {
+		t.Fatal(err)
+	}
+	history := doc.FindElement("//ServiceHistoryInstance")
+	if history == nil || history.FindElement(".//X509Certificate") != nil || history.FindElement(".//X509SKI") == nil || history.FindElement(".//X509SubjectName") == nil {
+		t.Errorf("%v", history)
+	}
+	if doc.FindElement("//TSPService/ServiceInformation//X509Certificate") == nil {
+		t.Error("the current status has no certificate")
+	}
+}

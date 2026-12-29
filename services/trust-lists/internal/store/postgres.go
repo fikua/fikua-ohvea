@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/exaring/otelpgx"
 
@@ -46,11 +47,11 @@ func OpenPostgres(ctx context.Context, url string) (*Postgres, error) {
 // Close releases the connections.
 func (p *Postgres) Close() { p.pool.Close() }
 
-const columns = `list_name, sequence_number, issued_at, next_update, content_hash`
+const columns = `list_name, sequence_number, issued_at, next_update, content_hash, status_dates`
 
 func scan(row pgx.Row, withBody bool) (Version, error) {
 	var v Version
-	dest := []any{&v.List, &v.Sequence, &v.IssuedAt, &v.NextUpdate, &v.ContentHash}
+	dest := []any{&v.List, &v.Sequence, &v.IssuedAt, &v.NextUpdate, &v.ContentHash, &v.StatusDates}
 	if withBody {
 		dest = append(dest, &v.JSON, &v.JWS)
 	}
@@ -104,11 +105,15 @@ func (p *Postgres) History(ctx context.Context, list string) ([]Version, error) 
 // Add implements Store. The primary key makes two writers with the same
 // sequence number conflict; the insert refuses a gap in the sequence.
 func (p *Postgres) Add(ctx context.Context, v Version) error {
+	dates := v.StatusDates
+	if dates == nil {
+		dates = map[string]time.Time{} // never NULL
+	}
 	tag, err := p.pool.Exec(ctx, `INSERT INTO versions
-		(list_name, sequence_number, issued_at, next_update, content_hash, lote_json, lote_jws)
-		SELECT $1::text, $2::integer, $3::timestamptz, $4::timestamptz, $5::text, $6::bytea, $7::bytea
+		(list_name, sequence_number, issued_at, next_update, content_hash, lote_json, lote_jws, status_dates)
+		SELECT $1::text, $2::integer, $3::timestamptz, $4::timestamptz, $5::text, $6::bytea, $7::bytea, $8::jsonb
 		WHERE $2::integer = COALESCE((SELECT max(sequence_number) FROM versions WHERE list_name = $1::text), 0) + 1`,
-		v.List, v.Sequence, v.IssuedAt, v.NextUpdate, v.ContentHash, v.JSON, v.JWS)
+		v.List, v.Sequence, v.IssuedAt, v.NextUpdate, v.ContentHash, v.JSON, v.JWS, dates)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {

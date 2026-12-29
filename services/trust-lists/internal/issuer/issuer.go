@@ -124,7 +124,12 @@ func (i *Issuer) LogOnce(ctx context.Context) error {
 // Check issues a new version of the list when its content changed or its
 // NextUpdate is less than RenewBefore away; the first version has sequence 1.
 func (i *Issuer) Check(ctx context.Context, name string) (Result, error) {
-	content, err := i.Builder.Build(name)
+	def, err := i.definition(name)
+	if err != nil {
+		return Result{}, err
+	}
+	// The hash is of the definition: a renewal has the same one.
+	content, err := i.Builder.Build(name, nil)
 	if err != nil {
 		return Result{}, err
 	}
@@ -152,18 +157,18 @@ func (i *Issuer) Check(ctx context.Context, name string) (Result, error) {
 		sequence = latest.Sequence + 1
 	}
 
-	v, err := i.issue(ctx, name, content, hash, sequence, now)
+	dates := model.StatusDates(latest.StatusDates).Next(def.Entities, now, sequence == 1)
+	if content, err = i.Builder.Build(name, dates); err != nil {
+		return Result{}, err
+	}
+	v, err := i.issue(ctx, def, content, hash, sequence, now, dates)
 	if err != nil {
 		return Result{}, err
 	}
 	return Result{List: name, Issued: true, Sequence: v.Sequence, Reason: reason}, nil
 }
 
-func (i *Issuer) issue(ctx context.Context, name string, content model.LoTE, hash string, sequence int, now time.Time) (store.Version, error) {
-	def, err := i.definition(name)
-	if err != nil {
-		return store.Version{}, err
-	}
+func (i *Issuer) issue(ctx context.Context, def model.ListDef, content model.LoTE, hash string, sequence int, now time.Time, dates model.StatusDates) (store.Version, error) {
 	p, err := profile.Get(def.Profile)
 	if err != nil {
 		return store.Version{}, err
@@ -193,7 +198,7 @@ func (i *Issuer) issue(ctx context.Context, name string, content model.LoTE, has
 	if !sameJSON(verified.Payload, payload) {
 		return store.Version{}, errors.New("checking the signature: the signed payload is not the LoTE")
 	}
-	v := store.Version{List: name, Sequence: sequence, IssuedAt: now, NextUpdate: next, ContentHash: hash, JSON: payload, JWS: jws}
+	v := store.Version{List: def.Name, Sequence: sequence, IssuedAt: now, NextUpdate: next, ContentHash: hash, StatusDates: dates, JSON: payload, JWS: jws}
 	if err := i.Store.Add(ctx, v); err != nil {
 		return store.Version{}, err
 	}

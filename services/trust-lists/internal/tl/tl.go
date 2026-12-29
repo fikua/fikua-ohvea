@@ -84,8 +84,8 @@ func (p *Publisher) Location(name string) string {
 func (p *Publisher) Once(ctx context.Context) error {
 	names := p.Names()
 	return errors.Join(
-		p.issue(ctx, names[0], p.NationalSigner, p.national),
-		p.issue(ctx, names[1], p.EuropeanSigner, p.lotl),
+		p.issue(ctx, names[0], p.NationalSigner, p.National.Providers, p.national),
+		p.issue(ctx, names[1], p.EuropeanSigner, nil, p.lotl),
 	)
 }
 
@@ -140,9 +140,10 @@ func (p *Publisher) now() time.Time {
 type stamp struct {
 	sequence     int
 	issued, next time.Time
+	dates        model.StatusDates
 }
 
-func (p *Publisher) issue(ctx context.Context, name string, signer Signer, build func(stamp) *etree.Element) error {
+func (p *Publisher) issue(ctx context.Context, name string, signer Signer, providers []model.EntityDef, build func(stamp) *etree.Element) error {
 	now := p.now().UTC().Truncate(time.Second)
 	hash, err := contentHash(build(stamp{}), signer.Certificate)
 	if err != nil {
@@ -159,6 +160,7 @@ func (p *Publisher) issue(ctx context.Context, name string, signer Signer, build
 	default:
 		next.sequence = latest.Sequence + 1
 	}
+	next.dates = model.StatusDates(latest.StatusDates).Next(providers, now, next.sequence == 1)
 
 	unsigned, err := write(build(next))
 	if err != nil {
@@ -172,7 +174,7 @@ func (p *Publisher) issue(ctx context.Context, name string, signer Signer, build
 		return fmt.Errorf("list %q: checking the signature: %w", name, err)
 	}
 	return p.Store.Add(ctx, store.Version{
-		List: name, Sequence: next.sequence, IssuedAt: now, NextUpdate: next.next, ContentHash: hash, JSON: unsigned, JWS: signed,
+		List: name, Sequence: next.sequence, IssuedAt: now, NextUpdate: next.next, ContentHash: hash, StatusDates: next.dates, JSON: unsigned, JWS: signed,
 	})
 }
 
@@ -200,7 +202,7 @@ func (p *Publisher) national(s stamp) *etree.Element {
 	dates(info, s, p.Location(p.Names()[0]))
 	if len(p.National.Providers) > 0 {
 		providers := root.CreateElement("TrustServiceProviderList")
-		for _, e := range p.National.Providers {
+		for _, e := range s.dates.Apply(p.National.Providers) {
 			provider(providers, e)
 		}
 	}

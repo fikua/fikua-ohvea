@@ -2,6 +2,7 @@ package model
 
 import (
 	"crypto/x509"
+	"slices"
 	"time"
 )
 
@@ -76,6 +77,50 @@ const (
 // Trusted says whether the entity is to be trusted now.
 func (e EntityDef) Trusted() bool {
 	return len(e.StatusChanges) == 0 || e.StatusChanges[len(e.StatusChanges)-1].Status == StatusReinstated
+}
+
+// StatusDates are when the lists published each change of status. A change
+// starts then, and not at its Since: a date before the issue of the list would
+// change what others validated already (TS 119 612, 5.5.5; TS 119 602, table H.3).
+type StatusDates map[string]time.Time
+
+func statusKey(e EntityDef, c StatusChange) string {
+	return e.OrganizationIdentifier + " " + e.Name + " " + c.Status + " " + c.Since.UTC().Format(time.RFC3339)
+}
+
+// Next returns d with the changes of entities that no version has: the version
+// issued at now publishes them. The first version of a list changes nothing
+// that others validated, and keeps their Since.
+func (d StatusDates) Next(entities []EntityDef, now time.Time, first bool) StatusDates {
+	next := StatusDates{}
+	for _, e := range entities {
+		for _, c := range e.StatusChanges {
+			at, ok := d[statusKey(e, c)]
+			switch {
+			case ok:
+			case first:
+				at = c.Since
+			default:
+				at = now
+			}
+			next[statusKey(e, c)] = at
+		}
+	}
+	return next
+}
+
+// Apply returns entities with the dates of d.
+func (d StatusDates) Apply(entities []EntityDef) []EntityDef {
+	out := slices.Clone(entities)
+	for i, e := range out {
+		out[i].StatusChanges = slices.Clone(e.StatusChanges)
+		for j, c := range e.StatusChanges {
+			if at, ok := d[statusKey(e, c)]; ok {
+				out[i].StatusChanges[j].Since = at
+			}
+		}
+	}
+	return out
 }
 
 // Period is a time in which a service had the same status, trusted or not.

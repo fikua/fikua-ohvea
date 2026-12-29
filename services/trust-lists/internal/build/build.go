@@ -222,8 +222,9 @@ func OrganizationIdentifier(cert *x509.Certificate) string {
 	return ""
 }
 
-// Build returns the content of the list named name.
-func (b *Builder) Build(name string) (model.LoTE, error) {
+// Build returns the content of the list named name, with the dates of dates for
+// the changes of status that it has.
+func (b *Builder) Build(name string, dates model.StatusDates) (model.LoTE, error) {
 	def, ok := b.find(name)
 	if !ok {
 		return model.LoTE{}, fmt.Errorf("build: unknown list %q", name)
@@ -237,7 +238,7 @@ func (b *Builder) Build(name string) (model.LoTE, error) {
 		return model.LoTE{}, err
 	}
 	lote := model.LoTE{ListAndSchemeInformation: info}
-	for _, e := range def.Entities {
+	for _, e := range dates.Apply(def.Entities) {
 		if !e.Trusted() && p.ServiceStatus == "" {
 			continue
 		}

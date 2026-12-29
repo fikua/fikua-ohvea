@@ -24,7 +24,7 @@ func contract(t *testing.T, s store.Store, list string) {
 	at := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	v := func(seq int) store.Version {
 		return store.Version{List: list, Sequence: seq, IssuedAt: at, NextUpdate: at.AddDate(0, 6, 0),
-			ContentHash: "h" + strconv.Itoa(seq), JSON: []byte(`{"n":` + strconv.Itoa(seq) + `}`), JWS: []byte("jws" + strconv.Itoa(seq))}
+			ContentHash: "h" + strconv.Itoa(seq), StatusDates: map[string]time.Time{"change " + strconv.Itoa(seq): at}, JSON: []byte(`{"n":` + strconv.Itoa(seq) + `}`), JWS: []byte("jws" + strconv.Itoa(seq))}
 	}
 	if err := s.Add(ctx, v(2)); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("a first version with sequence 2: %v", err)
@@ -42,7 +42,7 @@ func contract(t *testing.T, s store.Store, list string) {
 	}
 	latest, err := s.Latest(ctx, list)
 	if err != nil || latest.Sequence != 2 || string(latest.JWS) != "jws2" || string(latest.JSON) != `{"n":2}` ||
-		!latest.IssuedAt.Equal(at) || !latest.NextUpdate.Equal(at.AddDate(0, 6, 0)) || latest.ContentHash != "h2" {
+		!latest.IssuedAt.Equal(at) || !latest.NextUpdate.Equal(at.AddDate(0, 6, 0)) || latest.ContentHash != "h2" || !latest.StatusDates["change 2"].Equal(at) {
 		t.Fatalf("Latest = %+v, %v", latest, err)
 	}
 	first, err := s.Get(ctx, list, 1)
