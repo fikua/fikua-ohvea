@@ -49,8 +49,11 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 		return account, err
 	})
 	handle(mux, "login/begin", "wallet_unit.login", func(*http.Request, struct{}) (any, error) { return h.service.BeginLogin() })
-	handle(mux, "login/finish", "wallet_unit.login", func(r *http.Request, a answer) (any, error) {
-		return h.service.FinishLogin(r.Context(), a.ID, a.Credential)
+	handle(mux, "login/finish", "wallet_unit.login", func(r *http.Request, a struct {
+		answer
+		UnitID string `json:"unit_id"`
+	}) (any, error) {
+		return h.service.FinishLogin(r.Context(), a.ID, a.Credential, a.UnitID)
 	})
 	handle(mux, "logout", "wallet_unit.logout", func(r *http.Request, _ struct{}) (any, error) {
 		h.service.Close(bearer(r))
@@ -85,14 +88,15 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 		return map[string]any{"signatures": signatures}, err
 	})
 	handle(mux, "revoke", "wallet_unit.revoke", func(r *http.Request, req struct {
-		Code string `json:"code"`
+		Code   string `json:"code"`
+		UnitID string `json:"unit_id"`
 	}) (any, error) {
 		var unit string
 		var err error
 		if req.Code != "" {
 			unit, err = h.service.RevokeWithCode(r.Context(), req.Code)
 		} else {
-			unit, err = h.service.RevokeOwn(r.Context(), bearer(r))
+			unit, err = h.service.RevokeOwn(r.Context(), bearer(r), req.UnitID)
 		}
 		return h.revoked(r.Context(), unit, walletprovider.ReasonUser, err)
 	})
@@ -162,7 +166,7 @@ func reply(w http.ResponseWriter, r *http.Request, operation string, out any, er
 		switch refused.Code {
 		case "login_required", "passkey_not_valid", "account_unknown":
 			status = http.StatusUnauthorized
-		case "wallet_revoked", "wallet_version_refused":
+		case "wallet_revoked", "wallet_version_refused", "another_wallet":
 			status = http.StatusForbidden
 		case "unit_unknown", "list_unknown":
 			status = http.StatusNotFound

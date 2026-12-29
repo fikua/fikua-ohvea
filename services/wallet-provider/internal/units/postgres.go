@@ -159,11 +159,11 @@ func (p *Postgres) AddKeys(ctx context.Context, unitID string, keys []Key, limit
 		if revoked {
 			return ErrRevoked
 		}
-		var unit, all int
-		if err := tx.QueryRow(ctx, countKeys, unitID).Scan(&unit, &all); err != nil {
+		counts, err := count(ctx, tx, unitID, limits.Since)
+		if err != nil {
 			return err
 		}
-		if limits.Pass(unit+len(keys), all+len(keys)) {
+		if limits.Pass(counts, len(keys)) {
 			return ErrFull
 		}
 		_, err = tx.CopyFrom(ctx, pgx.Identifier{"unit_keys"}, []string{"id", "unit_id", "sealed"},
@@ -172,7 +172,14 @@ func (p *Postgres) AddKeys(ctx context.Context, unitID string, keys []Key, limit
 	})
 }
 
-const countKeys = `SELECT count(*) FILTER (WHERE unit_id = $1), count(*) FROM unit_keys`
+func count(ctx context.Context, db interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, unitID string, since time.Time) (Counts, error) {
+	var c Counts
+	err := db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE k.unit_id = $1), count(*), count(*) FILTER (WHERE u.created_at > $2)
+		FROM unit_keys k JOIN units u ON u.id = k.unit_id`, unitID, since).Scan(&c.Unit, &c.All, &c.New)
+	return c, err
+}
 
 // Keys implements Store.
 func (p *Postgres) Keys(ctx context.Context, unitID string, ids []string) ([]Key, error) {
@@ -200,9 +207,21 @@ func (p *Postgres) Keys(ctx context.Context, unitID string, ids []string) ([]Key
 }
 
 // CountKeys implements Store.
-func (p *Postgres) CountKeys(ctx context.Context, unitID string) (unit, all int, err error) {
-	err = p.pool.QueryRow(ctx, countKeys, unitID).Scan(&unit, &all)
-	return unit, all, err
+func (p *Postgres) CountKeys(ctx context.Context, unitID string, since time.Time) (Counts, error) {
+	return count(ctx, p.pool, unitID, since)
+}
+
+// KeysByUnit implements Store.
+func (p *Postgres) KeysByUnit(ctx context.Context) (map[string]int, error) {
+	rows, err := p.pool.Query(ctx, `SELECT unit_id, count(*) FROM unit_keys GROUP BY unit_id`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	var id string
+	var n int
+	_, err = pgx.ForEachRow(rows, []any{&id, &n}, func() error { out[id] = n; return nil })
+	return out, err
 }
 
 // DeleteKeys implements Store.

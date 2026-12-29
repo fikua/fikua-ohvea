@@ -64,7 +64,12 @@ const (
 	maxBatch = 50
 	// maxUnitKeys is for some credentials of 10 copies each, in two formats.
 	maxUnitKeys = 200
-	maxLength   = 16 * 1024
+	// Anybody can activate a wallet, so in its first day it gets less, and all
+	// the new ones together get half of the device: the rest stays for the
+	// wallets that people already have.
+	newUnit        = 24 * time.Hour
+	maxNewUnitKeys = 60
+	maxLength      = 16 * 1024
 )
 
 // Config of a Service.
@@ -77,7 +82,7 @@ type Config struct {
 	// RefusedVersions are wallet versions that get no attestation: the way to
 	// withdraw one with a vulnerability.
 	RefusedVersions []string
-	// MaxKeys is the number of keys of all the units together. Zero: 3000.
+	// MaxKeys is the number of keys of all the units together.
 	MaxKeys int
 }
 
@@ -94,6 +99,11 @@ type Service struct {
 	ceremonies map[string]ceremony
 	sessions   map[string]session
 	lists      map[string]signedList
+
+	// making are the keys that are being made now, which the store does not have
+	// yet. The device is of this process only, so this count is enough.
+	makingMu sync.Mutex
+	making   map[string]units.Counts
 }
 
 // ceremony is a passkey operation that waits for the answer of the person.
@@ -128,15 +138,15 @@ func NewService(cfg Config, key *SigningKey, store units.Store, device wscd.Devi
 		return nil, fmt.Errorf("walletprovider: the wallet URL %q is not valid", cfg.WalletURL)
 	}
 	host, _, _ = strings.Cut(host, ":")
-	if cfg.MaxKeys == 0 {
-		cfg.MaxKeys = 3000
+	if cfg.MaxKeys < 1 {
+		return nil, errors.New("walletprovider: no limit of keys")
 	}
 	w, err := webauthn.New(&webauthn.Config{RPID: host, RPDisplayName: "Fikua Ohvea Wallet", RPOrigins: []string{cfg.WalletURL}})
 	if err != nil {
 		return nil, err
 	}
 	return &Service{cfg: cfg, key: key, store: store, device: device, webauthn: w, now: time.Now,
-		ceremonies: map[string]ceremony{}, sessions: map[string]session{}, lists: map[string]signedList{}}, nil
+		ceremonies: map[string]ceremony{}, sessions: map[string]session{}, lists: map[string]signedList{}, making: map[string]units.Counts{}}, nil
 }
 
 // RequestError is a refused request. Code is stable, and the wallet reads it.
@@ -347,8 +357,10 @@ func (s *Service) BeginLogin() (Ceremony, error) {
 }
 
 // FinishLogin opens a session. A revoked unit gets wallet_revoked with the
-// reason: this is how the person knows it (VCR_10).
-func (s *Service) FinishLogin(ctx context.Context, id string, answer []byte) (Account, error) {
+// reason: this is how the person knows it (VCR_10). expected is the unit that
+// the browser has; empty: it does not know. The passkey of another unit gets
+// another_wallet, so the browser does not mix two wallets of one person.
+func (s *Service) FinishLogin(ctx context.Context, id string, answer []byte, expected string) (Account, error) {
 	c, err := s.take(id)
 	if err != nil {
 		return Account{}, err
@@ -374,6 +386,9 @@ func (s *Service) FinishLogin(ctx context.Context, id string, answer []byte) (Ac
 	}
 	if err != nil {
 		return Account{}, refused("passkey_not_valid", err)
+	}
+	if expected != "" && expected != found.ID {
+		return Account{}, refused("another_wallet", nil)
 	}
 	if err := valid(found); err != nil {
 		return Account{}, err
@@ -508,14 +523,12 @@ func (s *Service) CreateKeys(ctx context.Context, token string, req KeysRequest)
 	if req.Count < 1 || req.Count > maxBatch || req.Nonce == "" || len(req.Nonce) > 1024 {
 		return Keys{}, refused("request_not_valid", nil)
 	}
-	limits := units.Limits{Unit: maxUnitKeys, All: s.cfg.MaxKeys}
-	unit, all, err := s.store.CountKeys(ctx, u.ID)
+	limits := s.limits(u)
+	release, err := s.reserve(ctx, u.ID, limits, req.Count)
 	if err != nil {
 		return Keys{}, err
 	}
-	if limits.Pass(unit+req.Count, all+req.Count) {
-		return Keys{}, s.full(ctx, all, req.Count)
-	}
+	defer release()
 	kept := false
 	defer func() {
 		if kept {
@@ -567,7 +580,7 @@ func (s *Service) CreateKeys(ctx context.Context, token string, req KeysRequest)
 		}
 		return Keys{}, err
 	case errors.Is(err, units.ErrFull):
-		return Keys{}, s.full(ctx, all, req.Count)
+		return Keys{}, refused("too_many_keys", nil)
 	case err != nil:
 		return Keys{}, err
 	}
@@ -575,13 +588,57 @@ func (s *Service) CreateKeys(ctx context.Context, token string, req KeysRequest)
 	return out, nil
 }
 
-// full is the answer to a unit with too many keys, or to any unit when the
-// device has no room for more: an operator has to know that one.
-func (s *Service) full(ctx context.Context, all, more int) error {
-	if all+more > s.cfg.MaxKeys {
-		slog.ErrorContext(ctx, "no room for more credential keys", "error.type", "wscd.full", "keys", all, "limit", s.cfg.MaxKeys)
+func (s *Service) limits(u units.Unit) units.Limits {
+	since := s.now().Add(-newUnit)
+	if u.CreatedAt.After(since) {
+		return units.Limits{Unit: maxNewUnitKeys, All: s.cfg.MaxKeys, New: max(s.cfg.MaxKeys/2, 1), Since: since}
 	}
-	return refused("too_many_keys", nil)
+	return units.Limits{Unit: maxUnitKeys, All: s.cfg.MaxKeys, Since: since}
+}
+
+// reserve keeps room for n keys before the device makes them, so requests at
+// the same time do not pass a limit together. The caller releases it when the
+// store has the keys, or nobody does.
+func (s *Service) reserve(ctx context.Context, unitID string, limits units.Limits, n int) (release func(), err error) {
+	s.makingMu.Lock()
+	defer s.makingMu.Unlock()
+	counts, err := s.store.CountKeys(ctx, unitID, limits.Since)
+	if err != nil {
+		return nil, err
+	}
+	for id, c := range s.making {
+		if id == unitID {
+			counts.Unit += c.Unit
+		}
+		counts.All += c.All
+		counts.New += c.New
+	}
+	// An operator has to know it before there is no room: GET /units says who has the keys.
+	switch share := limits.New; {
+	case counts.All+n > s.cfg.MaxKeys, share > 0 && counts.New+n > share:
+		slog.ErrorContext(ctx, "no room for more credential keys", "error.type", "wscd.full", "keys", counts.All, "keys.new_units", counts.New, "limit", s.cfg.MaxKeys)
+	case (counts.All+n)*5 > s.cfg.MaxKeys*4:
+		slog.WarnContext(ctx, "the room for credential keys is nearly full", "error.type", "wscd.nearly_full", "keys", counts.All, "limit", s.cfg.MaxKeys)
+	}
+	if limits.Pass(counts, n) {
+		return nil, refused("too_many_keys", nil)
+	}
+	add := func(n int) {
+		c := s.making[unitID]
+		c.Unit, c.All = c.Unit+n, c.All+n
+		if limits.New > 0 {
+			c.New += n
+		}
+		if s.making[unitID] = c; c.All == 0 {
+			delete(s.making, unitID)
+		}
+	}
+	add(n)
+	return func() {
+		s.makingMu.Lock()
+		defer s.makingMu.Unlock()
+		add(-n)
+	}, nil
 }
 
 // DeleteKeys destroys keys of the unit.
@@ -694,10 +751,15 @@ const (
 )
 
 // RevokeOwn revokes the unit of a session: the person stops using this wallet.
-func (s *Service) RevokeOwn(ctx context.Context, token string) (string, error) {
+// expected is the unit that the wallet shows. A person can have the passkeys of
+// two wallets, and confirm with the other one.
+func (s *Service) RevokeOwn(ctx context.Context, token, expected string) (string, error) {
 	u, err := s.unit(ctx, token)
 	if err != nil {
 		return "", err
+	}
+	if expected != u.ID {
+		return "", refused("another_wallet", nil)
 	}
 	if err := s.justConfirmed(token); err != nil {
 		return "", err
@@ -741,6 +803,8 @@ type UnitSummary struct {
 	LastSeen     time.Time  `json:"last_seen"`
 	RevokedAt    *time.Time `json:"revoked_at,omitempty"`
 	RevokeReason string     `json:"revoke_reason,omitempty"`
+	// Keys is how many it has: a misuse of the device is seen here.
+	Keys int `json:"keys"`
 }
 
 // Units are all the units, for the operator.
@@ -749,9 +813,13 @@ func (s *Service) Units(ctx context.Context) ([]UnitSummary, error) {
 	if err != nil {
 		return nil, err
 	}
+	keys, err := s.store.KeysByUnit(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]UnitSummary, len(all))
 	for i, u := range all {
-		out[i] = UnitSummary{ID: u.ID, CreatedAt: u.CreatedAt, LastSeen: u.LastSeen, RevokeReason: u.RevokeReason}
+		out[i] = UnitSummary{ID: u.ID, CreatedAt: u.CreatedAt, LastSeen: u.LastSeen, RevokeReason: u.RevokeReason, Keys: keys[u.ID]}
 		if u.Revoked() {
 			out[i].RevokedAt = &u.RevokedAt
 		}

@@ -64,7 +64,7 @@ func newProvider(t *testing.T) *provider {
 		t.Cleanup(pg.Close)
 		store = pg
 	}
-	service, err := walletprovider.NewService(walletprovider.Config{BaseURL: "https://wp.example", WalletURL: wallet, WalletName: "W", RefusedVersions: []string{"0.1"}}, key, store, device)
+	service, err := walletprovider.NewService(walletprovider.Config{MaxKeys: 100, BaseURL: "https://wp.example", WalletURL: wallet, WalletName: "W", RefusedVersions: []string{"0.1"}}, key, store, device)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,8 +320,14 @@ func (p *provider) list(name string) string {
 
 func TestRevocation(t *testing.T) {
 	for name, revoke := range map[string]func(p *provider, session, code, unit string) (int, string){
-		"by the person": func(p *provider, session, _, _ string) (int, string) {
-			status, _ := p.call("revoke", session, nil)
+		"by the person": func(p *provider, session, _, unit string) (int, string) {
+			// The passkey of another wallet of the person does not revoke this one.
+			for _, other := range []string{"", "another"} {
+				if status, out := p.call("revoke", session, map[string]string{"unit_id": other}); status != 403 || text(out["error"]) != "another_wallet" {
+					p.t.Errorf("unit %q: %d %v", other, status, out)
+				}
+			}
+			status, _ := p.call("revoke", session, map[string]string{"unit_id": unit})
 			return status, "user"
 		},
 		"with the code": func(p *provider, _, code, _ string) (int, string) {

@@ -64,11 +64,23 @@ var (
 	ErrFull     = errors.New("units: too many keys")
 )
 
-// Limits of the number of keys.
-type Limits struct{ Unit, All int }
+// Counts are numbers of keys: of one unit, of all of them, and of the new ones
+// together.
+type Counts struct{ Unit, All, New int }
 
-// Pass says whether these numbers of keys are over a limit.
-func (l Limits) Pass(unit, all int) bool { return unit > l.Unit || all > l.All }
+// Limits of the number of keys that one unit can reach.
+type Limits struct {
+	Unit, All int
+	// New is the limit of all the units made after Since together. It is only for
+	// one of them; zero: this unit is not new.
+	New   int
+	Since time.Time
+}
+
+// Pass says whether the unit goes over a limit with more keys.
+func (l Limits) Pass(c Counts, more int) bool {
+	return c.Unit+more > l.Unit || c.All+more > l.All || l.New > 0 && c.New+more > l.New
+}
 
 // Store keeps the units.
 type Store interface {
@@ -87,8 +99,10 @@ type Store interface {
 	// unit, and ErrFull when the unit or all of them would pass their limit.
 	AddKeys(ctx context.Context, unitID string, keys []Key, limits Limits) error
 	Keys(ctx context.Context, unitID string, ids []string) ([]Key, error)
-	// CountKeys are the keys of the unit, and of all the units.
-	CountKeys(ctx context.Context, unitID string) (unit, all int, err error)
+	// CountKeys counts the keys. The new units are those made after since.
+	CountKeys(ctx context.Context, unitID string, since time.Time) (Counts, error)
+	// KeysByUnit is the number of keys of each unit that has some.
+	KeysByUnit(ctx context.Context) (map[string]int, error)
 	// DeleteKeys returns the keys that it deleted. An unknown one is not an error.
 	DeleteKeys(ctx context.Context, unitID string, ids []string) ([]Key, error)
 
@@ -192,7 +206,7 @@ func (m *Memory) AddKeys(_ context.Context, unitID string, keys []Key, limits Li
 	if m.units[unitID].Revoked() {
 		return ErrRevoked
 	}
-	if limits.Pass(m.count(unitID)+len(keys), len(m.keys)+len(keys)) {
+	if limits.Pass(m.count(unitID, limits.Since), len(keys)) {
 		return ErrFull
 	}
 	for _, k := range keys {
@@ -217,20 +231,34 @@ func (m *Memory) Keys(_ context.Context, unitID string, ids []string) ([]Key, er
 }
 
 // CountKeys implements Store.
-func (m *Memory) CountKeys(_ context.Context, unitID string) (int, int, error) {
+func (m *Memory) CountKeys(_ context.Context, unitID string, since time.Time) (Counts, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.count(unitID), len(m.keys), nil
+	return m.count(unitID, since), nil
 }
 
-func (m *Memory) count(unitID string) int {
-	n := 0
+func (m *Memory) count(unitID string, since time.Time) Counts {
+	c := Counts{All: len(m.keys)}
 	for _, k := range m.keys {
 		if k.UnitID == unitID {
-			n++
+			c.Unit++
+		}
+		if m.units[k.UnitID].CreatedAt.After(since) {
+			c.New++
 		}
 	}
-	return n
+	return c
+}
+
+// KeysByUnit implements Store.
+func (m *Memory) KeysByUnit(context.Context) (map[string]int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]int{}
+	for _, k := range m.keys {
+		out[k.UnitID]++
+	}
+	return out, nil
 }
 
 // DeleteKeys implements Store.

@@ -100,21 +100,17 @@ func TestDevice(t *testing.T) {
 		}
 	}
 
-	private, err := d.find("unit-a", id)
-	if err != nil || len(private) != 1 {
-		t.Fatalf("%v, %d keys", err, len(private))
-	}
-	attributes, err := d.ctx.GetAttributeValue(d.session, private[0], []*pkcs11.Attribute{
+	attributes, err := d.ctx.GetAttributeValue(d.session, d.handles["unit-a"][string(id)], []*pkcs11.Attribute{
 		pkcs11.NewAttribute(pkcs11.CKA_SENSITIVE, nil), pkcs11.NewAttribute(pkcs11.CKA_EXTRACTABLE, nil)})
 	if err != nil || attributes[0].Value[0] != 1 || attributes[1].Value[0] != 0 {
 		t.Errorf("the private key can leave the token: %v %v", attributes, err)
 	}
-	// A key made before this process: it is searched in the token.
-	clear(d.handles)
-	for range 2 {
-		if _, err := d.Sign("unit-a", id, digest[:]); err != nil {
-			t.Error(err)
-		}
+	// The keys that were made before this process.
+	if err := d.load(); err != nil || len(d.handles["unit-a"]) != 2 || len(d.handles["unit-b"]) != 1 {
+		t.Fatalf("%v, %v", err, d.handles)
+	}
+	if _, err := d.Sign("unit-a", id, digest[:]); err != nil {
+		t.Error(err)
 	}
 
 	if err := d.Destroy("unit-a", id); err != nil {
@@ -134,5 +130,12 @@ func TestDevice(t *testing.T) {
 	}
 	if _, err := d.Sign("unit-b", other, digest[:]); err != nil {
 		t.Error("the key of the other unit is lost")
+	}
+	// Not only forgotten: they are not in the token any more.
+	if err := d.load(); err != nil || len(d.handles) != 1 || len(d.handles["unit-b"]) != 1 {
+		t.Errorf("%v, %v", err, d.handles)
+	}
+	if err := d.Destroy("unit-a", id); err != nil {
+		t.Errorf("a key that is not there: %v", err)
 	}
 }

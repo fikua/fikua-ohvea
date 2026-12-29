@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,7 +29,9 @@ const walletURL = "https://wallet.example"
 // countingDevice knows the keys that are in it.
 type countingDevice struct {
 	wscd.Device
+	mu   sync.Mutex
 	keys map[string]string // sealed key: unit
+	most int               // that were in it at the same time
 	// during runs before each new key.
 	during func()
 }
@@ -38,11 +41,16 @@ func (d *countingDevice) Create(owner string) (*ecdsa.PublicKey, []byte, error) 
 		d.during()
 	}
 	public, sealed, err := d.Device.Create(owner)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.keys[string(sealed)] = owner
+	d.most = max(d.most, len(d.keys))
 	return public, sealed, err
 }
 
 func (d *countingDevice) Destroy(owner string, sealed []byte) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	for key, unit := range d.keys {
 		if unit == owner && (sealed == nil || key == string(sealed)) {
 			delete(d.keys, key)
@@ -112,6 +120,19 @@ func raw(v any) json.RawMessage {
 	return out
 }
 
+// aDayLater makes the unit an old one, with a new session.
+func (f *fixture) aDayLater() {
+	f.t.Helper()
+	f.clock = f.clock.Add(newUnit + time.Minute)
+	begun, err := f.BeginLogin()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if f.account, err = f.FinishLogin(f.t.Context(), begun.ID, f.passkey.Get(raw(begun.Options)), f.account.UnitID); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func (f *fixture) make(n int) (Keys, error) {
 	return f.CreateKeys(f.t.Context(), f.account.Session, KeysRequest{Count: n, Nonce: "n"})
 }
@@ -171,15 +192,15 @@ func TestARevocationNeedsARecentPasskey(t *testing.T) {
 		f.clock = f.clock.Add(3 * time.Minute)
 		want(t, "WIA", f.wia(), "")
 	}
-	_, err := f.RevokeOwn(t.Context(), f.account.Session)
+	_, err := f.RevokeOwn(t.Context(), f.account.Session, f.account.UnitID)
 	want(t, "six minutes after the passkey", err, "login_required")
 	want(t, "the wallet is still alive", f.wia(), "")
 	begun, _ := f.BeginLogin()
-	account, err := f.FinishLogin(t.Context(), begun.ID, f.passkey.Get(raw(begun.Options)))
+	account, err := f.FinishLogin(t.Context(), begun.ID, f.passkey.Get(raw(begun.Options)), f.account.UnitID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.RevokeOwn(t.Context(), account.Session)
+	_, err = f.RevokeOwn(t.Context(), account.Session, account.UnitID)
 	want(t, "just after the passkey", err, "")
 }
 
@@ -188,7 +209,7 @@ func TestARevocationEndsTheKeysInTheDevice(t *testing.T) {
 		if _, err := f.make(3); err != nil || len(f.device.keys) != 3 {
 			t.Fatalf("%v, %d keys", err, len(f.device.keys))
 		}
-		if _, err := f.RevokeOwn(t.Context(), f.account.Session); err != nil || len(f.device.keys) != 0 {
+		if _, err := f.RevokeOwn(t.Context(), f.account.Session, f.account.UnitID); err != nil || len(f.device.keys) != 0 {
 			t.Errorf("%v, %d keys stay", err, len(f.device.keys))
 		}
 	})
@@ -204,14 +225,15 @@ func TestARevocationWhileTheKeysAreMade(t *testing.T) {
 		}
 		keys, err := f.make(2)
 		want(t, "keys of a revoked unit", err, "wallet_revoked")
-		if n, _, _ := f.store.CountKeys(t.Context(), f.account.UnitID); n != 0 || len(f.device.keys) != 0 || keys.KeyAttestation != "" {
-			t.Errorf("%d keys in the store, %d in the device, KA %q", n, len(f.device.keys), keys.KeyAttestation)
+		if n, _ := f.store.CountKeys(t.Context(), f.account.UnitID, time.Time{}); n.Unit != 0 || len(f.device.keys) != 0 || keys.KeyAttestation != "" {
+			t.Errorf("%d keys in the store, %d in the device, KA %q", n.Unit, len(f.device.keys), keys.KeyAttestation)
 		}
 	})
 }
 
 func TestTheNumberOfKeysHasALimit(t *testing.T) {
 	eachStore(t, func(t *testing.T, f *fixture) {
+		f.aDayLater()
 		for range maxUnitKeys / maxBatch {
 			if _, err := f.make(maxBatch); err != nil {
 				t.Fatal(err)
@@ -236,6 +258,7 @@ func TestTheNumberOfKeysHasALimit(t *testing.T) {
 
 func TestTheDeviceHasALimitForAllTheUnits(t *testing.T) {
 	f := newFixture(t, units.NewMemory())
+	f.aDayLater()
 	f.cfg.MaxKeys = 3
 	_, err := f.make(3)
 	want(t, "up to the limit", err, "")
@@ -260,4 +283,185 @@ func TestDeletedKeysLeaveTheDevice(t *testing.T) {
 			t.Errorf("%d keys stay in the device", len(f.device.keys))
 		}
 	})
+}
+
+// parallel asks for keys 40 times at the same time, and returns how many it got.
+func (f *fixture) parallel(sessions []string, each int) int {
+	var wg sync.WaitGroup
+	got := make([]int, 40)
+	for i := range got {
+		wg.Go(func() {
+			keys, err := f.CreateKeys(f.t.Context(), sessions[i%len(sessions)], KeysRequest{Count: each, Nonce: "n"})
+			var refusal *RequestError
+			if err != nil && (!errors.As(err, &refusal) || refusal.Code != "too_many_keys") {
+				f.t.Error(err)
+			}
+			got[i] = len(keys.Keys)
+		})
+	}
+	wg.Wait()
+	total := 0
+	for _, n := range got {
+		total += n
+	}
+	return total
+}
+
+func TestTheLimitsHoldForRequestsAtTheSameTime(t *testing.T) {
+	eachStore(t, func(t *testing.T, f *fixture) {
+		f.aDayLater()
+		if got := f.parallel([]string{f.account.Session}, 25); got < maxUnitKeys/2 || got > maxUnitKeys || f.device.most > maxUnitKeys {
+			t.Errorf("the unit has %d keys, and the device had %d", got, f.device.most)
+		}
+		if len(f.making) != 0 {
+			t.Errorf("room that nobody uses: %v", f.making)
+		}
+	})
+}
+
+// newUnits activates more wallets of the first day.
+func (f *fixture) newUnits(n int) []string {
+	f.t.Helper()
+	out := make([]string, n)
+	for i := range out {
+		begun, err := f.BeginAccount()
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		account, err := f.FinishAccount(f.t.Context(), begun.ID, passkeytest.New(walletURL, "wallet.example").Create(raw(begun.Options)))
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		out[i] = account.Session
+	}
+	return out
+}
+
+func TestNewWalletsDoNotTakeTheRoomOfTheOthers(t *testing.T) {
+	eachStore(t, func(t *testing.T, f *fixture) {
+		f.aDayLater()
+		f.cfg.MaxKeys = 100
+		many := f.newUnits(4)
+		if got := f.parallel(many, 5); got > 50 || got < 25 || f.device.most > 50 {
+			t.Errorf("the new wallets have %d keys, and the device had %d", got, f.device.most)
+		}
+		_, err := f.make(50)
+		want(t, "a wallet of before", err, "")
+
+		// The operator sees who has the keys.
+		all, err := f.Units(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range all {
+			if u.ID == f.account.UnitID && u.Keys != 50 {
+				t.Errorf("%d keys for the operator", u.Keys)
+			}
+		}
+	})
+}
+
+func TestANewWalletGetsFewerKeys(t *testing.T) {
+	f := newFixture(t, units.NewMemory())
+	_, err := f.make(maxBatch)
+	want(t, "the first", err, "")
+	_, err = f.make(maxNewUnitKeys - maxBatch + 1)
+	want(t, "over the limit of the first day", err, "too_many_keys")
+	f.aDayLater()
+	_, err = f.make(maxBatch)
+	want(t, "the next day", err, "")
+}
+
+func TestAFailureLeavesNoKeys(t *testing.T) {
+	f := newFixture(t, units.NewMemory())
+	made := 0
+	broken := &brokenDevice{countingDevice: f.device, after: &made}
+	f.Service.device = broken
+	if _, err := f.make(5); err == nil {
+		t.Fatal("no error")
+	}
+	if made != 3 || len(f.device.keys) != 0 || len(f.making) != 0 {
+		t.Errorf("%d made, %d stay, %v", made, len(f.device.keys), f.making)
+	}
+}
+
+// brokenDevice fails after three keys.
+type brokenDevice struct {
+	*countingDevice
+	after *int
+}
+
+func (d *brokenDevice) Create(owner string) (*ecdsa.PublicKey, []byte, error) {
+	if *d.after == 3 {
+		return nil, nil, errors.New("the device fails")
+	}
+	*d.after++
+	return d.countingDevice.Create(owner)
+}
+
+// The store counts and adds under one lock: many processes do not pass the limit.
+func TestTheStoreHoldsTheLimit(t *testing.T) {
+	eachStore(t, func(t *testing.T, f *fixture) {
+		limits := units.Limits{Unit: 1000, All: 10}
+		var wg sync.WaitGroup
+		for range 40 {
+			wg.Go(func() {
+				key := []units.Key{{ID: random(8), UnitID: f.account.UnitID, Sealed: []byte("x")}}
+				if err := f.store.AddKeys(t.Context(), f.account.UnitID, key, limits); err != nil && !errors.Is(err, units.ErrFull) {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		if n, err := f.store.CountKeys(t.Context(), f.account.UnitID, time.Time{}); err != nil || n.All != 10 {
+			t.Errorf("%+v, %v", n, err)
+		}
+	})
+}
+
+// A revocation and new keys at the same time: no key stays for a revoked unit.
+func TestNoKeyStaysAfterARevocation(t *testing.T) {
+	eachStore(t, func(t *testing.T, f *fixture) {
+		var wg sync.WaitGroup
+		for i := range 20 {
+			wg.Go(func() {
+				if i == 10 {
+					if err := f.Revoke(context.Background(), f.account.UnitID, ReasonOperator); err != nil {
+						t.Error(err)
+					}
+					return
+				}
+				key := []units.Key{{ID: random(8), UnitID: f.account.UnitID, Sealed: []byte("x")}}
+				if err := f.store.AddKeys(t.Context(), f.account.UnitID, key, units.Limits{Unit: 99, All: 99}); err != nil && !errors.Is(err, units.ErrRevoked) {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		if n, err := f.store.CountKeys(t.Context(), f.account.UnitID, time.Time{}); err != nil || n.All != 0 {
+			t.Errorf("%+v, %v", n, err)
+		}
+	})
+}
+
+// The person has two wallets, and one of them is revoked: the other one does not
+// hear that it is revoked, because the browser would offer to delete it.
+func TestThePasskeyOfAnotherWallet(t *testing.T) {
+	f := newFixture(t, units.NewMemory())
+	login := func(expected string) error {
+		begun, err := f.BeginLogin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.FinishLogin(t.Context(), begun.ID, f.passkey.Get(raw(begun.Options)), expected)
+		return err
+	}
+	want(t, "the own unit", login(f.account.UnitID), "")
+	want(t, "a browser that does not know", login(""), "")
+	want(t, "another unit", login("another"), "another_wallet")
+	if err := f.Revoke(t.Context(), f.account.UnitID, ReasonOperator); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "another unit, that is revoked", login("another"), "another_wallet")
+	want(t, "the own unit, that is revoked", login(f.account.UnitID), "wallet_revoked")
 }
