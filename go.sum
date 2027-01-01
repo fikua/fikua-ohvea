@@ -84,6 +84,8 @@ github.com/lestrrat-go/dsig v1.3.0 h1:phjMOCXvYzhuIgn7Voe2rex8z166vGfxRxmqM25P9/
 github.com/lestrrat-go/dsig v1.3.0/go.mod h1:RD2eOaidyPvpc7IJQoO3Qq52RWdy8ZcJs8lrOnoa1Kc=
 github.com/lestrrat-go/dsig v1.4.0 h1:g7LUjK8cT74A5DzBXJI5HzsJuLhoYN0Wzj4nuOMIrH8=
 github.com/lestrrat-go/dsig v1.4.0/go.mod h1:I8Nddg/vN2cUl/h8N7SRRApLnNNeyZPIqLYpvpOtGGo=
+github.com/lestrrat-go/dsig v1.5.1 h1:WaoppCKUYrU/Zh6uleO2DYy8IVPEZIj8GhamFpeoiPY=
+github.com/lestrrat-go/dsig v1.5.1/go.mod h1:bewaRWYa6Rb68eTvMbJQl88t7loWCZ2/nPMnGRQYmsg=
 github.com/lestrrat-go/dsig-secp256k1 v1.0.0 h1:JpDe4Aybfl0soBvoVwjqDbp+9S1Y2OM7gcrVVMFPOzY=
 github.com/lestrrat-go/dsig-secp256k1 v1.0.0/go.mod h1:CxUgAhssb8FToqbL8NjSPoGQlnO4w3LG1P0qPWQm/NU=
 github.com/lestrrat-go/httpcc v1.0.1 h1:ydWCStUeJLkpYyjLDHihupbn2tYmZ7m22BGkcvZZrIE=
@@ -102,6 +104,9 @@ github.com/lestrrat-go/jwx/v3 v3.5.2 h1:6WwjeT4IpdFlDFYJ4IEFWtSNZ5nvpwhlEhf53Bmj
 github.com/lestrrat-go/jwx/v3 v3.5.2/go.mod h1:mzfcBCmZLHWNnQ1ae6CpVQfNZmW7A4K/HoisUutp4tc=
 github.com/lestrrat-go/jwx/v3 v3.6.1 h1:rjsvcMCvAixsqt20m54fSwdEjsNUl44xPJ3YVyaExvg=
 github.com/lestrrat-go/jwx/v3 v3.6.1/go.mod h1:6gveA07m2CKy3inoyA+Wcr9sPQH/OSvjsJEw8cnMLYs=
+github.com/lestrrat-go/jwx/v3 v3.6.3 h1:v164stkloo/Jnr05vbDNdl/lj5nDF6R6jSY/7/AtnEo=
+github.com/lestrrat-go/jwx/v3 v3.6.3/go.mod h1:6gveA07m2CKy3inoyA+Wcr9sPQH/OSvjsJEw8cnMLYs=
+github.com/lestrrat-go/jwx/v4 v4.9.0/go.mod h1:j74VQa7UdgCCDuAMHJVkyopMyxxb/XzcXsg1Z/FkpNw=
 github.com/lestrrat-go/option/v2 v2.0.0 h1:XxrcaJESE1fokHy3FpaQ/cXW8ZsIdWcdFzzLOcID3Ss=
 github.com/lestrrat-go/option/v2 v2.0.0/go.mod h1:oSySsmzMoR0iRzCDCaUfsCzxQHUEuhOViQObyy7S6Vg=
 github.com/muhlemmer/gu v0.3.1 h1:7EAqmFrW7n3hETvuAdmFmn4hS8W+z3LgKtrnow+YzNM=
